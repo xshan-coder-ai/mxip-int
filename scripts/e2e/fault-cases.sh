@@ -24,7 +24,12 @@ state() { sql "SELECT state FROM mx_transaction WHERE mx_txn_id = '$1'"; }
 postings() {  # SubmitTransfer calls at the mock for e2e_id $1
   curl -s "$WM/__admin/requests" | jq --arg e "$1" '[.requests[] | select(.request.body | test("SubmitTransferRequest")) | select(.request.body | contains($e))] | length'
 }
-dump() { [[ -n "${ID:-}" ]] && { echo "journal for $ID: $(journal_types "$ID")"; echo "state: $(state "$ID")"; } || true; }
+dump() {
+  [[ -n "${ID:-}" ]] && { echo "journal for $ID: $(journal_types "$ID")"; echo "state: $(state "$ID")"; } || true
+  echo "--- mi (last 4 min, dispatch/fault lines)"
+  (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 4m mi) | grep -vE 'non-existent|payments-accept' \
+    | grep -iE 'dispatch|fault|outcome|error|warn|exception|caused|101[0-9]{3}|303001' | tail -60 || true
+}
 
 pay() {  # amount ref -> mx_txn_id
   local body resp
