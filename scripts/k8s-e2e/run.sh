@@ -371,6 +371,17 @@ kubectl -n $Z1 exec probe-gw -- sh -c "curl -skv -o /dev/null --connect-timeout 
 set +e; kubectl -n $Z1 exec probe-gw -- curl -sk -o /dev/null --connect-timeout 5 --max-time 8 "https://$MI_IP:8253/payments/v1/x"; R_MTLS=$?; set -e
 printf '%-62s curl exit %s (expect 35 or 56: handshake refused)\n' "NEG-4 Z1 pod, gateway labels, no client cert -> MI :8253" "$R_MTLS"
 [[ "$R_MTLS" == 35 || "$R_MTLS" == 56 ]] || NEG=1
+# NEG-4b / CTRL-4: same pod, now WITH a client certificate: one from a foreign CA (must be refused) and the
+# gateway's own (TLS must complete; MI's backend-JWT handler then answers 401 because no JWT was sent).
+for f in intruder.pem intruder.key gw.crt gw.key; do kubectl -n $Z1 exec -i probe-gw -- sh -c "cat > /tmp/$f" < "$OUT/certs/$f"; done
+set +e
+kubectl -n $Z1 exec probe-gw -- curl -sk -o /dev/null --connect-timeout 5 --max-time 8 --cert /tmp/intruder.pem --key /tmp/intruder.key "https://$MI_IP:8253/payments/v1/x"; R_FOREIGN=$?
+R_GWCERT=$(kubectl -n $Z1 exec probe-gw -- curl -sk -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 --cert /tmp/gw.crt --key /tmp/gw.key "https://$MI_IP:8253/payments/v1/x")
+set -e
+printf '%-62s curl exit %s (expect 35 or 56)\n' "NEG-4b foreign-CA client cert -> MI :8253" "$R_FOREIGN"
+printf '%-62s HTTP %s (expect 401: TLS ok, no backend JWT)\n' "CTRL-4 gateway client cert -> MI :8253" "$R_GWCERT"
+[[ "$R_FOREIGN" == 35 || "$R_FOREIGN" == 56 ]] || NEG=1
+[[ "$R_GWCERT" == 401 ]] || NEG=1
 kubectl -n $Z1 delete pod probe-gw probe-edge probe-any --wait=false >/dev/null; kubectl -n $Z2 delete pod probe-ctrl --wait=false >/dev/null
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
 
