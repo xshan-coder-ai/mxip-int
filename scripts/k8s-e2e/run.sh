@@ -191,6 +191,9 @@ fi
 
 log "8. Import the Payments API: real scopes (payments:write/read -> mx-partner), mutualssl_mandatory, Gold cert"
 WORK="$OUT/payments-api"; cp -r "$ROOT/apim/payments-api" "$WORK"
+# APIM 4.7 writes Client-certificates/{PRODUCTION,SANDBOX}/client_certificates.json into the project and
+# fails if the SANDBOX folder is missing when only PRODUCTION certs are given: ship both folders.
+for kt in PRODUCTION SANDBOX; do mkdir -p "$WORK/Client-certificates/$kt" && : > "$WORK/Client-certificates/$kt/.keep"; done
 # apictl ships client certificates only with a params DIRECTORY; APIM 4.7 reads them from
 # certificates/<keyType>/<path> (APIControllerUtil.handleClientCertificates).
 PARAMS_DIR="$OUT/deploy-params"; mkdir -p "$PARAMS_DIR/certificates/PRODUCTION"
