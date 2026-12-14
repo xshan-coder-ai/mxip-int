@@ -27,6 +27,7 @@ securityContext:
 {{- define "mxip.containerSecurity" -}}
 securityContext:
   allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: {{ .readOnly | default true }}
+  {{- /* not `default true`: Helm's default treats an explicit false as empty */}}
+  readOnlyRootFilesystem: {{ hasKey . "readOnly" | ternary .readOnly true }}
   capabilities: { drop: [ALL] }
 {{- end -}}
