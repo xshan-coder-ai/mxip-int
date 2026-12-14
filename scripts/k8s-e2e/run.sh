@@ -81,6 +81,21 @@ docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
    && \"\${JAVA_HOME:-/opt/java/openjdk}/bin/keytool\" -exportcert -rfc -alias wso2carbon -storepass wso2carbon \
       -keystore $ACP_HOME/repository/resources/security/wso2carbon.jks > /out/gateway-jwt.pem; chmod a+r /out/*.jks /out/*.pem"
 grep -q 'BEGIN CERTIFICATE' "$OUT/gateway-jwt.pem"
+# Lab CA and MI's 8253 server certificate; the APIM truststore gets the CA (gateway -> MI hostname-verified HTTPS).
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=mxip-lab-ca" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$OUT/certs/lab-ca.key" -out "$OUT/certs/lab-ca.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=mi.mx-z2-int.svc" -keyout "$OUT/certs/mi.key" -out "$OUT/certs/mi.csr" 2>/dev/null
+printf 'subjectAltName=DNS:mi.mx-z2-int.svc,DNS:mi.mx-z2-int.svc.cluster.local,DNS:mi\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n' > "$OUT/certs/mi.ext"
+openssl x509 -req -in "$OUT/certs/mi.csr" -CA "$OUT/certs/lab-ca.pem" -CAkey "$OUT/certs/lab-ca.key" -CAcreateserial -days 2 \
+  -extfile "$OUT/certs/mi.ext" -out "$OUT/certs/mi.crt" 2>/dev/null
+openssl pkcs12 -export -in "$OUT/certs/mi.crt" -inkey "$OUT/certs/mi.key" -certfile "$OUT/certs/lab-ca.pem" -name mi-listener \
+  -passout pass:dev-mi-tls -out "$OUT/certs/mi-listener.p12"
+chmod a+r "$OUT"/certs/*
+kubectl -n $Z2 create secret generic mi-listener-tls --from-file=mi-listener.p12="$OUT/certs/mi-listener.p12" --dry-run=client -o yaml \
+  | kubectl apply --server-side --force-conflicts -f -
+docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
+  "\"\${JAVA_HOME:-/opt/java/openjdk}/bin/keytool\" -importcert -noprompt -alias mxip-lab-ca -file /out/certs/lab-ca.pem \
+     -keystore /out/client-truststore.jks -storepass wso2carbon && chmod a+r /out/client-truststore.jks"
 for ns in $Z1 $Z2 $Z3; do
   kubectl -n "$ns" create secret generic apim-keystore-secret --dry-run=client -o yaml \
     --from-file=wso2carbon.jks="$OUT/wso2carbon.jks" --from-file=client-truststore.jks="$OUT/client-truststore.jks" | kubectl apply --server-side --force-conflicts -f -

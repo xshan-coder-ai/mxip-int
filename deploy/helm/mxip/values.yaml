@@ -57,3 +57,4 @@ mi:
   runAsUser: 10802               # wso2carbon in wso2/wso2mi:4.6.0 (named USER; runAsNonRoot needs the uid)
   runAsGroup: ""                 # empty: keep the image's group (MI's tree is group-writable for its own gid)
   deploymentTomlConfigMap: ""    # optional ConfigMap (key deployment.toml) replacing the image's toml (labs)
+  listenerKeystoreSecret: ""     # optional Secret mounted at /home/wso2carbon/listener-tls (8253 server keystore)

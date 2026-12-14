@@ -2,11 +2,13 @@
 [server]
 hostname = "localhost"
 
+# 8253 server certificate: SAN mi.mx-z2-int.svc, signed by the per-run lab CA the gateway trusts.
 [keystore.primary]
-file_name = "repository/resources/security/wso2carbon.jks"
-password = "wso2carbon"
-alias = "wso2carbon"
-key_password = "wso2carbon"
+file_name = "/home/wso2carbon/listener-tls/mi-listener.p12"
+type = "PKCS12"
+password = "dev-mi-tls"        # dev-only, per-run keystore
+alias = "mi-listener"
+key_password = "dev-mi-tls"
 
 [truststore]
 file_name = "repository/resources/security/client-truststore.jks"

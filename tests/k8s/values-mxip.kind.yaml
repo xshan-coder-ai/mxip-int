@@ -24,3 +24,4 @@ mi:
   rabbit: { host: rabbitmq.mx-z3-core.svc, port: "5671", tls: "false" }
   webhookMaxRetries: "3"
   deploymentTomlConfigMap: mi-toml
+  listenerKeystoreSecret: mi-listener-tls

@@ -12,9 +12,9 @@ environments:
           deploymentEnvironment: Default
   - name: k8s                            # tests/k8s kind lab (k8s-e2e): real scopes, partner mTLS, cert-bound token
     configs:
-      endpoints:                         # LAB: gateway -> MI over HTTP 8290 (no MI listener certs in kind; KNOWN_ISSUES M4)
-        production: { url: "http://mi.mx-z2-int.svc:8290/payments/v1" }
-        sandbox: { url: "http://mi.mx-z2-int.svc:8290/payments/v1" }
+      endpoints:                         # HTTPS 8253, lab-CA server cert (SAN mi.mx-z2-int.svc), as in production
+        production: { url: "https://mi.mx-z2-int.svc:8253/payments/v1" }
+        sandbox: { url: "https://mi.mx-z2-int.svc:8253/payments/v1" }
       policies: [Gold, Silver]
       mutualSslCerts:
         - tierName: Gold

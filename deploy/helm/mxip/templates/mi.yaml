@@ -60,6 +60,9 @@ spec:
             {{- with $v.deploymentTomlConfigMap }}
             - { name: mi-toml, mountPath: /home/wso2carbon/wso2mi-4.6.0/conf/deployment.toml, subPath: deployment.toml, readOnly: true }
             {{- end }}
+            {{- with $v.listenerKeystoreSecret }}
+            - { name: listener-tls, mountPath: /home/wso2carbon/listener-tls, readOnly: true }
+            {{- end }}
           {{- include "mxip.containerSecurity" (dict "readOnly" false) | nindent 10 }}
       volumes:
         - name: gateway-jwt
@@ -67,6 +70,10 @@ spec:
         {{- with $v.deploymentTomlConfigMap }}
         - name: mi-toml
           configMap: { name: {{ . }} }
+        {{- end }}
+        {{- with $v.listenerKeystoreSecret }}
+        - name: listener-tls
+          secret: { secretName: {{ . }} }
         {{- end }}
 ---
 apiVersion: v1

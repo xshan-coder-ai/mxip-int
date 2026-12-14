@@ -1,7 +1,6 @@
-# LAB ONLY additions on top of deploy/k8s/network-policies (applied unchanged):
-# 1. MI reaches the partner mocks in mx-partners (production: NGB private link / webhook egress proxy CIDRs).
-# 2. Gateway -> MI over HTTP 8290: the kind lab does not provision MI's mTLS listener certificates
-#    (KNOWN_ISSUES M4). Production admits 8253 only.
+# LAB ONLY addition on top of deploy/k8s/network-policies (applied unchanged): MI reaches the partner
+# mocks in mx-partners (production: NGB private link / webhook egress proxy CIDRs in mi-egress).
+# Gateway -> MI uses HTTPS 8253 as in production (lab-CA server certificate), so no lab rule is needed for it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: { name: lab-mi-egress-partners, namespace: mx-z2-int }
@@ -11,27 +10,3 @@ spec:
   egress:
     - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-partners } } } ]
       ports: [ { protocol: TCP, port: 8080 } ]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: { name: lab-mi-ingress-http, namespace: mx-z2-int }
-spec:
-  podSelector: { matchLabels: { app: mi } }
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z1-dmz } }
-          podSelector: { matchLabels: { product: apim } }
-      ports: [ { protocol: TCP, port: 8290 } ]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: { name: lab-gw-egress-mi-http, namespace: mx-z1-dmz }
-spec:
-  podSelector: { matchLabels: { product: apim } }
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
-          podSelector: { matchLabels: { app: mi } }
-      ports: [ { protocol: TCP, port: 8290 } ]
