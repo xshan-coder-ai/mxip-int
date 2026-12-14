@@ -31,13 +31,17 @@ apictl login local -k
 apictl import api -f apim/payments-api -e local --params apim/payments-api/Params/api_params.yaml --update -k
 ```
 
-## NGB mock behaviours (`mocks/ngb`)
+## NGB mock behaviours (`mocks/ngb/ngb_mock.py`, stateful)
 
 | Amount ends with | NGB behaviour | Expected MXIP result |
 |---|---|---|
 | `999` | SOAP fault `ngb:InsufficientFunds` | FAILED (definitive evidence) |
-| `777` | Posts, replies after 15 s (MI read timeout 10 s) | UNKNOWN → COMPLETED by inquiry |
+| `777` | Posts, replies after 15 s (MI read timeout 10 s) | UNKNOWN → COMPLETED by inquiry (Case C) |
 | anything else | Posts, replies at once | COMPLETED |
+
+`GetTransferStatus` answers from the mock's own postings (POSTED with the original NgbRef, else NOT_FOUND), and a
+repeated SubmitTransfer for a posted e2e_id is not posted twice. Network faults come from Toxiproxy on the dispatch
+path (`deploy/compose/toxiproxy`, API on :8474); see `scripts/e2e/fault-cases.sh` for Cases A to D.
 
 ## Conventions
 

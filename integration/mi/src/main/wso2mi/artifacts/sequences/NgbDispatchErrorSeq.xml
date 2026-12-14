@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Inbound-level errors (e.g. unparseable message): nack to the DLX; the parked queue is alerted. -->
-<sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbDispatchErrorSeq">
-  <log category="ERROR"><property name="event" value="dispatch-inbound-error"/><property name="error" expression="$ctx:ERROR_MESSAGE"/></log>
-  <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
-  <drop/>
-</sequence>

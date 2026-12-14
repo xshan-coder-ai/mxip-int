@@ -5,6 +5,8 @@
     - NGB: 101503 connect failed or 303001 endpoint suspended -> NOT_SENT (claim returns to RECEIVED)
     - NGB: anything else (read timeout 101504, closed 101505, timeout 101508, ...) -> AMBIGUOUS -> UNKNOWN
   A timeout is never reported as a failure (CASE_STUDY I2).
+  Also the inbound endpoint's onError: anything before the NGB stage (unparseable message, claim failure)
+  has no dispatch_stage=ngb and is nacked to the DLX.
 -->
 <sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbDispatchFaultSeq">
   <log category="WARN">

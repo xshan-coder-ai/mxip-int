@@ -63,12 +63,13 @@ services:
       retries: 30
     ports: ["8080:8080"]
 
+  # Stateful NGB mock (mocks/ngb/ngb_mock.py): postings per e2e_id, truthful GetTransferStatus,
+  # WireMock-compatible request journal on /__admin/requests for the oracle.
   ngb-mock:
-    image: wiremock/wiremock:3x
-    command: ["--global-response-templating", "--disable-banner"]
-    volumes:
-      - ../../mocks/ngb/mappings:/home/wiremock/mappings:ro
-      - ../../mocks/ngb/__files:/home/wiremock/__files:ro
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/app/ngb_mock.py"]
+    environment: { LATE_REPLY_SECONDS: "15" }
+    volumes: [ "../../mocks/ngb/ngb_mock.py:/app/ngb_mock.py:ro" ]
     ports: ["8089:8080"]
 
   # TCP fault proxy for MI -> NGB dispatch (LAB-3, CH-57 TBL-CH57-03). Inquiry bypasses it on purpose,

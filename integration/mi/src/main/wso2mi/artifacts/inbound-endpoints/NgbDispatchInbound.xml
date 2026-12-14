@@ -3,9 +3,12 @@
   Competing consumers on one shared, non-exclusive quorum queue (D-021, D-023): coordination=false so
   every MI node consumes; manual ack; prefetch 1 = one message, one NGB call per consumer thread.
   SET_ROLLBACK_ONLY nacks the message to the DLX retry path (D-CH27-2).
+  onError is the CLASSIFYING fault sequence: MI routes asynchronous endpoint faults of an inbound-injected
+  flow to the inbound's onError, not the sequence's (found in e2e Case A: a non-classifying handler left
+  the payment in SUBMITTING without an outcome).
 -->
 <inboundEndpoint xmlns="http://ws.apache.org/ns/synapse" name="NgbDispatchInbound"
-                 protocol="rabbitmq" sequence="NgbDispatchSeq" onError="NgbDispatchErrorSeq"
+                 protocol="rabbitmq" sequence="NgbDispatchSeq" onError="NgbDispatchFaultSeq"
                  suspend="false">
   <parameters>
     <parameter name="sequential">true</parameter>
