@@ -18,6 +18,7 @@ ADMIN="admin:admin"                      # GA image default; local only
 log() { printf '\n== %s\n' "$*"; }
 
 log "1. APIM config: backend JWT on"
+docker pull -q "$APIM_IMAGE" >/dev/null
 APIM_HOME="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APIM_IMAGE" | sed -n 's/^WSO2_SERVER_HOME=//p')"
 APIM_HOME="${APIM_HOME:-/home/wso2carbon/wso2am-4.7.0}"
 docker run --rm --entrypoint cat "$APIM_IMAGE" "$APIM_HOME/repository/conf/deployment.toml" > "$OUT/apim-deployment.toml"
