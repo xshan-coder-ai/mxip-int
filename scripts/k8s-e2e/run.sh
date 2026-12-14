@@ -76,10 +76,10 @@ for ns in $Z1 $Z2 $Z3; do
     --from-literal=encryptionKey="$ENC_KEY" | kubectl apply -f -
 done
 # Keystores: the GA image's own (alias wso2carbon); the gateway signs the backend JWT with it.
-docker run --rm --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
+docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
   "cp $ACP_HOME/repository/resources/security/wso2carbon.jks $ACP_HOME/repository/resources/security/client-truststore.jks /out/ \
    && \"\${JAVA_HOME:-/opt/java/openjdk}/bin/keytool\" -exportcert -rfc -alias wso2carbon -storepass wso2carbon \
-      -keystore $ACP_HOME/repository/resources/security/wso2carbon.jks > /out/gateway-jwt.pem; chmod a+r /out/*"
+      -keystore $ACP_HOME/repository/resources/security/wso2carbon.jks > /out/gateway-jwt.pem; chmod a+r /out/*.jks /out/*.pem"
 grep -q 'BEGIN CERTIFICATE' "$OUT/gateway-jwt.pem"
 for ns in $Z1 $Z2 $Z3; do
   kubectl -n "$ns" create secret generic apim-keystore-secret --dry-run=client -o yaml \
@@ -109,7 +109,7 @@ chmod a+r "$OUT"/certs/*
 
 # Data stores and partner mocks
 kubectl -n $Z3 create configmap pg-ledger-init --from-file=01-init.sql="$ROOT/deploy/compose/postgres/init.sql" --dry-run=client -o yaml | kubectl apply -f -
-docker run --rm --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
+docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
   "cp $ACP_HOME/dbscripts/apimgt/postgresql.sql /out/apimgt-postgresql.sql && cp $ACP_HOME/dbscripts/postgresql.sql /out/shared-postgresql.sql && chmod a+r /out/*.sql"
 SZ=$(( $(stat -c %s "$OUT/apimgt-postgresql.sql") + $(stat -c %s "$OUT/shared-postgresql.sql") ))
 (( SZ < 1000000 )) || { echo "APIM dbscripts ($SZ bytes) exceed the ConfigMap limit" >&2; exit 1; }
