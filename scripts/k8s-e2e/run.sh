@@ -90,7 +90,7 @@ openssl x509 -req -in "$OUT/certs/mi.csr" -CA "$OUT/certs/lab-ca.pem" -CAkey "$O
   -extfile "$OUT/certs/mi.ext" -out "$OUT/certs/mi.crt" 2>/dev/null
 openssl pkcs12 -export -in "$OUT/certs/mi.crt" -inkey "$OUT/certs/mi.key" -certfile "$OUT/certs/lab-ca.pem" -name mi-listener \
   -passout pass:dev-mi-tls -out "$OUT/certs/mi-listener.p12"
-chmod a+r "$OUT"/certs/*
+find "$OUT/certs" -user "$(id -u)" -type f -exec chmod a+r {} +
 # Gateway TLS key (lab-CA signed; server cert on 8243 and client cert towards MI's mTLS listener).
 openssl req -newkey rsa:2048 -nodes -subj "/CN=apim-gw-wso2am-universal-gw-service.mx-z1-dmz.svc" -keyout "$OUT/certs/gw.key" -out "$OUT/certs/gw.csr" 2>/dev/null
 printf 'subjectAltName=DNS:apim-gw-wso2am-universal-gw-service.mx-z1-dmz.svc,DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n' > "$OUT/certs/gw.ext"
@@ -98,7 +98,7 @@ openssl x509 -req -in "$OUT/certs/gw.csr" -CA "$OUT/certs/lab-ca.pem" -CAkey "$O
   -extfile "$OUT/certs/gw.ext" -out "$OUT/certs/gw.crt" 2>/dev/null
 openssl pkcs12 -export -in "$OUT/certs/gw.crt" -inkey "$OUT/certs/gw.key" -certfile "$OUT/certs/lab-ca.pem" -name gateway-tls \
   -passout pass:dev-gw-tls -out "$OUT/certs/gw.p12"
-chmod a+r "$OUT"/certs/*
+find "$OUT/certs" -user "$(id -u)" -type f -exec chmod a+r {} +
 docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c '
   KT="${JAVA_HOME:-/opt/java/openjdk}/bin/keytool"
   "$KT" -importkeystore -noprompt -srckeystore /out/certs/gw.p12 -srcstoretype PKCS12 -srcstorepass dev-gw-tls \
@@ -139,7 +139,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=intruder" -addext "
   -keyout "$OUT/certs/intruder.key" -out "$OUT/certs/intruder.pem" 2>/dev/null
 kubectl -n $Z1 create secret tls mx-edge-tls --cert="$OUT/certs/edge.crt" --key="$OUT/certs/edge.key" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z1 create secret generic mx-partner-ca --from-file=ca.pem="$OUT/certs/orbit-pay-client.pem" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
-chmod a+r "$OUT"/certs/*
+find "$OUT/certs" -user "$(id -u)" -type f -exec chmod a+r {} +
 
 # Data stores and partner mocks
 kubectl -n $Z3 create configmap pg-ledger-init --from-file=01-init.sql="$ROOT/deploy/compose/postgres/init.sql" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
