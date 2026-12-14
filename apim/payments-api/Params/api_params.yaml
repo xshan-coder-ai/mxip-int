@@ -18,6 +18,7 @@ environments:
       policies: [Gold, Silver]
       mutualSslCerts:
         - tierName: Gold
+          keyType: PRODUCTION            # required by APIM 4.7 import (APIControllerUtil.handleClientCertificates)
           alias: orbit-pay-client
           path: ./certs/orbit-pay-client.pem   # generated per run by scripts/k8s-e2e/run.sh
       deploymentEnvironments:
@@ -47,6 +48,7 @@ environments:
       policies: [Gold, Silver]
       mutualSslCerts:
         - tierName: Gold
+          keyType: PRODUCTION            # required by APIM 4.7 import (APIControllerUtil.handleClientCertificates)
           alias: orbit-pay-client
           path: ./certs/orbit-pay-client.pem   # placed by CI from Vault at import time
       deploymentEnvironments:
