@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Any fault ends the run; nothing was written at NGB. The next poll retries (CH-40 §4.3). Alert on repeats. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="SettlementFetchFaultSeq">
+  <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
+  <log category="ERROR">
+    <property name="event" value="settlement-fetch-fault"/>
+    <property name="phase" expression="$ctx:stl_phase"/>
+    <property name="file" expression="$ctx:stl_name"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+    <property name="error_message" expression="$ctx:ERROR_MESSAGE"/>
+  </log>
+  <drop/>
+</sequence>

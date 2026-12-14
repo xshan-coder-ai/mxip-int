@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CPR step consumer (CH-45 §5.2): cpr-step quorum queue, client ack, prefetch 1, sequential. The flow never asks
+  the broker to redeliver: a CPR call must not repeat (TBL-CH45-04 step 6). Anything that fails before the attempt
+  leaves the step DUE, and MXTL's timer re-drives it at its current step_version (D-CH45-1); a fault after the
+  attempt records CPR_AMBIGUOUS (CPR_UNKNOWN, never a refund).
+-->
+<inboundEndpoint xmlns="http://ws.apache.org/ns/synapse" name="CprStepInbound"
+                 protocol="rabbitmq" sequence="CprStepSeq" onError="CprStepFaultSeq" suspend="false">
+  <parameters>
+    <parameter name="sequential">true</parameter>
+    <parameter name="coordination">false</parameter>
+    <parameter name="rabbitmq.server.host.name">$SYSTEM:RABBIT_HOST</parameter>
+    <parameter name="rabbitmq.server.port">$SYSTEM:RABBIT_PORT</parameter>
+    <parameter name="rabbitmq.connection.ssl.enabled">$SYSTEM:RABBIT_TLS</parameter>
+    <parameter name="rabbitmq.server.user.name">mi-dispatch</parameter>
+    <parameter name="rabbitmq.server.password">$SYSTEM:RABBIT_MI_PASSWORD</parameter>
+    <parameter name="rabbitmq.server.virtual.host">mx</parameter>
+    <parameter name="rabbitmq.queue.name">cpr-step</parameter>
+    <parameter name="rabbitmq.queue.autodeclare">false</parameter>
+    <parameter name="rabbitmq.exchange.autodeclare">false</parameter>
+    <parameter name="rabbitmq.queue.auto.ack">false</parameter>
+    <parameter name="rabbitmq.channel.consumer.qos">1</parameter>
+    <parameter name="rabbitmq.message.content.type">application/json</parameter>
+  </parameters>
+</inboundEndpoint>

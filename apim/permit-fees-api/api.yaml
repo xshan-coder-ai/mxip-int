@@ -1,0 +1,42 @@
+# apictl project descriptor for APIM 4.7.0: partner permit-fee quotes (CH-45 D-026). Same security model as
+# PaymentsAPI (token AND client certificate); read-only, so no request schema and a short gateway timeout.
+type: api
+version: v4.7.0
+data:
+  name: PermitFeesAPI
+  context: /permits
+  version: v1
+  provider: admin
+  lifeCycleStatus: CREATED
+  type: HTTP
+  transport: [https]
+  isDefaultVersion: true
+  enableSchemaValidation: false
+  policies: [Gold, Silver]
+  apiThrottlingPolicy: MxPartnerBurst
+  authorizationHeader: Authorization
+  securityScheme: [oauth2, mutualssl, oauth_basic_auth_api_key_mandatory, mutualssl_mandatory]
+  keyManagers: [all]
+  visibility: RESTRICTED
+  visibleRoles: [mx-partner]
+  corsConfiguration:
+    corsConfigurationEnabled: false
+  endpointConfig:
+    endpoint_type: http
+    production_endpoints:
+      url: https://mi.mx-z2-int.svc:8253/permits/v1
+      config:
+        actionDuration: "15000"         # > MI's 10 s CPR timeout; MI answers 503 first
+        actionSelect: fault
+        retryTimeOut: "0"
+    sandbox_endpoints:
+      url: https://mi.mx-z2-int.svc:8253/permits/v1
+  operations:
+    - target: /{permit_id}/fee
+      verb: GET
+      authType: Application
+      throttlingPolicy: Unlimited
+      scopes: [permits:read]
+  scopes:
+    - scope: { name: permits:read, displayName: permits:read, description: Read permit-fee quotes, bindings: [mx-partner] }
+      shared: false

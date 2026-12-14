@@ -58,6 +58,16 @@ services:
       MXTL_TRACE_SAMPLING: "1.0"
       MXTL_WEBHOOK_SIGNER_URL: http://webhook-signer:8091
       MXTL_WEBHOOK_DEFAULT_TARGET: http://toxiproxy:8667/orbit-pay/webhooks   # lab only; prod: per-partner registry
+      # Fee saga lab profile (CH-45): the CPR mock offers late registration and lists one refusal code; the
+      # refund creditor stands in for "the account NGB debited" (Q-050). Production: all three unset.
+      MXTL_SAGA_LATE_REGISTRATION: "true"
+      MXTL_SAGA_LISTED_REFUSALS: PERMIT_WITHDRAWN
+      MXTL_SAGA_REFUND_CREDITOR: NGB0099990001
+      MXTL_SAGA_ATTEMPTDEADLINE: 30s       # relaxed binding: mxtl.saga.attempt-deadline
+      MXTL_SAGA_TIMERINTERVAL: 5s
+      MXTL_RECON_MISSING_TOLERANCE_DAYS: "0"   # lab: one business date per run; production 2 (CH-40 §5.2)
+      MXTL_RECON_INTERVAL: 10s
+      MXTL_RECON_DEBIT_ACCOUNT: OPSETTLE01     # the NGB mock's settlement debit account
     healthcheck:
       # No curl/wget assumed in the JRE image: plain bash TCP.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '\"UP\"' <&3"]
@@ -70,8 +80,8 @@ services:
   ngb-mock:
     image: python:3.13-alpine
     command: ["python3", "-I", "/app/ngb_mock.py"]
-    environment: { LATE_REPLY_SECONDS: "15" }
-    volumes: [ "../../mocks/ngb/ngb_mock.py:/app/ngb_mock.py:ro" ]
+    environment: { LATE_REPLY_SECONDS: "15", SETTLEMENT_DIR: /settlement, DEBIT_ACCOUNT: OPSETTLE01 }
+    volumes: [ "../../mocks/ngb/ngb_mock.py:/app/ngb_mock.py:ro", "settlement:/settlement" ]
     ports: ["8089:8080"]
 
   # Webhook signing service (keys only here; ESO from Vault in Kubernetes). LAB KEY, dev only.
@@ -88,6 +98,24 @@ services:
     volumes: [ "../../mocks/orbitpay/orbitpay_mock.py:/app/orbitpay_mock.py:ro" ]
     ports: ["8090:8080"]
 
+  # Civic Permits Registry mock (CH-43/CH-45 LAB-4): QuoteFee, RegisterFeePaid, RequestLateRegistration.
+  cpr-mock:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/app/cpr_mock.py"]
+    environment: { SLOW_SECONDS: "15", QUOTE_AMOUNT: "25000.000" }
+    volumes: [ "../../mocks/cpr/cpr_mock.py:/app/cpr_mock.py:ro" ]
+    ports: ["8091:8080"]
+
+  # NGB settlement SFTP server (CH-40 LAB-3): MX's account sees NGB's folder READ-ONLY; key login only.
+  # The client public key and MI's known_hosts are written by scripts/e2e/run.sh (dev-only, per run).
+  sftp:
+    image: atmoz/sftp:alpine
+    command: "mx::1001:1001"
+    volumes:
+      - settlement:/home/mx/outbound/mx:ro
+      - ./.e2e/sftp/id_ed25519.pub:/home/mx/.ssh/keys/id_ed25519.pub:ro
+      - ./.e2e/sftp/ssh_host_ed25519_key:/etc/ssh/ssh_host_ed25519_key:ro      # the key MI pins in known_hosts
+
   # TCP fault proxy for MI -> NGB dispatch (LAB-3, CH-57 TBL-CH57-03). Inquiry bypasses it on purpose,
   # so a "reply lost" fault on dispatch leaves the inquiry path healthy. API on :8474.
   toxiproxy:
@@ -103,8 +131,14 @@ services:
     depends_on:
       mxtl: { condition: service_healthy }
       toxiproxy: { condition: service_started }
+      cpr-mock: { condition: service_started }
     environment:
-      JAVA_OPTS: "-Dmx.ledger.base.url=http://mxtl:8080"
+      # ngb.sftp.*: NGB settlement SFTP (CH-40 D-CH40-1); the key is dev-only, generated per e2e run.
+      JAVA_OPTS: >-
+        -Dmx.ledger.base.url=http://mxtl:8080
+        -Dngb.sftp.host=sftp -Dngb.sftp.port=22 -Dngb.sftp.user=mx -Dngb.sftp.dir=/outbound/mx
+        -Dngb.sftp.key=/home/wso2carbon/secrets/sftp/id_ed25519
+      CPR_FEES_URL: http://cpr-mock:8080/cpr/fees
       NGB_COREBANK_URL: http://toxiproxy:8666/CoreBank/TransferService            # dispatch, via fault proxy
       NGB_COREBANK_INQUIRY_URL: http://ngb-mock:8080/CoreBank/TransferService     # inquiry, direct
       RABBIT_HOST: rabbitmq
@@ -115,6 +149,8 @@ services:
     volumes:
       - ./mi/deployment.local.toml:/home/wso2carbon/wso2mi-4.6.0/conf/deployment.toml:ro
       - ./mi/gateway-jwt.pem:/home/wso2carbon/secrets/gateway-jwt.pem:ro
+      - ./.e2e/sftp/id_ed25519:/home/wso2carbon/secrets/sftp/id_ed25519:ro
+      - ./.e2e/ssh:/home/wso2carbon/.ssh:ro            # known_hosts: NGB's pinned host key
     ports: ["8290:8290", "8253:8253", "9164:9164"]
 
   apim:
@@ -148,3 +184,4 @@ services:
 
 volumes:
   pgdata: {}
+  settlement: {}     # NGB's /outbound/mx: written by the NGB mock, served read-only by sftp

@@ -46,6 +46,11 @@ mi:
     requests: { cpu: "1", memory: 2Gi }
     limits: { memory: 2Gi }
   ledgerBaseUrl: http://mxtl.mx-z3-core.svc:8080
+  cprFeesUrl: https://cpr-fees.agency.internal:8443/cpr/fees      # through the agency tunnel (CH-46); placeholder
+  # NGB settlement SFTP (CH-40 D-CH40-1): read-only account, key from the secret store, host key pinned via
+  # knownHostsConfigMap (key known_hosts). Placeholders until Q-058.
+  ngbSftp: { host: ngb-sftp.partner.internal, port: "22", user: mx-settlement, dir: /outbound/mx,
+             keySecret: "", knownHostsConfigMap: "" }
   ngbCoreBankUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
   ngbCoreBankInquiryUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
   rabbit: { host: rabbitmq.mx-z3-core.svc, port: "5671", tls: "true" }

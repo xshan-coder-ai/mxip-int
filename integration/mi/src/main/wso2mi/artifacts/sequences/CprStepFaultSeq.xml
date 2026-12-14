@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Faults in the CPR step flow. After ATTEMPT (phase CALL) the call may have reached CPR: security fault, timeout,
+  connection loss, unparsable answer -> CPR_AMBIGUOUS (CPR_UNKNOWN; never a refund; TBL-CH45-05). Before it,
+  nothing was sent: log only; MXTL's timer re-drives the DUE step at its current version. Always acked.
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="CprStepFaultSeq">
+  <log category="WARN">
+    <property name="event" value="cpr-step-fault"/>
+    <property name="step_id" expression="$ctx:step_id"/>
+    <property name="phase" expression="$ctx:cpr_phase"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+    <property name="error_message" expression="$ctx:ERROR_MESSAGE"/>
+  </log>
+  <filter source="$ctx:cpr_phase" regex="^(CALL|RECORD)$">
+    <then>
+      <property name="cpr_outcome" value="CPR_AMBIGUOUS"/>
+      <property name="cpr_code" expression="fn:concat('MI_', $ctx:ERROR_CODE)"/>
+      <property name="cpr_phase" value="RECORD_AFTER_FAULT"/>
+      <sequence key="CprRecordOutcomeSeq"/>
+    </then>
+  </filter>
+  <drop/>
+</sequence>

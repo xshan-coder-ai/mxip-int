@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 503 + Retry-After (CH-11 §5.2): CPR fault, timeout or an unrecorded quote. Never retried inside the request. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="PermitFeeUnavailableSeq">
+  <log category="WARN">
+    <property name="event" value="permit-fee-unavailable"/>
+    <property name="reason" expression="$ctx:fee_problem"/>
+    <property name="phase" expression="$ctx:fee_phase"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+  </log>
+  <payloadFactory media-type="json">
+    <format>{"type":"https://api.mx.example/problems/$1","title":"Fee quote unavailable","status":503,"detail":"retry later"}</format>
+    <args><arg evaluator="xml" expression="$ctx:fee_problem"/></args>
+  </payloadFactory>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <header name="Retry-After" scope="transport" value="30"/>
+  <property name="HTTP_SC" value="503" scope="axis2"/>
+  <property name="messageType" value="application/problem+json" scope="axis2"/>
+  <property name="NO_ENTITY_BODY" action="remove" scope="axis2"/>
+  <respond/>
+</sequence>

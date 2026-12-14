@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FetchSettlementFiles (CH-40 §4.3, D-CH40-1). MI pulls at least once and touches nothing at NGB (no move, delete
+  or lock); MXTL validates, stores and stages the file in one transaction. MI never parses records (D-CH28-1).
+    1 LIST   File connector listFiles on NGB's folder (flat, with size and mtime)
+    2 NEXT   MXTL names the next data file it has not seen whose .sha256 marker is listed (204: nothing to do)
+    3 READ   the marker, then the data file (no lock taken)
+    4 POST   raw text to MXTL with name, mtime and marker: 201 staged | 200 duplicate | 202 held or quarantined
+             (alert) | 422 checksum mismatch, retried on the next poll
+  Any fault ends the run (SettlementFetchFaultSeq); nothing is written at NGB.
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="SettlementFetchSeq" onError="SettlementFetchFaultSeq">
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="stl_phase" value="LIST"/>
+  <file.listFiles configKey="ngbSftp">
+    <directoryPath>{get-property('system', 'ngb.sftp.dir')}</directoryPath>
+    <matchingPattern>NGB_MX_SETTLE_.*</matchingPattern>
+    <recursive>false</recursive>
+    <responseFormat>Flat</responseFormat>
+    <sortingAttribute>Name</sortingAttribute>
+    <sortingOrder>Ascending</sortingOrder>
+    <appendFileAttributes>true</appendFileAttributes>
+    <overwriteBody>true</overwriteBody>
+  </file.listFiles>
+
+  <property name="stl_phase" value="NEXT"/>
+  <property name="uri.var.ledger_path" value="/v1/settlement-files/next"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="ContentType" value="application/json" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <filter source="$axis2:HTTP_SC" regex="200">
+    <then/>
+    <else><drop/></else>
+  </filter>
+  <property name="stl_name" expression="json-eval($.name)"/>
+  <property name="stl_path" expression="json-eval($.path)"/>
+  <property name="stl_marker_path" expression="json-eval($.marker_path)"/>
+  <property name="stl_mtime" expression="json-eval($.mtime)"/>
+
+  <property name="stl_phase" value="READ_MARKER"/>
+  <file.read configKey="ngbSftp">
+    <path>{$ctx:stl_marker_path}</path>
+    <readMode>Complete File</readMode>
+    <contentType>text/plain</contentType>
+    <encoding>UTF-8</encoding>
+    <enableStreaming>false</enableStreaming>
+    <enableLock>false</enableLock>
+    <overwriteBody>true</overwriteBody>
+  </file.read>
+  <property name="stl_marker" expression="//ax:text" xmlns:ax="http://ws.apache.org/commons/ns/payload"/>
+
+  <property name="stl_phase" value="READ_DATA"/>
+  <file.read configKey="ngbSftp">
+    <path>{$ctx:stl_path}</path>
+    <readMode>Complete File</readMode>
+    <contentType>text/plain</contentType>
+    <encoding>UTF-8</encoding>
+    <enableStreaming>false</enableStreaming>
+    <enableLock>false</enableLock>
+    <overwriteBody>true</overwriteBody>
+  </file.read>
+
+  <property name="stl_phase" value="POST"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <header name="X-File-Name" scope="transport" expression="$ctx:stl_name"/>
+  <header name="X-File-Mtime" scope="transport" expression="$ctx:stl_mtime"/>
+  <header name="X-File-Marker" scope="transport" expression="fn:normalize-space($ctx:stl_marker)"/>
+  <property name="uri.var.ledger_path" value="/v1/settlement-files"/>
+  <property name="messageType" value="text/plain" scope="axis2"/>
+  <property name="ContentType" value="text/plain" scope="axis2"/>
+  <property name="non.error.http.status.codes" value="422" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <property name="stl_status" expression="$axis2:HTTP_SC"/>
+  <filter source="$ctx:stl_status" regex="^(200|201)$">
+    <then>
+      <log category="INFO">
+        <property name="event" value="settlement-file-posted"/>
+        <property name="name" expression="$ctx:stl_name"/>
+        <property name="ledger_status" expression="$ctx:stl_status"/>
+      </log>
+    </then>
+    <else>
+      <log category="WARN">
+        <property name="event" value="settlement-file-attention"/>
+        <property name="name" expression="$ctx:stl_name"/>
+        <property name="ledger_status" expression="$ctx:stl_status"/>
+      </log>
+    </else>
+  </filter>
+  <drop/>
+</sequence>

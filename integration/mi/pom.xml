@@ -77,6 +77,31 @@
 
   <build>
     <plugins>
+      <!-- File connector 7.x for the NGB settlement pull (CH-40 D-CH40-1). The CAR plugin packs connector zips
+           from resources/connectors; the zip is fetched at build time, never committed. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.8.1</version>
+        <executions>
+          <execution>
+            <id>fetch-connectors</id>
+            <phase>initialize</phase>
+            <goals><goal>copy</goal></goals>
+            <configuration>
+              <artifactItems>
+                <artifactItem>
+                  <groupId>org.wso2.integration.connector</groupId>
+                  <artifactId>mi-connector-file</artifactId>
+                  <version>7.0.0</version>
+                  <type>zip</type>
+                  <outputDirectory>${project.basedir}/src/main/wso2mi/resources/connectors</outputDirectory>
+                </artifactItem>
+              </artifactItems>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.wso2.maven</groupId>
         <artifactId>vscode-car-plugin</artifactId>

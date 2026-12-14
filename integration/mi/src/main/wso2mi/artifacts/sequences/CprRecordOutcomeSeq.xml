@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Records a step outcome in MXTL, fenced on step_version. A 409 (fenced out) is noted by MXTL, never re-sent. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="CprRecordOutcomeSeq">
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/saga-steps/', $ctx:step_id, '/outcome')"/>
+  <payloadFactory media-type="json">
+    <format>{"step_version":$1,"outcome":"$2","code":"$3","registration_ref":"$4","business_ref":"$5","permit_id":"$6","amount":"$7","currency":"$8"}</format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:step_version"/>
+      <arg evaluator="xml" expression="$ctx:cpr_outcome"/>
+      <arg evaluator="xml" expression="$ctx:cpr_code"/>
+      <arg evaluator="xml" expression="$ctx:cpr_reg_ref"/>
+      <arg evaluator="xml" expression="$ctx:m_business_ref"/>
+      <arg evaluator="xml" expression="$ctx:m_permit_id"/>
+      <arg evaluator="xml" expression="$ctx:m_amount"/>
+      <arg evaluator="xml" expression="$ctx:m_currency"/>
+    </args>
+  </payloadFactory>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <log category="INFO">
+    <property name="event" value="cpr-step-outcome"/>
+    <property name="step_id" expression="$ctx:step_id"/>
+    <property name="outcome" expression="$ctx:cpr_outcome"/>
+    <property name="code" expression="$ctx:cpr_code"/>
+    <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+  </log>
+</sequence>

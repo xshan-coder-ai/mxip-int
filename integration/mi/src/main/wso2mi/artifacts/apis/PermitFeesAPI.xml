@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Permit Fees API v1, MI side (CH-45 §3): GET /permits/v1/{permit_id}/fee.
+    1. reuse an unexpired FEE_QUOTED quote of this client from MXTL, or 409 fee-payment-in-progress (S9)
+    2. one QuoteFee to CPR; a fault or timeout is 503 + Retry-After, never retried here (the lock may exist)
+    3. record the MAPPED fields in MXTL (POST /v1/quotes) before answering; an unrecorded quote cannot be paid
+  Only mapped fields leave MI: the permit holder's name never reaches MXTL, events or logs (T44-12, T45-15).
+  Window check (CH-43 §7 rule 2) is not built: the lab has no agency calendar.
+-->
+<api xmlns="http://ws.apache.org/ns/synapse" name="PermitFeesAPI" context="/permits/{version}" version="v1" version-type="context">
+  <resource methods="GET" uri-template="/{permit_id}/fee">
+    <inSequence>
+      <filter source="$ctx:uri.var.permit_id" regex="^[A-Za-z0-9-]{1,64}$">
+        <then/>
+        <else>
+          <property name="problem_type" value="invalid-permit-id"/>
+          <property name="problem_detail" value="permit_id must be 1-64 letters, digits or dashes"/>
+          <sequence key="Respond400Seq"/>
+        </else>
+      </filter>
+      <property name="permit_id" expression="$ctx:uri.var.permit_id"/>
+      <property name="client_id" expression="$ctx:mx.client_id"/>
+      <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+      <header name="X-JWT-Assertion" scope="transport" action="remove"/>
+      <header name="X-MX-Client-Id" scope="transport" expression="$ctx:client_id"/>
+
+      <!-- 1. reuse or refuse -->
+      <property name="uri.var.ledger_path" expression="fn:concat('/v1/quotes/live?permit_id=', $ctx:permit_id)"/>
+      <!-- answers this flow handles itself; any other error status is a fault (CH-25 §5.1) -->
+      <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+      <call blocking="true"><endpoint key="MxtlLedgerGetEP"/></call>
+      <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+      <filter source="$ctx:ledger_status" regex="^(200|409)$">
+        <then>
+          <log category="INFO"><property name="event" value="permit-fee-from-ledger"/><property name="status" expression="$ctx:ledger_status"/></log>
+          <respond/>
+        </then>
+      </filter>
+
+      <!-- 2. QuoteFee -->
+      <payloadFactory media-type="xml">
+        <format>
+          <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+            <soapenv:Body>
+              <cpr:QuoteFee xmlns:cpr="urn:example:cpr:fees:v1"><cpr:PermitId>$1</cpr:PermitId></cpr:QuoteFee>
+            </soapenv:Body>
+          </soapenv:Envelope>
+        </format>
+        <args><arg evaluator="xml" expression="$ctx:permit_id"/></args>
+      </payloadFactory>
+      <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+      <header name="Action" scope="default" value="urn:example:cpr:fees:v1:QuoteFee"/>
+      <property name="messageType" value="text/xml" scope="axis2"/>
+      <property name="fee_phase" value="CPR_QUOTE"/>
+      <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
+      <call blocking="true"><endpoint key="CprFeesEP"/></call>
+      <property name="cpr_quote_ref" expression="//cpr:QuoteRef" xmlns:cpr="urn:example:cpr:fees:v1"/>
+      <property name="cpr_amount" expression="//cpr:Amount" xmlns:cpr="urn:example:cpr:fees:v1"/>
+      <property name="cpr_currency" expression="//cpr:Amount/@currency" xmlns:cpr="urn:example:cpr:fees:v1"/>
+      <property name="cpr_expires" expression="//cpr:ExpiresAt" xmlns:cpr="urn:example:cpr:fees:v1"/>
+      <filter xpath="string-length($ctx:cpr_quote_ref) = 0 or string-length($ctx:cpr_amount) = 0">
+        <then>
+          <property name="fee_problem" value="cpr-quote-unavailable"/>
+          <sequence key="PermitFeeUnavailableSeq"/>
+        </then>
+      </filter>
+
+      <!-- 3. record mapped fields in MXTL, then answer -->
+      <property name="fee_phase" value="RECORD"/>
+      <payloadFactory media-type="json">
+        <format>{"permit_id":"$1","cpr_quote_ref":"$2","amount":"$3","currency":"$4","expires_at":"$5","cpr_response":"$6"}</format>
+        <args>
+          <arg evaluator="xml" expression="$ctx:permit_id"/>
+          <arg evaluator="xml" expression="$ctx:cpr_quote_ref"/>
+          <arg evaluator="xml" expression="$ctx:cpr_amount"/>
+          <arg evaluator="xml" expression="$ctx:cpr_currency"/>
+          <arg evaluator="xml" expression="$ctx:cpr_expires"/>
+          <arg evaluator="xml" expression="fn:concat($ctx:cpr_quote_ref, '|', $ctx:permit_id, '|', $ctx:cpr_amount, '|', $ctx:cpr_currency, '|', $ctx:cpr_expires)"/>
+        </args>
+      </payloadFactory>
+      <property name="messageType" value="application/json" scope="axis2"/>
+      <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+      <header name="X-MX-Client-Id" scope="transport" expression="$ctx:client_id"/>
+      <property name="uri.var.ledger_path" value="/v1/quotes"/>
+      <property name="non.error.http.status.codes" value="409" scope="axis2"/>
+      <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+      <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+      <filter source="$ctx:ledger_status" regex="^(200|201)$">
+        <then>
+          <property name="HTTP_SC" value="200" scope="axis2"/>
+          <log category="INFO"><property name="event" value="permit-fee-quoted"/><property name="cpr_quote_ref" expression="$ctx:cpr_quote_ref"/></log>
+          <respond/>
+        </then>
+      </filter>
+      <filter source="$ctx:ledger_status" regex="409">
+        <then><respond/></then>
+      </filter>
+      <property name="fee_problem" value="quote-not-recorded"/>
+      <sequence key="PermitFeeUnavailableSeq"/>
+    </inSequence>
+    <faultSequence>
+      <property name="fee_problem" value="cpr-quote-unavailable"/>
+      <sequence key="PermitFeeUnavailableSeq"/>
+    </faultSequence>
+  </resource>
+  <handlers>
+    <handler class="io.meridian.mi.handlers.BackendJwtHandler">
+      <property name="trustedCertAlias" value="mx-gateway-jwt"/>
+      <property name="expectedIssuer" value="wso2.org/products/am"/>
+      <property name="clientIdClaim" value="http://wso2.org/claims/applicationUUId"/>
+    </handler>
+  </handlers>
+</api>

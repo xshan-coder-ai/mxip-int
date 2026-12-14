@@ -3,17 +3,54 @@
   "title": "CS-PAY v1 payment request",
   "type": "object",
   "additionalProperties": false,
-  "required": ["op_payment_ref", "amount", "currency", "creditor", "purpose"],
+  "required": [
+    "op_payment_ref",
+    "amount",
+    "currency",
+    "creditor",
+    "purpose"
+  ],
   "properties": {
-    "op_payment_ref": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._-]+$" },
-    "amount": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$" },
-    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "op_payment_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "amount": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$"
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
     "creditor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ngb_account"],
-      "properties": { "ngb_account": { "type": "string", "minLength": 6, "maxLength": 34, "pattern": "^[A-Z0-9]+$" } }
+      "required": [
+        "ngb_account"
+      ],
+      "properties": {
+        "ngb_account": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 34,
+          "pattern": "^[A-Z0-9]+$"
+        }
+      }
     },
-    "purpose": { "type": "string", "enum": ["TRANSFER", "PERMIT_FEE"] }
+    "purpose": {
+      "type": "string",
+      "enum": [
+        "TRANSFER",
+        "PERMIT_FEE"
+      ]
+    },
+    "quote_id": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "D-026: names quote Q; required for PERMIT_FEE and only for PERMIT_FEE (checked by MXTL)"
+    }
   }
 }

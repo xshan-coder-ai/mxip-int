@@ -41,10 +41,18 @@ services:
       - ./.e2e/apim-deployment.toml:${APIM_HOME}/repository/conf/deployment.toml:ro
 YAML
 
+log "2b. Dev-only SFTP keys for the settlement pull (CH-40 D-CH40-1): client key, pinned host key"
+rm -rf "$OUT/sftp" "$OUT/ssh"; mkdir -p "$OUT/sftp" "$OUT/ssh"
+ssh-keygen -q -t ed25519 -N '' -C mx-settlement-e2e -f "$OUT/sftp/id_ed25519"
+ssh-keygen -q -t ed25519 -N '' -C ngb-sftp-e2e -f "$OUT/sftp/ssh_host_ed25519_key"
+chmod 644 "$OUT/sftp/id_ed25519"          # dev-only: MI runs as another uid; production mounts it from the secret store
+printf 'sftp %s\n' "$(cut -d' ' -f1,2 "$OUT/sftp/ssh_host_ed25519_key.pub")" > "$OUT/ssh/known_hosts"
+chmod 755 "$OUT/ssh"; chmod 644 "$OUT/ssh/known_hosts"
+
 log "3. Start the stack"
 cd "$COMPOSE_DIR"
 docker compose -f docker-compose.yml -f .e2e/docker-compose.e2e.yml up -d \
-  postgres rabbitmq mxtl-migrate mxtl ngb-mock webhook-signer orbitpay-mock toxiproxy mi apim otel-collector jaeger
+  postgres rabbitmq mxtl-migrate mxtl ngb-mock webhook-signer orbitpay-mock cpr-mock sftp toxiproxy mi apim otel-collector jaeger
 wait_for() {  # name, command, timeout seconds
   local t=0; until eval "$2" >/dev/null 2>&1; do
     t=$((t+5)); if (( t > $3 )); then echo "TIMEOUT waiting for $1" >&2; docker compose ps; docker compose logs --tail 200 "$4" >&2; exit 1; fi; sleep 5
@@ -55,9 +63,13 @@ wait_for mxtl "curl -sf http://localhost:8080/actuator/health/readiness" 300 mxt
 wait_for mi "[ \"\$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8290/payments/v1/01ARZ3NDEKTSV4RRFFQ69G5FAV)\" = 401 ]" 300 mi
 wait_for apim "curl -skf $APIM/services/Version" 600 apim
 
-log "4. Import the local Payments API variant"
-VARIANT="$OUT/payments-api"; rm -rf "$VARIANT"; cp -r "$ROOT/apim/payments-api" "$VARIANT"
-python3 - "$VARIANT/api.yaml" "$VARIANT/Definitions/swagger.yaml" <<'PY'
+log "4. Import local variants of the Payments and Permit Fees APIs"
+apictl add env e2e --apim "$APIM" >/dev/null 2>&1 || true
+apictl login e2e -u admin -p admin -k
+import_local() {  # project-dir api-name
+  local src="$ROOT/apim/$1" variant="$OUT/$1" out=""
+  rm -rf "$variant"; cp -r "$src" "$variant"
+  python3 - "$variant/api.yaml" "$variant/Definitions/swagger.yaml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
 a = d["data"]
@@ -77,17 +89,18 @@ for path in spec.get("paths", {}).values():
         if isinstance(op, dict): op.pop("security", None)
 yaml.safe_dump(spec, open(o, "w"), sort_keys=False)
 PY
-apictl add env e2e --apim "$APIM" >/dev/null 2>&1 || true
-apictl login e2e -u admin -p admin -k
-apictl import api -f "$VARIANT" -e e2e --params "$ROOT/apim/payments-api/Params/api_params.yaml" --update --rotate-revision -k \
-  || apictl import api -f "$VARIANT" -e e2e --params "$ROOT/apim/payments-api/Params/api_params.yaml" -k
-# The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
-for _ in $(seq 1 24); do
-  out=$(apictl change-status api -a Publish -n PaymentsAPI -v v1 -e e2e -k 2>&1) && break
-  grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
-  sleep 5
-done
-echo "$out" | tail -2   # already PUBLISHED is fine
+  apictl import api -f "$variant" -e e2e --params "$src/Params/api_params.yaml" --update --rotate-revision -k \
+    || apictl import api -f "$variant" -e e2e --params "$src/Params/api_params.yaml" -k
+  # The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
+  for _ in $(seq 1 24); do
+    out=$(apictl change-status api -a Publish -n "$2" -v v1 -e e2e -k 2>&1) && break
+    grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
+    sleep 5
+  done
+  echo "$2: $(echo "$out" | tail -1)"   # already PUBLISHED is fine
+}
+import_local payments-api PaymentsAPI
+import_local permit-fees-api PermitFeesAPI
 
 log "5. DevPortal app, subscription, token"
 DCR=$(curl -sk -u "$ADMIN" -H 'Content-Type: application/json' -X POST "$APIM/client-registration/v0.17/register" \
@@ -101,6 +114,10 @@ API_ID=""; for _ in $(seq 1 30); do
 done; [[ -n "$API_ID" ]] || { echo "API not visible in DevPortal" >&2; exit 1; }
 APP_ID=$(curl -sk "${AUTH[@]}" -X POST "$DP/applications" -d '{"name":"orbit-pay-e2e","throttlingPolicy":"Unlimited","description":"e2e"}' | jq -r .applicationId)
 curl -skf "${AUTH[@]}" -X POST "$DP/subscriptions" -d "{\"applicationId\":\"$APP_ID\",\"apiId\":\"$API_ID\",\"throttlingPolicy\":\"Unlimited\"}" >/dev/null
+FEES_ID=""; for _ in $(seq 1 30); do
+  FEES_ID=$(curl -sk "${AUTH[@]}" "$DP/apis?query=name:PermitFeesAPI" | jq -r '.list[0].id // empty'); [[ -n "$FEES_ID" ]] && break; sleep 5
+done; [[ -n "$FEES_ID" ]] || { echo "PermitFeesAPI not visible in DevPortal" >&2; exit 1; }
+curl -skf "${AUTH[@]}" -X POST "$DP/subscriptions" -d "{\"applicationId\":\"$APP_ID\",\"apiId\":\"$FEES_ID\",\"throttlingPolicy\":\"Unlimited\"}" >/dev/null
 KEYS=$(curl -sk "${AUTH[@]}" -X POST "$DP/applications/$APP_ID/generate-keys" \
   -d '{"keyType":"PRODUCTION","keyManager":"Resident Key Manager","grantTypesToBeSupported":["client_credentials"],"callbackUrl":"","validityTime":3600}')
 CK=$(jq -r .consumerKey <<<"$KEYS"); CS=$(jq -r .consumerSecret <<<"$KEYS")

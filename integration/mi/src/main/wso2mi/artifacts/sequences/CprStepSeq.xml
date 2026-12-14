@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  RegisterFeePaid / RequestLateRegistration (CH-45 TBL-CH45-04), all calls BLOCKING:
+    1 CLAIM    compare-and-set on (DUE, step_version) in MXTL; refused -> ack, nothing else
+    2 BUILD    the request from MXTL's claim answer (business reference = saga_id)
+    3 VALIDATE pinned XSD gov:/mx/cpr/v1/fees-request.xsd; invalid = MX defect: step DEFECT, no attempt (D-CH43-1)
+    4 ATTEMPT  cpr_attempt_started, fenced on step_version; MI calls CPR only on the exact 200
+    6 CALL     one blocking call to one address endpoint; nothing after it re-sends (D-CH27-1)
+    7 CLASSIFY mapped fields only (TBL-CH45-05); MXTL decides which refusal codes are listed (Q-069)
+    8 RECORD   outcome fenced on step_version; then ack
+  Step 5 (signing after transformation) is production only (CH-41 §5.1; U-100).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="CprStepSeq" onError="CprStepFaultSeq">
+  <property name="saga_id" expression="json-eval($.saga_id)"/>
+  <property name="step_id" expression="json-eval($.step_id)"/>
+  <property name="step_version" expression="json-eval($.step_version)"/>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+
+  <!-- 1 CLAIM -->
+  <property name="cpr_phase" value="CLAIM"/>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/saga-steps/', $ctx:step_id, '/claim')"/>
+  <payloadFactory media-type="json">
+    <format>{"step_version":$1}</format>
+    <args><arg evaluator="xml" expression="$ctx:step_version"/></args>
+  </payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <filter source="$axis2:HTTP_SC" regex="200">
+    <then/>
+    <else>
+      <log category="INFO">
+        <property name="event" value="cpr-step-not-claimed"/>
+        <property name="step_id" expression="$ctx:step_id"/>
+        <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+      </log>
+      <drop/>
+    </else>
+  </filter>
+  <property name="step_version" expression="json-eval($.step_version)"/>
+  <property name="kind" expression="json-eval($.kind)"/>
+  <property name="business_ref" expression="json-eval($.business_ref)"/>
+  <property name="cpr_quote_ref" expression="json-eval($.cpr_quote_ref)"/>
+  <property name="permit_id" expression="json-eval($.permit_id)"/>
+  <property name="amount" expression="json-eval($.amount)"/>
+  <property name="currency" expression="json-eval($.currency)"/>
+  <property name="ngb_ref" expression="json-eval($.ngb_ref)"/>
+
+  <!-- 2 BUILD -->
+  <property name="cpr_phase" value="BUILD"/>
+  <filter source="$ctx:kind" regex="LATE_REG">
+    <then>
+      <property name="cpr_action" value="urn:example:cpr:fees:v1:RequestLateRegistration"/>
+      <payloadFactory media-type="xml">
+        <format>
+          <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+            <soapenv:Body>
+              <cpr:RequestLateRegistration xmlns:cpr="urn:example:cpr:fees:v1">
+                <cpr:BusinessRef>$1</cpr:BusinessRef><cpr:QuoteRef>$2</cpr:QuoteRef><cpr:PermitId>$3</cpr:PermitId>
+                <cpr:Amount currency="$4">$5</cpr:Amount><cpr:BankRef>$6</cpr:BankRef>
+              </cpr:RequestLateRegistration>
+            </soapenv:Body>
+          </soapenv:Envelope>
+        </format>
+        <args>
+          <arg evaluator="xml" expression="$ctx:business_ref"/><arg evaluator="xml" expression="$ctx:cpr_quote_ref"/>
+          <arg evaluator="xml" expression="$ctx:permit_id"/><arg evaluator="xml" expression="$ctx:currency"/>
+          <arg evaluator="xml" expression="$ctx:amount"/><arg evaluator="xml" expression="$ctx:ngb_ref"/>
+        </args>
+      </payloadFactory>
+    </then>
+    <else>
+      <property name="cpr_action" value="urn:example:cpr:fees:v1:RegisterFeePaid"/>
+      <payloadFactory media-type="xml">
+        <format>
+          <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+            <soapenv:Body>
+              <cpr:RegisterFeePaid xmlns:cpr="urn:example:cpr:fees:v1">
+                <cpr:BusinessRef>$1</cpr:BusinessRef><cpr:QuoteRef>$2</cpr:QuoteRef><cpr:PermitId>$3</cpr:PermitId>
+                <cpr:Amount currency="$4">$5</cpr:Amount><cpr:BankRef>$6</cpr:BankRef>
+              </cpr:RegisterFeePaid>
+            </soapenv:Body>
+          </soapenv:Envelope>
+        </format>
+        <args>
+          <arg evaluator="xml" expression="$ctx:business_ref"/><arg evaluator="xml" expression="$ctx:cpr_quote_ref"/>
+          <arg evaluator="xml" expression="$ctx:permit_id"/><arg evaluator="xml" expression="$ctx:currency"/>
+          <arg evaluator="xml" expression="$ctx:amount"/><arg evaluator="xml" expression="$ctx:ngb_ref"/>
+        </args>
+      </payloadFactory>
+    </else>
+  </filter>
+  <property name="messageType" value="text/xml" scope="axis2"/>
+
+  <!-- 3 VALIDATE against the pinned request schema, before any attempt -->
+  <property name="cpr_phase" value="VALIDATE"/>
+  <validate cache-schema="true">
+    <schema key="gov:/mx/cpr/v1/fees-request.xsd"/>
+    <on-fail>
+      <property name="defect_reason" expression="$ctx:ERROR_MESSAGE"/>
+      <property name="uri.var.ledger_path" expression="fn:concat('/v1/saga-steps/', $ctx:step_id, '/defect')"/>
+      <payloadFactory media-type="json">
+        <format>{"step_version":$1,"reason":"$2"}</format>
+        <args><arg evaluator="xml" expression="$ctx:step_version"/><arg evaluator="xml" expression="$ctx:defect_reason"/></args>
+      </payloadFactory>
+      <property name="messageType" value="application/json" scope="axis2"/>
+      <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+      <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+      <log category="ERROR">
+        <property name="event" value="cpr-step-defect"/>
+        <property name="step_id" expression="$ctx:step_id"/>
+        <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+      </log>
+      <drop/>
+    </on-fail>
+  </validate>
+  <enrich>
+    <source type="envelope" clone="true"/>
+    <target type="property" property="cpr_request"/>
+  </enrich>
+
+  <!-- 4 ATTEMPT (fenced) -->
+  <property name="cpr_phase" value="ATTEMPT"/>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/saga-steps/', $ctx:step_id, '/attempt')"/>
+  <payloadFactory media-type="json">
+    <format>{"step_version":$1}</format>
+    <args><arg evaluator="xml" expression="$ctx:step_version"/></args>
+  </payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <filter source="$axis2:HTTP_SC" regex="200">
+    <then/>
+    <else>
+      <log category="WARN">
+        <property name="event" value="cpr-attempt-refused"/>
+        <property name="step_id" expression="$ctx:step_id"/>
+        <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+      </log>
+      <drop/>
+    </else>
+  </filter>
+
+  <!-- 6 CALL: from here a fault is ambiguous (CprStepFaultSeq records CPR_AMBIGUOUS) -->
+  <property name="cpr_phase" value="CALL"/>
+  <enrich>
+    <source type="property" property="cpr_request"/>
+    <target type="envelope"/>
+  </enrich>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
+  <header name="Action" scope="default" expression="$ctx:cpr_action"/>
+  <property name="messageType" value="text/xml" scope="axis2"/>
+  <call blocking="true"><endpoint key="CprFeesEP"/></call>
+
+  <!-- 7 CLASSIFY: mapped fields only -->
+  <property name="cpr_status" expression="//cpr:Status" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="cpr_code" expression="//cpr:Code" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="cpr_reg_ref" expression="//cpr:RegistrationRef" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="m_business_ref" expression="//cpr:BusinessRef" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="m_permit_id" expression="//cpr:PermitId" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="m_amount" expression="//cpr:Amount" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="m_currency" expression="//cpr:Amount/@currency" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <switch source="$ctx:cpr_status">
+    <case regex="REGISTERED"><property name="cpr_outcome" value="CPR_REGISTERED"/></case>
+    <case regex="ALREADY_PAID"><property name="cpr_outcome" value="CPR_ALREADY"/></case>
+    <case regex="REJECTED">
+      <filter source="$ctx:cpr_code" regex="QUOTE_EXPIRED">
+        <then><property name="cpr_outcome" value="CPR_QUOTE_EXPIRED"/></then>
+        <else><property name="cpr_outcome" value="CPR_REFUSED"/></else>
+      </filter>
+    </case>
+    <default><property name="cpr_outcome" value="CPR_AMBIGUOUS"/></default>
+  </switch>
+
+  <!-- 8 RECORD -->
+  <property name="cpr_phase" value="RECORD"/>
+  <sequence key="CprRecordOutcomeSeq"/>
+  <drop/>
+</sequence>

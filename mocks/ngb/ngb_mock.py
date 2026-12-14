@@ -11,6 +11,12 @@ NOT posted again (returns the original NgbRef), as a bank deduplicating on the e
 The oracle still counts every SubmitTransfer call, so a duplicate send is a break (O1).
 
 Admin: GET /__admin/requests (WireMock-compatible shape), POST /__admin/reset.
+
+Settlement file (CH-40 TBL-CH40-03, fictional Class 4): POST /__admin/settlement-file writes
+NGB_MX_SETTLE_<business_date>_<seq>.csv into SETTLEMENT_DIR (the read-only SFTP folder), data first,
+then <name>.sha256 (the done marker). One POST record per posting made so far. Body (all optional):
+  {"business_date": "YYYY-MM-DD", "file_seq": 1, "amount_delta": {"<e2e_id>": "1.000"},
+   "omit": ["<e2e_id>"], "extra": [{"e2e_id": "...", "amount": "50.000"}], "truncate": false}
 """
 import json
 import os
@@ -30,6 +36,12 @@ ENV = ('<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" '
 
 _lock = threading.Lock()
 _postings = {}   # e2e_id -> ngb_ref
+_details = {}    # e2e_id -> (amount, currency, creditor, posted_at)
+CREDITOR = re.compile(r"<(?:\w+:)?CreditorAccount>\s*([^<\s]+)\s*</")
+CURRENCY = re.compile(r"<(?:\w+:)?Amount[^>]*currency=\"([A-Z]{3})\"")
+SETTLEMENT_DIR = os.environ.get("SETTLEMENT_DIR", "/settlement")
+DEBIT_ACCOUNT = os.environ.get("DEBIT_ACCOUNT", "OPSETTLE01")
+EXPONENT = {"IQD": 3, "USD": 2}
 _journal = []    # WireMock-shaped entries
 
 
@@ -53,6 +65,10 @@ def handle_soap(body):
             return 500, ENV.format(fault), 0
         with _lock:
             ref = _postings.setdefault(e2e, "NGB-" + uuid.uuid4().hex[:12].upper())
+            if e2e not in _details:
+                cur = (CURRENCY.search(body) or [None, "IQD"])[1]
+                cred = (CREDITOR.search(body) or [None, ""])[1]
+                _details[e2e] = (amount, cur, cred, time.time())
         ok = (f"<ngb:SubmitTransferResponse><ngb:EndToEndId>{e2e}</ngb:EndToEndId>"
               f"<ngb:NgbRef>{ref}</ngb:NgbRef><ngb:Status>POSTED</ngb:Status></ngb:SubmitTransferResponse>")
         return 200, ENV.format(ok), (LATE_REPLY_SECONDS if amount.endswith("777") else 0)
@@ -64,6 +80,60 @@ def handle_soap(body):
         return 200, ENV.format(f"<ngb:GetTransferStatusResponse><ngb:EndToEndId>{e2e}</ngb:EndToEndId>"
                                f"<ngb:Status>{status}</ngb:Status>{ref_xml}</ngb:GetTransferStatusResponse>"), 0
     return 400, ENV.format("<soap:Fault><soap:Code><soap:Value>soap:Sender</soap:Value></soap:Code></soap:Fault>"), 0
+
+
+def _fmt(amount, currency):
+    from decimal import Decimal
+    exp = EXPONENT.get(currency, 2)
+    return str(Decimal(amount).quantize(Decimal(1).scaleb(-exp)))
+
+
+def write_settlement(cfg):
+    """Writes one TBL-CH40-03 file and its .sha256 marker; returns the file name and record count."""
+    import datetime
+    import hashlib
+    from decimal import Decimal
+    bd = cfg.get("business_date") or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    seq = int(cfg.get("file_seq", 1))
+    omit = set(cfg.get("omit", []))
+    delta = cfg.get("amount_delta", {})
+    created = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).isoformat(timespec="seconds")
+    with _lock:
+        items = [(e, _postings[e]) + _details[e] for e in _postings if e in _details and e not in omit]
+    items.sort(key=lambda x: x[5])
+    lines = [f"H|NGB|MX|NGB-STL-{bd}-{seq:04d}|{bd}|{seq:04d}|{created}|1.0|"]
+    total = Decimal(0)
+    n = 0
+    for e2e, ref, amount, cur, cred, _ in items:
+        a = Decimal(amount) + Decimal(delta.get(e2e, "0"))
+        n += 1
+        total += a
+        lines.append(f"D|{n}|POST|{e2e}|{ref}||{_fmt(a, cur)}|{cur}|{DEBIT_ACCOUNT}|{cred}|{bd}|{bd}")
+    for x in cfg.get("extra", []):
+        n += 1
+        a = Decimal(x["amount"])
+        total += a
+        lines.append(f"D|{n}|POST|{x['e2e_id']}|{x.get('ngb_ref', 'NGB-EXTRA' + str(n))}||{_fmt(a, 'IQD')}|IQD|"
+                     f"{DEBIT_ACCOUNT}|{x.get('creditor', 'NGB0000000000')}|{bd}|{bd}")
+    lines.append(f"T|{n}|{n}|{_fmt(total, 'IQD')}|0|{_fmt(0, 'IQD')}")
+    data = ("\n".join(lines) + "\n").encode("utf-8")
+    if cfg.get("truncate"):
+        data = data[: data.rfind(b"T|")]
+    name = f"NGB_MX_SETTLE_{bd.replace('-', '')}_{seq:04d}.csv"
+    os.makedirs(SETTLEMENT_DIR, exist_ok=True)
+    path = os.path.join(SETTLEMENT_DIR, name)
+    with open(path + ".part", "wb") as f:
+        f.write(data)
+    os.chmod(path + ".part", 0o644)
+    os.replace(path + ".part", path)                       # data file first ...
+    marker = hashlib.sha256(data).hexdigest() + "  " + name + "\n"
+    if cfg.get("bad_marker"):
+        marker = "0" * 64 + "  " + name + "\n"
+    with open(path + ".sha256.part", "w") as f:
+        f.write(marker)
+    os.chmod(path + ".sha256.part", 0o644)
+    os.replace(path + ".sha256.part", path + ".sha256")    # ... marker second (CH-10 §9A)
+    return name, n
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -104,9 +174,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self._read_body()
+        if self.path == "/__admin/settlement-file":
+            name, n = write_settlement(json.loads(body or "{}"))
+            self._send(201, json.dumps({"name": name, "records": n}), "application/json")
+            return
         if self.path == "/__admin/reset":
             with _lock:
                 _postings.clear()
+                _details.clear()
                 _journal.clear()
             self._send(200, "{}", "application/json")
             return

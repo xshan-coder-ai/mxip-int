@@ -1,0 +1,71 @@
+openapi: 3.0.3
+info:
+  title: MX Permit Fees API
+  version: v1
+  contact: { name: MX Integration team, email: integration@mx.example }
+  description: |
+    Permit-fee quotes (fictional MX case study, CH-45 D-026). MI asks the Civic Permits Registry for the fee,
+    records the quote in the ledger and returns its quote_id; the partner then pays with purpose PERMIT_FEE and
+    that quote_id. A live quote for the same permit is returned again (200); a fee already in progress is 409.
+servers:
+  - url: https://api.mx.example/permits/v1
+security:
+  - oauth2: [permits:read]
+tags:
+  - name: permits
+paths:
+  /{permit_id}/fee:
+    get:
+      operationId: getPermitFee
+      summary: Quote the fee for a permit
+      tags: [permits]
+      security:
+        - oauth2: [permits:read]
+      parameters:
+        - name: permit_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 4, maxLength: 64, pattern: '^[A-Za-z0-9-]+$' }
+      x-throttling-tier: Unlimited
+      responses:
+        '200':
+          description: Quote recorded (or the live quote reused)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Quote' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.mx.example/oauth2/token
+          scopes:
+            permits:read: Read permit-fee quotes
+  responses:
+    Problem:
+      description: RFC 9457 problem
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Quote:
+      type: object
+      required: [quote_id, permit_id, amount, currency, expires_at]
+      properties:
+        quote_id: { type: string }
+        permit_id: { type: string }
+        amount: { type: string }
+        currency: { type: string }
+        expires_at: { type: string, format: date-time }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }

@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import check, check_webhooks
+from check_invariants import check, check_recon, check_saga, check_webhooks
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -85,6 +85,81 @@ class O9Test(unittest.TestCase):
         self.assertTrue(any("no webhook delivery record" in b for b in check_webhooks([TXN], GOOD_JOURNAL, [], [])))
         self.assertTrue(any("without a WEBHOOK_UNDELIVERABLE" in b for b in check_webhooks(
             [TXN], GOOD_JOURNAL, [dict(DEL, status="UNDELIVERABLE")], [])))
+
+
+S = "01ARYZ6S41TSV4RRFFQ69G5SAG"
+R = "01ARYZ6S41TSV4RRFFQ69G5REF"
+
+
+def sj(i, typ, frm, to, actor="mxtl"):
+    return {"id": i, "saga_id": S, "entry_type": typ, "from_state": frm, "to_state": to, "actor": actor, "evidence": {}}
+
+
+REFUND = {"mx_txn_id": R, "e2e_id": "MXE" + R, "client_id": "mx-saga", "op_payment_ref": "RF-" + S,
+          "state": "COMPLETED", "refund_of": T}
+REFUNDED_SAGA = {"saga_id": S, "state": "REFUNDED", "mx_txn_id": T, "refund_txn_id": R}
+REFUND_JOURNAL = [sj(1, "CPR_ATTEMPT_STARTED", None, None), sj(2, "CPR_DEFINITIVE_REFUSAL", "PAID", "COMPENSATING"),
+                  sj(3, "REFUND_RELEASED", "COMPENSATING", "COMPENSATING", "ops.a+ops.b"),
+                  sj(4, "REFUND_COMPLETED", "COMPENSATING", "REFUNDED")]
+CPR_CALL = {"op": "RegisterFeePaid", "business_ref": S}
+
+
+class SagaOracleTest(unittest.TestCase):
+    def test_refund_path_passes(self):
+        self.assertEqual([], check_saga([TXN, REFUND], [REFUNDED_SAGA], REFUND_JOURNAL, [CPR_CALL]))
+
+    def test_registered_and_refunded(self):
+        b = check_saga([TXN, REFUND], [dict(REFUNDED_SAGA, state="REGISTERED")], REFUND_JOURNAL, [])
+        self.assertTrue(any("REGISTERED and refunded" in x for x in b))
+
+    def test_two_live_refunds(self):
+        b = check_saga([TXN, REFUND, dict(REFUND, mx_txn_id="X" * 26)], [REFUNDED_SAGA], REFUND_JOURNAL, [])
+        self.assertTrue(any("live refunds" in x for x in b))
+
+    def test_cpr_call_without_attempt_record(self):
+        b = check_saga([TXN, REFUND], [REFUNDED_SAGA], REFUND_JOURNAL, [CPR_CALL, CPR_CALL])
+        self.assertTrue(any("attempt records" in x for x in b))
+
+    def test_compensation_on_unknown(self):
+        j2 = [sj(1, "CPR_ATTEMPT_STARTED", None, None), sj(2, "CPR_AMBIGUOUS", "PAID", "COMPENSATING")]
+        b = check_saga([TXN], [dict(REFUNDED_SAGA, state="COMPENSATING", refund_txn_id=None)], j2, [])
+        self.assertTrue(any("entered COMPENSATING on CPR_AMBIGUOUS" in x for x in b))
+
+    def test_refund_by_one_person(self):
+        j2 = [dict(r, actor="ops.a+ops.a") if r["entry_type"] == "REFUND_RELEASED" else r for r in REFUND_JOURNAL]
+        self.assertTrue(any("four-eyes" in x for x in check_saga([TXN, REFUND], [REFUNDED_SAGA], j2, [])))
+
+    def test_refunded_before_refund_completes(self):
+        b = check_saga([TXN, dict(REFUND, state="SUBMITTING")], [REFUNDED_SAGA], REFUND_JOURNAL, [])
+        self.assertTrue(any("REFUNDED but refund" in x for x in b))
+
+
+class ReconOracleTest(unittest.TestCase):
+    REC = {"file_id": 1, "rec_no": 1, "rec_type": "POST", "e2e_id": E, "outcome": "MATCH"}
+
+    def test_settled_with_match_passes(self):
+        self.assertEqual([], check_recon([dict(TXN, state="SETTLED")], GOOD_JOURNAL, [self.REC], []))
+
+    def test_settled_without_match(self):
+        b = check_recon([dict(TXN, state="SETTLED")], GOOD_JOURNAL, [dict(self.REC, outcome="BREAK_FIELD_MISMATCH")], [])
+        self.assertTrue(any(x.startswith("O12 SETTLED") for x in b))
+
+    def test_exception_without_break(self):
+        b = check_recon([dict(TXN, state="RECON_EXCEPTION")], GOOD_JOURNAL, [], [])
+        self.assertTrue(any("without a recorded break" in x for x in b))
+
+    def test_failed_from_absence(self):
+        jr = GOOD_JOURNAL + [j(4, "SETTLEMENT_MISSING", "COMPLETED", "FAILED", 4000)]
+        self.assertTrue(any("made FAILED" in x for x in check_recon([TXN], jr, [], [])))
+
+    def test_unmatched_without_break(self):
+        b = check_recon([], [], [dict(self.REC, e2e_id="MXE" + "Z" * 26, outcome="UNMATCHED")], [])
+        self.assertTrue(any("unmatched record" in x for x in b))
+
+    def test_webhook_under_exception_keeps_status(self):
+        t = dict(TXN, state="RECON_EXCEPTION", status_before_exception="COMPLETED")
+        att = [{"status": 200, "mx_txn_id": T, "payment_status": "COMPLETED", "event_id": "e1"}]
+        self.assertEqual([], check_webhooks([t], GOOD_JOURNAL, [], att))
 
 
 if __name__ == "__main__":

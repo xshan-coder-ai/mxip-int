@@ -116,6 +116,10 @@ components:
           properties:
             ngb_account: { type: string, minLength: 6, maxLength: 34, pattern: '^[A-Z0-9]+$' }
         purpose: { type: string, enum: [TRANSFER, PERMIT_FEE] }
+        quote_id:
+          type: string
+          description: Permit-fee quote from GET /permits/v1/{permit_id}/fee (D-026); required for PERMIT_FEE
+          pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
     Accepted:
       type: object
       required: [mx_txn_id, op_payment_ref, status]

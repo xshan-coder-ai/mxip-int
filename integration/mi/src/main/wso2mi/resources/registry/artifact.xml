@@ -10,4 +10,12 @@
       <properties/>
     </item>
   </artifact>
+  <artifact name="cpr_fees_request_xsd" groupId="io.meridian.mx.resource" version="1.0.0" type="registry/resource" serverRole="EnterpriseIntegrator">
+    <item>
+      <file>fees-request.xsd</file>
+      <path>/_system/governance/mx/cpr/v1</path>
+      <mediaType>application/xml</mediaType>
+      <properties/>
+    </item>
+  </artifact>
 </artifacts>

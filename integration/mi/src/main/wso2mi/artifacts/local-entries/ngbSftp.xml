@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  NGB settlement SFTP connection (CH-40 D-CH40-1): File connector 7.x, read-only account, key login, NGB's host key
+  pinned (strictHostKeyChecking; ~/.ssh/known_hosts of the MI user). Values come from system properties set per
+  environment (JAVA_OPTS); the private key file is mounted from the secret store, never in the image (D-CH29-1).
+-->
+<localEntry xmlns="http://ws.apache.org/ns/synapse" key="ngbSftp">
+  <file.init>
+    <connectionType>SFTP</connectionType>
+    <name>ngbSftp</name>
+    <host>{get-property('system', 'ngb.sftp.host')}</host>
+    <port>{get-property('system', 'ngb.sftp.port')}</port>
+    <username>{get-property('system', 'ngb.sftp.user')}</username>
+    <privateKeyFilePath>{get-property('system', 'ngb.sftp.key')}</privateKeyFilePath>
+    <strictHostKeyChecking>true</strictHostKeyChecking>
+    <userDirIsRoot>false</userDirIsRoot>
+    <sftpConnectionTimeout>10000</sftpConnectionTimeout>
+    <sftpSessionTimeout>30000</sftpSessionTimeout>
+  </file.init>
+</localEntry>

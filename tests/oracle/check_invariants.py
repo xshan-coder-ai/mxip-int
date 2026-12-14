@@ -14,11 +14,17 @@ Checks implemented here:
   O10 every state change is journalled: the journal forms an unbroken from->to chain ending in the current state
   O9  webhooks: no accepted webhook contradicts the ledger (status, event_id), no webhook was rejected for its
       signature, and every partner-visible final state is DELIVERED (receiver accepted that event) or recorded
-      UNDELIVERABLE with a journal row
+      UNDELIVERABLE with a journal row (RECON_EXCEPTION keeps the partner status it had, CH-40 §6)
+  O11 fee saga (CH-45 S1-S9): no saga both REGISTERED and refunded; at most one non-FAILED refund per saga; every
+      CPR register/late-registration call at the mock has its own CPR_ATTEMPT_STARTED record; every COMPENSATING
+      entry rests on a listed refusal or a four-eyes resolution; every refund was released by two people;
+      REFUNDED only with a completed refund
+  O12 reconciliation (CH-40 D-CH40-2): SETTLED only with a fully matching file record; absence never makes FAILED;
+      every RECON_EXCEPTION has a recorded break; every unmatched bank record has a break
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
-                           [--orbitpay http://localhost:8090] [--drain-seconds 120]
+                           [--orbitpay http://localhost:8090] [--cpr http://localhost:8091] [--drain-seconds 120]
 """
 import argparse
 import json
@@ -47,7 +53,8 @@ def psql_json(compose_dir: str, sql: str):
 def load_ledger(compose_dir: str):
     txns = psql_json(compose_dir, """
         SELECT coalesce(json_agg(t), '[]') FROM (
-          SELECT mx_txn_id, e2e_id, client_id, op_payment_ref, state FROM mx_transaction) t""")
+          SELECT mx_txn_id, e2e_id, client_id, op_payment_ref, state, status_before_exception, purpose, refund_of
+            FROM mx_transaction) t""")
     journal = psql_json(compose_dir, """
         SELECT coalesce(json_agg(j ORDER BY j.id), '[]') FROM (
           SELECT id, mx_txn_id, entry_type, from_state, to_state, claim_version, evidence,
@@ -100,6 +107,8 @@ def check_webhooks(txns, journal, deliveries, attempts):
             breaks.append(f"O9 accepted webhook for unknown transaction {a.get('mx_txn_id')}")
             continue
         expected = PARTNER_STATUS.get(t["state"])
+        if t["state"] == "RECON_EXCEPTION":
+            expected = PARTNER_STATUS.get(t.get("status_before_exception") or "", "PENDING")
         if a.get("payment_status") != expected:
             breaks.append(f"O9 webhook for {t['mx_txn_id']} said {a.get('payment_status')}, ledger state {t['state']}")
         if a.get("body_event_id_matches_header") is False:
@@ -216,11 +225,103 @@ def check(txns, journal, idem, calls):
     return breaks
 
 
+def load_saga(compose_dir: str):
+    sagas = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(s), '[]') FROM (
+          SELECT saga_id, state, mx_txn_id, refund_txn_id FROM mx_saga) s""")
+    sjournal = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(j ORDER BY j.id), '[]') FROM (
+          SELECT id, saga_id, entry_type, from_state, to_state, actor, evidence FROM mx_saga_journal) j""")
+    return sagas, sjournal
+
+
+def load_recon(compose_dir: str):
+    records = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(r), '[]') FROM (
+          SELECT file_id, rec_no, rec_type, e2e_id, outcome FROM mx_settlement_record) r""")
+    breaks = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(b), '[]') FROM (
+          SELECT break_type, mx_txn_id, e2e_id, file_id, rec_no, status FROM mx_recon_break) b""")
+    return records, breaks
+
+
+def load_cpr_calls(cpr: str):
+    if not cpr:
+        return []
+    with urllib.request.urlopen(f"{cpr}/__admin/calls", timeout=30) as r:
+        return json.load(r).get("calls", [])
+
+
+COMPENSATION_GROUNDS = {"CPR_DEFINITIVE_REFUSAL", "RESOLVED_WILL_NOT_REGISTER"}
+
+
+def check_saga(txns, sagas, sjournal, cpr_calls):
+    breaks = []
+    by_id = {t["mx_txn_id"]: t for t in txns}
+    jrn = defaultdict(list)
+    for r in sjournal:
+        jrn[r["saga_id"]].append(r)
+    live_refunds = Counter(t["refund_of"] for t in txns if t.get("refund_of") and t["state"] not in ("FAILED", "REJECTED"))
+    for pay, n in live_refunds.items():
+        if n > 1:
+            breaks.append(f"O11 {n} live refunds for payment {pay}")
+    attempts = Counter(r["saga_id"] for r in sjournal if r["entry_type"] == "CPR_ATTEMPT_STARTED")
+    calls = Counter(c.get("business_ref") for c in cpr_calls
+                    if c.get("op") in ("RegisterFeePaid", "RequestLateRegistration"))
+    for ref, n in calls.items():
+        if n > attempts.get(ref, 0):
+            breaks.append(f"O11 {n} CPR registration calls for saga {ref} but {attempts.get(ref, 0)} attempt records")
+    for s in sagas:
+        rows = jrn[s["saga_id"]]
+        refunded = s.get("refund_txn_id") is not None
+        if s["state"] == "REGISTERED" and refunded:
+            breaks.append(f"O11 saga {s['saga_id']} REGISTERED and refunded")
+        for r in rows:
+            if r["to_state"] == "COMPENSATING" and r["from_state"] != "COMPENSATING" \
+                    and r["entry_type"] not in COMPENSATION_GROUNDS:
+                breaks.append(f"O11 saga {s['saga_id']} entered COMPENSATING on {r['entry_type']}")
+        if refunded:
+            rel = [r for r in rows if r["entry_type"] == "REFUND_RELEASED"]
+            if not rel:
+                breaks.append(f"O11 saga {s['saga_id']} has a refund but no REFUND_RELEASED record")
+            for r in rel:
+                who = (r.get("actor") or "").split("+")
+                if len(who) != 2 or not all(who) or who[0] == who[1]:
+                    breaks.append(f"O11 saga {s['saga_id']} refund released by {r.get('actor')} (four-eyes)")
+            if not any(r["to_state"] == "COMPENSATING" for r in rows):
+                breaks.append(f"O11 saga {s['saga_id']} refunded without passing COMPENSATING")
+        if s["state"] == "REFUNDED":
+            rt = by_id.get(s.get("refund_txn_id"))
+            if rt is None or rt["state"] not in ("COMPLETED", "SETTLED"):
+                breaks.append(f"O11 saga {s['saga_id']} REFUNDED but refund is {rt and rt['state']}")
+    return breaks
+
+
+def check_recon(txns, journal, records, rbreaks):
+    breaks = []
+    matched = {r["e2e_id"] for r in records if r["outcome"] == "MATCH"}
+    broken_txn = {b["mx_txn_id"] for b in rbreaks if b.get("mx_txn_id")}
+    broken_rec = {(b.get("file_id"), b.get("rec_no")) for b in rbreaks}
+    for t in txns:
+        if t["state"] == "SETTLED" and t["e2e_id"] not in matched:
+            breaks.append(f"O12 SETTLED {t['mx_txn_id']} without a matching settlement record")
+        if t["state"] == "RECON_EXCEPTION" and t["mx_txn_id"] not in broken_txn:
+            breaks.append(f"O12 RECON_EXCEPTION {t['mx_txn_id']} without a recorded break")
+    for r in journal:
+        if r["to_state"] == "FAILED" and r["entry_type"].startswith("SETTLEMENT"):
+            breaks.append(f"O12 {r['mx_txn_id']} made FAILED by reconciliation ({r['entry_type']})")
+    for r in records:
+        if r["outcome"] == "UNMATCHED" and (r["file_id"], r["rec_no"]) not in broken_rec:
+            breaks.append(f"O12 unmatched record {r['file_id']}/{r['rec_no']} without a break")
+    return breaks
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--compose-dir", default="deploy/compose")
     ap.add_argument("--wiremock", default="http://localhost:8089")
     ap.add_argument("--orbitpay", default="http://localhost:8090")
+    ap.add_argument("--cpr", default="", help="CPR mock admin base URL; empty skips the CPR call check")
     ap.add_argument("--drain-seconds", type=int, default=120)
     a = ap.parse_args()
     drain(a.compose_dir, a.drain_seconds)
@@ -228,12 +329,18 @@ def main() -> int:
     calls = load_mock_calls(a.wiremock)
     deliveries = load_deliveries(a.compose_dir)
     attempts = load_webhooks(a.orbitpay)
-    breaks = check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
+    sagas, sjournal = load_saga(a.compose_dir)
+    records, rbreaks = load_recon(a.compose_dir)
+    cpr_calls = load_cpr_calls(a.cpr)
+    breaks = (check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
+              + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "
           f"{len(deliveries)} webhook deliveries {dict(Counter(d['status'] for d in deliveries))}, "
-          f"{len(attempts)} webhook attempts at the partner")
+          f"{len(attempts)} webhook attempts at the partner, {len(sagas)} sagas "
+          f"{dict(Counter(x['state'] for x in sagas))}, {len(records)} settlement records "
+          f"{dict(Counter(r['outcome'] for r in records))}, {len(rbreaks)} recon breaks")
     for b in breaks:
         print("BREAK", b)
     print("oracle:", "PASS" if not breaks else f"FAIL ({len(breaks)} breaks)")

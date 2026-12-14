@@ -58,6 +58,11 @@ public class SettlementIngest {
                 .param("n", name).param("s", size).param("m", mtime).query(Boolean.class).single();
     }
 
+    public boolean knownByNameAndMtime(String name, String mtime) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM mx_settlement_file WHERE name = :n AND mtime IS NOT DISTINCT FROM :m)")
+                .param("n", name).param("m", mtime).query(Boolean.class).single();
+    }
+
     @Transactional
     public Result ingest(byte[] raw, String name, String mtime, String marker) {
         byte[] hash = sha256(raw);

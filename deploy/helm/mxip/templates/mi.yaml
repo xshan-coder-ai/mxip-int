@@ -36,7 +36,13 @@ spec:
             - { name: mgmt, containerPort: 9164 }
             - { name: metrics, containerPort: 9201 }
           env:
-            - { name: JAVA_OPTS, value: "-Dmx.ledger.base.url={{ $v.ledgerBaseUrl }} -XX:MaxRAMPercentage=70" }
+            - name: JAVA_OPTS
+              value: >-
+                -Dmx.ledger.base.url={{ $v.ledgerBaseUrl }} -XX:MaxRAMPercentage=70
+                -Dngb.sftp.host={{ $v.ngbSftp.host }} -Dngb.sftp.port={{ $v.ngbSftp.port }}
+                -Dngb.sftp.user={{ $v.ngbSftp.user }} -Dngb.sftp.dir={{ $v.ngbSftp.dir }}
+                -Dngb.sftp.key=/home/wso2carbon/secrets/sftp/id_ed25519
+            - { name: CPR_FEES_URL, value: {{ $v.cprFeesUrl | quote }} }
             - { name: NGB_COREBANK_URL, value: {{ $v.ngbCoreBankUrl | quote }} }
             - { name: NGB_COREBANK_INQUIRY_URL, value: {{ $v.ngbCoreBankInquiryUrl | quote }} }
             - { name: RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
@@ -63,6 +69,12 @@ spec:
             {{- with $v.listenerKeystoreSecret }}
             - { name: listener-tls, mountPath: /home/wso2carbon/listener-tls, readOnly: true }
             {{- end }}
+            {{- with $v.ngbSftp.keySecret }}
+            - { name: ngb-sftp-key, mountPath: /home/wso2carbon/secrets/sftp, readOnly: true }
+            {{- end }}
+            {{- with $v.ngbSftp.knownHostsConfigMap }}
+            - { name: ngb-sftp-known-hosts, mountPath: /home/wso2carbon/.ssh, readOnly: true }
+            {{- end }}
           {{- include "mxip.containerSecurity" (dict "readOnly" false) | nindent 10 }}
       volumes:
         - name: gateway-jwt
@@ -74,6 +86,14 @@ spec:
         {{- with $v.listenerKeystoreSecret }}
         - name: listener-tls
           secret: { secretName: {{ . }} }
+        {{- end }}
+        {{- with $v.ngbSftp.keySecret }}
+        - name: ngb-sftp-key
+          secret: { secretName: {{ . }}, items: [ { key: id_ed25519, path: id_ed25519 } ] }
+        {{- end }}
+        {{- with $v.ngbSftp.knownHostsConfigMap }}
+        - name: ngb-sftp-known-hosts
+          configMap: { name: {{ . }} }
         {{- end }}
 ---
 apiVersion: v1

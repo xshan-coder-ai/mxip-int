@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Civic Permits Registry fee service, SOAP 1.1 through the agency tunnel (CH-43, CH-46). One address endpoint:
+  no retries, no suspension, no failover (TBL-CH45-04 step 6: nothing after the call re-sends). Timeout 10 s
+  (placeholder); a timeout after the request was written is ambiguous (CPR_UNKNOWN), never a refusal.
+  Production signs Body and Timestamp after transformation (enableSec + policy key, CH-41 §5.1; U-100);
+  the lab CPR mock takes unsigned messages.
+-->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="CprFeesEP">
+  <address uri="$SYSTEM:CPR_FEES_URL" format="soap11">
+    <timeout><duration>10000</duration><responseAction>fault</responseAction></timeout>
+    <suspendOnFailure><errorCodes>-1</errorCodes><initialDuration>0</initialDuration><progressionFactor>1.0</progressionFactor><maximumDuration>0</maximumDuration></suspendOnFailure>
+    <markForSuspension><errorCodes>-1</errorCodes></markForSuspension>
+  </address>
+</endpoint>

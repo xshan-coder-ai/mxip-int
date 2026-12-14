@@ -5,7 +5,7 @@ test:            ## unit + integration tests (needs Docker for Testcontainers)
 	cd integration/mi-extensions && mvn -B -ntp verify
 lint:            ## architecture + contract lint
 	python3 tests/arch/check_mi_boundaries.py integration/mi/src/main/wso2mi/artifacts
-	npx --yes @stoplight/spectral-cli@6 lint apim/payments-api/Definitions/swagger.yaml --ruleset .spectral.yaml
+	npx --yes @stoplight/spectral-cli@6 lint apim/payments-api/Definitions/swagger.yaml apim/permit-fees-api/Definitions/swagger.yaml --ruleset .spectral.yaml
 build:           ## CAR, extension jar, JDBC driver, images
 	integration/mi-extensions/scripts/install-mi-provided-jars.sh
 	cd integration/mi-extensions && mvn -B -ntp package -DskipTests

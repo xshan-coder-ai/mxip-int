@@ -37,6 +37,47 @@ public class SettlementController {
         return json(200, Json.object(Map.of("known", ingest.known(name, size, mtime))));
     }
 
+    /**
+     * MI posts the File connector's listFiles answer (any shape: every object with a "name" counts). Returns the
+     * next data file not yet seen (name, size, mtime; quarantined included) whose .sha256 marker is listed too,
+     * or 204. MXTL owns the file register, so MI never decides what is new.
+     */
+    @PostMapping(path = "/settlement-files/next", consumes = "application/json")
+    public ResponseEntity<byte[]> next(@RequestBody Map<String, Object> listing) {
+        java.util.List<Map<?, ?>> entries = new java.util.ArrayList<>();
+        collect(listing, entries);
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (Map<?, ?> e : entries) names.add(String.valueOf(e.get("name")));
+        java.util.TreeMap<String, Map<?, ?>> candidates = new java.util.TreeMap<>();
+        for (Map<?, ?> e : entries) {
+            String name = String.valueOf(e.get("name"));
+            if (!name.matches("^NGB_MX_SETTLE_[A-Za-z0-9_]+\\.csv$") || !names.contains(name + ".sha256")) continue;
+            String mtime = e.get("lastModifiedTime") == null ? null : String.valueOf(e.get("lastModifiedTime"));
+            if (!ingest.knownByNameAndMtime(name, mtime)) candidates.put(name, e);   // content dedupe is by hash
+        }
+        if (candidates.isEmpty()) return ResponseEntity.noContent().build();
+        Map<?, ?> e = candidates.firstEntry().getValue();
+        String name = String.valueOf(e.get("name"));
+        String path = e.get("path") == null ? name : String.valueOf(e.get("path"));
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("name", name);
+        m.put("path", path);
+        m.put("marker_path", path + ".sha256");
+        m.put("size", e.get("size") instanceof Number n ? n.longValue() : null);
+        m.put("mtime", e.get("lastModifiedTime") == null ? null : String.valueOf(e.get("lastModifiedTime")));
+        m.put("pending", candidates.size());
+        return json(200, Json.object(m));
+    }
+
+    private static void collect(Object node, java.util.List<Map<?, ?>> out) {
+        if (node instanceof Map<?, ?> map) {
+            if (map.get("name") instanceof String) out.add(map);
+            for (Object v : map.values()) collect(v, out);
+        } else if (node instanceof java.util.List<?> list) {
+            for (Object v : list) collect(v, out);
+        }
+    }
+
     @PostMapping(path = "/settlement-files", consumes = {"application/octet-stream", "text/plain"})
     public ResponseEntity<byte[]> upload(@RequestBody byte[] raw, @RequestHeader("X-File-Name") String name,
                                          @RequestHeader(name = "X-File-Mtime", required = false) String mtime,

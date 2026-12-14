@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GET on an MXTL path (quote lookup); uri.var.ledger_path is set by the caller, incl. the query string. -->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="MxtlLedgerGetEP">
+  <http method="get" uri-template="{+uri.var.ledger_base}{+uri.var.ledger_path}">
+    <timeout><duration>3000</duration><responseAction>fault</responseAction></timeout>
+    <suspendOnFailure><errorCodes>-1</errorCodes><initialDuration>0</initialDuration><progressionFactor>1.0</progressionFactor><maximumDuration>0</maximumDuration></suspendOnFailure>
+    <markForSuspension><errorCodes>-1</errorCodes></markForSuspension>
+  </http>
+</endpoint>

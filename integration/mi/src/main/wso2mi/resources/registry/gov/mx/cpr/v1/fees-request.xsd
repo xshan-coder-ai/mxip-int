@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Pinned CPR request schema (CH-43 D-CH43-1; fictional Class 4). MI validates every RegisterFeePaid and
+     RequestLateRegistration before cpr_attempt_started; a failure is an MX defect, never a CPR call. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:cpr="urn:example:cpr:fees:v1"
+           targetNamespace="urn:example:cpr:fees:v1" elementFormDefault="qualified">
+  <xs:simpleType name="Ref"><xs:restriction base="xs:string"><xs:pattern value="[A-Za-z0-9-]{1,40}"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="BusinessRef"><xs:restriction base="xs:string"><xs:pattern value="[0-9A-HJKMNP-TV-Z]{26}"/></xs:restriction></xs:simpleType>
+  <xs:simpleType name="PermitId"><xs:restriction base="xs:string"><xs:pattern value="[A-Za-z0-9-]{1,40}"/></xs:restriction></xs:simpleType>
+  <xs:complexType name="Money">
+    <xs:simpleContent>
+      <xs:extension base="xs:decimal">
+        <xs:attribute name="currency" use="required">
+          <xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="[A-Z]{3}"/></xs:restriction></xs:simpleType>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:complexType name="Registration">
+    <xs:sequence>
+      <xs:element name="BusinessRef" type="cpr:BusinessRef"/>
+      <xs:element name="QuoteRef" type="cpr:Ref"/>
+      <xs:element name="PermitId" type="cpr:PermitId"/>
+      <xs:element name="Amount" type="cpr:Money"/>
+      <xs:element name="BankRef" type="cpr:Ref"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="RegisterFeePaid" type="cpr:Registration"/>
+  <xs:element name="RequestLateRegistration" type="cpr:Registration"/>
+</xs:schema>
