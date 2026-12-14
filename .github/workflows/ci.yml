@@ -141,7 +141,7 @@ jobs:
           provenance: mode=max
           sbom: true
       - name: Trivy scan (fail on HIGH/CRITICAL with a fix)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/${{ github.repository }}/mxtl-ledger:${{ github.sha }}
           severity: HIGH,CRITICAL
@@ -155,7 +155,8 @@ jobs:
 
   deploy-dev:
     name: Deploy to dev (APIM via apictl, workloads via Helm)
-    if: github.ref == 'refs/heads/main'
+    # Needs the self-hosted mx-dev runner; enable with repository variable DEV_DEPLOY_ENABLED=true.
+    if: github.ref == 'refs/heads/main' && vars.DEV_DEPLOY_ENABLED == 'true'
     needs: [images]
     runs-on: [self-hosted, mx-dev]     # runner inside the dev network; no cluster creds in GitHub
     environment: dev
