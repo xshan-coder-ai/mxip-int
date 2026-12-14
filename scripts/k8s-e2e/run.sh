@@ -179,7 +179,7 @@ DCR=$(curl -sk -u admin:admin -H 'Content-Type: application/json' -X POST "$APIM
 CID=$(jq -r .clientId <<<"$DCR"); CSEC=$(jq -r .clientSecret <<<"$DCR")
 utoken() { curl -sk -u "$CID:$CSEC" --data-urlencode grant_type=password --data-urlencode "username=$1" --data-urlencode "password=$2" \
   --data-urlencode "scope=$3" "$APIM/oauth2/token" | jq -r .access_token; }
-ADMIN_TOKEN=$(utoken admin admin "apim:tier_view apim:tier_manage apim:admin")
+ADMIN_TOKEN=$(utoken admin admin "apim:tier_view apim:tier_manage apim:admin apim:keymanagers_manage")
 [[ -n "$ADMIN_TOKEN" && "$ADMIN_TOKEN" != null ]] || { echo "no admin token" >&2; exit 1; }
 ADM="$APIM/api/am/admin/v4"
 if ! curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/throttling/policies/advanced" | jq -e '.list[] | select(.policyName=="MxPartnerBurst")' >/dev/null; then
@@ -188,6 +188,16 @@ if ! curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/throttling/policies/
     -d '{"policyName":"MxPartnerBurst","displayName":"MxPartnerBurst","description":"Per-API burst ceiling (CH-19)","defaultLimit":{"type":"REQUESTCOUNTLIMIT","requestCount":{"timeUnit":"min","unitTime":1,"requestCount":6000}}}'
   jq -e '.policyId' "$OUT/policy.json" >/dev/null || { cat "$OUT/policy.json"; exit 1; }
 fi
+
+# Gateways validate Resident Key Manager JWTs with a JWKS URL derived from the control plane's PUBLIC hostname
+# (unresolvable from Z1 here; in production a cross-zone hop). Validate with the signing certificate instead.
+KM_ID=$(curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/key-managers" | jq -r '.list[] | select(.name=="Resident Key Manager") | .id')
+curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/key-managers/$KM_ID" > "$OUT/km.json"
+jq --rawfile pem "$OUT/gateway-jwt.pem" '.additionalProperties.certificate_type = "PEM" | .additionalProperties.certificate_value = $pem' \
+  "$OUT/km.json" > "$OUT/km-put.json"
+curl -sk -o "$OUT/km-updated.json" -w 'Resident Key Manager -> PEM validation: HTTP %{http_code}\n' -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -X PUT "$ADM/key-managers/$KM_ID" --data-binary @"$OUT/km-put.json"
+jq -e '.additionalProperties.certificate_type == "PEM"' "$OUT/km-updated.json" >/dev/null || { head -c 800 "$OUT/km-updated.json"; exit 1; }
 
 log "8. Import the Payments API: real scopes (payments:write/read -> mx-partner), mutualssl_mandatory, Gold cert"
 WORK="$OUT/payments-api"; cp -r "$ROOT/apim/payments-api" "$WORK"
@@ -271,7 +281,7 @@ FAILED=0
 for i in $(seq 1 24); do
   call 202 "POST with cert + scoped bound token (attempt $i)" "${CERT[@]}" -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$BODY" && { FAILED=0; break; } || FAILED=1
-  grep -q '900901' "$OUT/last.body" || break      # only wait out the certificate reload, nothing else
+  grep -qE '"9009(00|01)"' "$OUT/last.body" || break   # wait out the cert reload / KM config event only
   sleep 10
 done
 PROBE_ID=$(jq -r .mx_txn_id "$OUT/last.body" 2>/dev/null || true)
