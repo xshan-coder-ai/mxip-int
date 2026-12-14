@@ -26,6 +26,8 @@ if grep -qE '^\s*\[apim\.jwt\]' "$OUT/apim-deployment.toml"; then
   echo "ERROR: image toml already has an active [apim.jwt]; edit it instead of appending" >&2; exit 1
 fi
 # The shipped toml has [apim.jwt] commented out (product-apim v4.7.0), so appending the table is valid TOML.
+# RFC 9457 problem bodies: APIM must build/format application/problem+json as JSON (response schema validation).
+printf '\n[[custom_message_formatters]]\ncontent_type = "application/problem+json"\nclass = "org.apache.synapse.commons.json.JsonStreamFormatter"\n\n[[custom_message_builders]]\ncontent_type = "application/problem+json"\nclass = "org.apache.synapse.commons.json.JsonStreamBuilder"\n' >> "$OUT/apim-deployment.toml"
 printf '\n[apim.jwt]\nenable = true\nencoding = "base64url"\nclaim_dialect = "http://wso2.org/claims"\nheader = "X-JWT-Assertion"\nsigning_algorithm = "SHA256withRSA"\n' >> "$OUT/apim-deployment.toml"
 
 log "2. Export gateway JWT signing cert for MI"

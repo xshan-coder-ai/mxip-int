@@ -80,6 +80,14 @@ public class SagaService {
             return new QuoteResult(422, "validation", "amount is not a valid " + currency + " amount", null);
         }
         if (minor <= 0) return new QuoteResult(422, "validation", "amount must be positive", null);
+        // The partner pays the quote as stated, so state it at the precision partners may send (IQD: 0 places);
+        // a CPR fee with more significant decimals than that cannot be paid and is not recorded.
+        BigDecimal payable = new BigDecimal(amount).stripTrailingZeros();
+        if (payable.scale() < 0) payable = payable.setScale(0);
+        if (payable.scale() > sagas.maxAcceptDecimals(currency)) {
+            return new QuoteResult(422, "validation", "fee is not payable at the partner precision for " + currency, null);
+        }
+        String payableText = payable.toPlainString();
 
         sagas.closeExpiredQuotedForPermit(permitId);                                      // S9 first closes an expired quote
         if (sagas.findLiveForPermit(permitId).isPresent()) {
@@ -91,7 +99,7 @@ public class SagaService {
                 .minus(props.saga().quoteSkew());                                        // never valid here when expired at CPR
         String quoteId = Ulid.next();
         String sagaId = Ulid.next();
-        sagas.insertQuote(quoteId, clientId, permitId, cprQuoteRef, minor, amount, currency, expires,
+        sagas.insertQuote(quoteId, clientId, permitId, cprQuoteRef, minor, payableText, currency, expires,
                 sha256(cprResponse == null ? "" : cprResponse));
         try {
             sagas.insertSaga(sagaId, quoteId, permitId, clientId, expires);

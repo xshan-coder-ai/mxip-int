@@ -116,8 +116,19 @@ class FeeSagaReconIT {
     // ---------------------------------------------------------------- CH-45
 
     @Test
+    void quoteIsStatedAtPartnerPrecision() {
+        SagaService.QuoteResult ok = sagas.recordQuote(CLIENT, "P-PREC-1", "CPRQ-PREC-1", "12000.000", "IQD",
+                OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(30), "<QuoteFeeResponse/>");
+        assertEquals(201, ok.status(), ok.detail());
+        assertEquals("12000", ok.quote().amountText());                         // IQD: partners send 0 places
+        SagaService.QuoteResult frac = sagas.recordQuote(CLIENT, "P-PREC-2", "CPRQ-PREC-2", "12000.500", "IQD",
+                OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(30), "<QuoteFeeResponse/>");
+        assertEquals(422, frac.status());                                       // not payable: never recorded
+    }
+
+    @Test
     void quoteToRegistrationIsOneSagaAndOneCprCall() {
-        String q = quote("P-OK-1", "CPRQ-OK-1", "25000");
+        String q = quote("P-OK-1", "CPRQ-OK-1", "25000.000");      // CPR states fils; the quote states 25000
         AcceptOutcome a = payFee(q, "25000");
         assertEquals(202, a.status());
         assertEquals("PAYMENT_PENDING", sagaState(q));

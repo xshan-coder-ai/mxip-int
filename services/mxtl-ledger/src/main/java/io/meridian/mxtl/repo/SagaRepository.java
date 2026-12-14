@@ -89,6 +89,12 @@ public class SagaRepository {
                 .update();
     }
 
+    /** Decimal places a partner may send for the currency (D-CH35-1 profile; -1 if unknown). */
+    public int maxAcceptDecimals(String currency) {
+        return jdbc.sql("SELECT max_accept_decimals FROM mx_currency WHERE code = :c").param("c", currency)
+                .query(Integer.class).optional().orElse(-1);
+    }
+
     public int currencyExponent(String currency) {
         return jdbc.sql("SELECT iso_minor_units FROM mx_currency WHERE code = :c").param("c", currency)
                 .query(Integer.class).optional().orElse(-1);

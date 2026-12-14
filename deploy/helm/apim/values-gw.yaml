@@ -63,6 +63,16 @@ wso2:
         # instead of the 10 min default: a new partner certificate is accepted within a minute.
         [transport.passthru_https.listener.ssl_profile]
         interval = 60000
+
+        # RFC 9457 problem bodies from MI/MXTL: build and format application/problem+json as JSON, otherwise
+        # response schema validation loses the body (partner saw an empty 422, M5).
+        [[custom_message_formatters]]
+        content_type = "application/problem+json"
+        class = "org.apache.synapse.commons.json.JsonStreamFormatter"
+
+        [[custom_message_builders]]
+        content_type = "application/problem+json"
+        class = "org.apache.synapse.commons.json.JsonStreamBuilder"
   deployment:
     image:
       registry: "docker.wso2.com"

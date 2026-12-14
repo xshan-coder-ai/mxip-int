@@ -29,6 +29,7 @@ dump() {
   [[ -n "${SAGA:-}" ]] && { echo "saga: $(curl -s "$MXTL/v1/sagas/$SAGA")"; echo "journal: $(sql "SELECT string_agg(entry_type || ':' || coalesce(to_state,'-'), ',' ORDER BY id) FROM mx_saga_journal WHERE saga_id = '$SAGA'")"; } || true
   echo "cpr calls: $(curl -s "$CPR/__admin/calls" | jq -c '[.calls[] | {op, permit_id, business_ref}]' | tail -c 1500)"
   echo "settlement files: $(curl -s "$MXTL/v1/settlement-files" | head -c 1500)"
+  echo "rejections: $(sql "SELECT string_agg(left(evidence::text, 300), ' | ') FROM mx_journal WHERE to_state = 'REJECTED' AND recorded_at > now() - interval '3 minutes'")"
   echo "--- mi (last 5 min, fee/settlement lines)"
   (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mi) | grep -v 'has been deployed\|Initializing' \
     | grep -iE 'permit|cpr|saga|settlement|sftp|file|connector|error|exception|caused' | grep -v non-existent | tail -80 || true
@@ -166,6 +167,7 @@ case_recon() {
   log "R0: three fresh payments"
   PM=$(pay 1100 "RCN-M-$RUN" TRANSFER); PA=$(pay 1200 "RCN-A-$RUN" TRANSFER); PX=$(pay 1300 "RCN-X-$RUN" TRANSFER)
   for i in "$PM" "$PA" "$PX"; do wait_state "$i" COMPLETED 120; done
+  sleep 2   # NGB's file header time has second precision; the cut-off must follow the payments
   UNKNOWN_E2E="MXE01$(tr -dc 'A-HJKMNP-TV-Z0-9' </dev/urandom | head -c 24)"
   REQ=$(jq -nc --arg a "MXE$PA" --arg x "MXE$PX" --arg u "$UNKNOWN_E2E" \
     '{file_seq:1, amount_delta:{($a):"1.000"}, omit:[$x], extra:[{e2e_id:$u, amount:"50.000"}]}')

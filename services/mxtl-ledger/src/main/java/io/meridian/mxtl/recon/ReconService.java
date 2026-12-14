@@ -237,7 +237,7 @@ public class ReconService {
         List<String[]> missing = jdbc.sql("""
                 SELECT t.mx_txn_id, t.e2e_id, CAST(t.completed_at AT TIME ZONE 'UTC' AS date)
                   FROM mx_transaction t
-                 WHERE t.state = 'COMPLETED' AND t.flagged IS NULL AND t.completed_at < :created
+                 WHERE t.state = 'COMPLETED' AND t.flagged IS NULL AND date_trunc('second', t.completed_at) < :created
                    AND CAST(t.completed_at AT TIME ZONE 'UTC' AS date) <= :bd
                    AND NOT EXISTS (SELECT 1 FROM mx_settlement_record r WHERE r.e2e_id = t.e2e_id AND r.rec_type = 'POST')
                  FOR UPDATE OF t""")
@@ -262,7 +262,8 @@ public class ReconService {
             }
             insertBreak("MISSING_IN_FILE:" + m[1], "MISSING_IN_FILE", m[0], m[1], fileId, null, null, past ? "OPEN" : "TIMING", false);
         }
-        // UNKNOWN rows without a record stay UNKNOWN (absence is not failure, CH-26 §5.3).
+        // NGB's creation time has second precision: a payment completed within that second is expected in the
+        // next file, not flagged now. UNKNOWN rows without a record stay UNKNOWN (absence is not failure, CH-26 §5.3).
     }
 
     // ---------------------------------------------------------------- break register
