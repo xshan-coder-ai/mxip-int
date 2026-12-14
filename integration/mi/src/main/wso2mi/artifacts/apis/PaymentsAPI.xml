@@ -6,8 +6,15 @@
   Illustrative: build and unit-test with WSO2 Integrator: MI for VS Code against MI 4.6.0.
 -->
 <api xmlns="http://ws.apache.org/ns/synapse" name="PaymentsAPI" context="/payments" version="v1" version-type="context">
-  <resource methods="POST" uri-template="/">
+  <!-- url-mapping "/*": the gateway forwards to /payments/v1 with or without a trailing slash;
+       uri-template "/" matched only the latter (MI 404 seen in e2e). POST is the only method here. -->
+  <resource methods="POST" url-mapping="/*">
     <inSequence>
+      <log category="INFO">
+        <property name="event" value="payments-accept-received"/>
+        <property name="correlation_id" expression="$trp:X-Correlation-ID"/>
+        <property name="client_id" expression="$ctx:mx.client_id"/>
+      </log>
       <property name="correlation_id" expression="$trp:X-Correlation-ID" scope="default" type="STRING"/>
       <property name="idem_key" expression="$trp:Idempotency-Key" scope="default" type="STRING"/>
 
@@ -45,6 +52,11 @@
       <call>
         <endpoint key="MxtlLedgerAcceptEP"/>
       </call>
+      <log category="INFO">
+        <property name="event" value="payments-accept-ledger-answer"/>
+        <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+        <property name="mx_txn_id" expression="$trp:X-MX-Txn-Id"/>
+      </log>
       <!-- Relay status, media type, X-MX-* headers and body bytes as the ledger produced them. -->
       <respond/>
     </inSequence>

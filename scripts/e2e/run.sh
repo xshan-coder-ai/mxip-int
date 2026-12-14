@@ -99,7 +99,7 @@ BODY='{"op_payment_ref":"PROBE-REF-1","amount":"1000","currency":"IQD","creditor
 probe() { echo "--- $1"; shift; curl -sk -o /tmp/probe.body -w 'HTTP %{http_code}\n' "$@" || true; head -c 600 /tmp/probe.body; echo; }
 probe "ledger direct (expect 202)" -X POST http://localhost:8080/v1/accept -H 'Content-Type: application/json' \
   -H 'X-MX-Client-Id: probe-client' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$BODY"
-probe "MI direct, no JWT (expect 401)" -X POST http://localhost:8290/payments/v1/ -H 'Content-Type: application/json' \
+probe "MI direct, no JWT (expect 401, empty body)" -X POST http://localhost:8290/payments/v1/ -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$BODY"
 probe "gateway POST (expect 202)" -X POST "$GW/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "${BODY/PROBE-REF-1/PROBE-REF-2}"
@@ -111,7 +111,7 @@ if ! docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" grafana/k6:l
   -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1; then
   log "k6 failed: filtered logs"
   for svc in apim mi mxtl; do
-    echo "--- $svc"; docker compose logs --no-color --tail 400 "$svc" | grep -iE 'error|exception|warn|denied|unauthor|invalid' | grep -v non-existent | tail -40
+    echo "--- $svc"; docker compose logs --no-color --tail 400 "$svc" | grep -iE 'error|exception|warn|denied|unauthor|invalid|event = payments|event=payments|dispatch-' | grep -v non-existent | tail -40
   done
   exit 1
 fi

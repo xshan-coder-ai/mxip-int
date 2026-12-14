@@ -7,10 +7,7 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Clock;
 import java.util.Map;
-import org.apache.axis2.AxisFault;
-import org.apache.axis2.Constants;
 import org.apache.synapse.MessageContext;
-import org.apache.synapse.commons.json.JsonUtil;
 import org.apache.synapse.core.axis2.Axis2MessageContext;
 import org.apache.synapse.core.axis2.Axis2Sender;
 import org.apache.synapse.rest.AbstractHandler;
@@ -78,18 +75,20 @@ public class BackendJwtHandler extends AbstractHandler {
         return v;
     }
 
+    /**
+     * 401 with no entity body. Pass-through MI still holds the caller's unread input stream, so
+     * replacing the payload here would echo the request back (seen in e2e); send no body instead.
+     */
     private static void reject(MessageContext ctx, org.apache.axis2.context.MessageContext axis2) {
-        try {
-            JsonUtil.getNewJsonPayload(axis2,
-                    "{\"type\":\"https://api.mx.example/problems/unauthenticated\",\"title\":\"Unauthorized\",\"status\":401}",
-                    true, true);
-        } catch (AxisFault e) {
-            log.error("cannot build 401 payload", e);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> headers = (Map<String, Object>) axis2.getProperty(
+                org.apache.axis2.context.MessageContext.TRANSPORT_HEADERS);
+        if (headers != null) {
+            headers.clear();
+            headers.put("WWW-Authenticate", "Bearer realm=\"mxip-mi\"");
         }
-        axis2.setProperty(Constants.Configuration.MESSAGE_TYPE, "application/problem+json");
-        axis2.setProperty(Constants.Configuration.CONTENT_TYPE, "application/problem+json");
         axis2.setProperty("HTTP_SC", 401);
-        axis2.removeProperty("NO_ENTITY_BODY");
+        axis2.setProperty("NO_ENTITY_BODY", Boolean.TRUE);
         ctx.setTo(null);
         ctx.setResponse(true);
         Axis2Sender.sendBack(ctx);
