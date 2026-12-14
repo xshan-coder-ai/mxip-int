@@ -89,101 +89,120 @@ probe "CPR mock QuoteFee direct (expect 200)" -X POST "$CPR/cpr/fees" -H 'Conten
 probe "gateway GET fee (expect 200)" "$GW/permits/v1/PROBE2-$RUN/fee" -H "Authorization: Bearer $TOKEN"
 (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 2m mi) | grep -E 'permit-fee|PermitFees' | tail -5 || true
 
-log "F1: quote reused, PERMIT_FEE paid, RegisterFeePaid once -> REGISTERED"
-P="PMT-$RUN-OK"
-quote "$P"; B1="$QB"; [[ "$QS" == 200 ]] || fail "first quote $QS: $B1"
-quote "$P"; B2="$QB"; [[ "$QS" == 200 ]] || fail "second quote $QS: $B2"
-[[ "$(jq -r .quote_id <<<"$B1")" == "$(jq -r .quote_id <<<"$B2")" ]] || fail "live quote not reused: $B1 / $B2"
-grep -qi 'Layla' <<<"$B1" && fail "permit holder name left MI: $B1"
-WRONG=$(jq -nc --arg q "$(jq -r .quote_id <<<"$B1")" '{op_payment_ref:"FEE-WRONG", amount:"1", currency:"IQD", creditor:{ngb_account:"NGB0012345678"}, purpose:"PERMIT_FEE", quote_id:$q}')
-S=$(curl -sk -o /tmp/op.body -w '%{http_code}' -X POST "$GW/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$WRONG")
-[[ "$S" == 422 ]] || fail "payment with a wrong fee amount returned $S: $(cat /tmp/op.body)"
-echo "  wrong amount -> 422 $(jq -r .type /tmp/op.body)"
-fee_payment "$P"
-wait_state "$ID" COMPLETED 120
-wait_saga "$SAGA" REGISTERED 90
-[[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 1 ]] || fail "expected 1 RegisterFeePaid for $SAGA"
-echo "  1 RegisterFeePaid"
+case_f1() {
+  log "F1: quote reused, PERMIT_FEE paid, RegisterFeePaid once -> REGISTERED"
+  P="PMT-$RUN-OK"
+  quote "$P"; B1="$QB"; [[ "$QS" == 200 ]] || fail "first quote $QS: $B1"
+  quote "$P"; B2="$QB"; [[ "$QS" == 200 ]] || fail "second quote $QS: $B2"
+  [[ "$(jq -r .quote_id <<<"$B1")" == "$(jq -r .quote_id <<<"$B2")" ]] || fail "live quote not reused: $B1 / $B2"
+  grep -qi 'Layla' <<<"$B1" && fail "permit holder name left MI: $B1"
+  WRONG=$(jq -nc --arg q "$(jq -r .quote_id <<<"$B1")" '{op_payment_ref:"FEE-WRONG", amount:"1", currency:"IQD", creditor:{ngb_account:"NGB0012345678"}, purpose:"PERMIT_FEE", quote_id:$q}')
+  S=$(curl -sk -o /tmp/op.body -w '%{http_code}' -X POST "$GW/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$WRONG")
+  [[ "$S" == 422 ]] || fail "payment with a wrong fee amount returned $S: $(cat /tmp/op.body)"
+  echo "  wrong amount -> 422 $(jq -r .type /tmp/op.body)"
+  fee_payment "$P"
+  wait_state "$ID" COMPLETED 120
+  wait_saga "$SAGA" REGISTERED 90
+  [[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 1 ]] || fail "expected 1 RegisterFeePaid for $SAGA"
+  echo "  1 RegisterFeePaid"
+}
 
-log "F2: CPR timeout -> CPR_UNKNOWN, no refund; four-eyes resolution"
-fee_payment "PMT-$RUN-SLOW"
-quote "PMT-$RUN-SLOW"; [[ "$QS" == 409 ]] || fail "quote while the fee is in progress returned $QS (S9: 409)"
-echo "  second quote while in progress -> 409"
-wait_saga "$SAGA" CPR_UNKNOWN 120
-[[ "$(curl -s "$MXTL/v1/sagas/$SAGA" | jq -r .refund_txn_id)" == null ]] || fail "refund exists on an unknown"
-S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"ops.a","approver":"ops.b"}')
-[[ "$S" == 409 ]] || fail "refund release on CPR_UNKNOWN returned $S: $(cat /tmp/op.body)"
-echo "  refund release refused ($S $(jq -r .type /tmp/op.body 2>/dev/null))"
-S=$(op POST "/v1/sagas/$SAGA/resolve" '{"decision":"REGISTERED","operator":"ops.a","approver":"ops.a","evidence":"x"}')
-[[ "$S" == 422 ]] || fail "one-person resolution returned $S"
-S=$(op POST "/v1/sagas/$SAGA/resolve" '{"decision":"REGISTERED","operator":"ops.a","approver":"ops.b","evidence":"CPR fee register shows business ref (lab)"}')
-[[ "$S" == 204 ]] || fail "resolution returned $S: $(cat /tmp/op.body)"
-wait_saga "$SAGA" REGISTERED 10
-[[ "$(attempts "$SAGA")" == 1 ]] || fail "expected 1 attempt record for $SAGA, saw $(attempts "$SAGA")"
+case_f2() {
+  log "F2: CPR timeout -> CPR_UNKNOWN, no refund; four-eyes resolution"
+  fee_payment "PMT-$RUN-SLOW"
+  quote "PMT-$RUN-SLOW"; [[ "$QS" == 409 ]] || fail "quote while the fee is in progress returned $QS (S9: 409)"
+  echo "  second quote while in progress -> 409"
+  wait_saga "$SAGA" CPR_UNKNOWN 120
+  [[ "$(curl -s "$MXTL/v1/sagas/$SAGA" | jq -r .refund_txn_id)" == null ]] || fail "refund exists on an unknown"
+  S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"ops.a","approver":"ops.b"}')
+  [[ "$S" == 409 ]] || fail "refund release on CPR_UNKNOWN returned $S: $(cat /tmp/op.body)"
+  echo "  refund release refused ($S $(jq -r .type /tmp/op.body 2>/dev/null))"
+  S=$(op POST "/v1/sagas/$SAGA/resolve" '{"decision":"REGISTERED","operator":"ops.a","approver":"ops.a","evidence":"x"}')
+  [[ "$S" == 422 ]] || fail "one-person resolution returned $S"
+  S=$(op POST "/v1/sagas/$SAGA/resolve" '{"decision":"REGISTERED","operator":"ops.a","approver":"ops.b","evidence":"CPR fee register shows business ref (lab)"}')
+  [[ "$S" == 204 ]] || fail "resolution returned $S: $(cat /tmp/op.body)"
+  wait_saga "$SAGA" REGISTERED 10
+  [[ "$(attempts "$SAGA")" == 1 ]] || fail "expected 1 attempt record for $SAGA, saw $(attempts "$SAGA")"
+}
 
-log "F3: listed refusal -> COMPENSATING -> two-person refund release -> REFUNDED"
-fee_payment "PMT-$RUN-REF"
-wait_saga "$SAGA" COMPENSATING 120
-S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"ops.a","approver":"ops.a"}')
-[[ "$S" == 422 ]] || fail "one-person refund release returned $S"
-S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"fin.a","approver":"fin.b"}')
-[[ "$S" == 201 ]] || fail "refund release returned $S: $(cat /tmp/op.body)"
-RF=$(jq -r .refund_txn_id /tmp/op.body); echo "  refund $RF"
-S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"fin.a","approver":"fin.b"}')
-[[ "$S" == 200 || "$S" == 409 ]] || fail "repeated release returned $S"
-[[ "$(sql "SELECT count(*) FROM mx_transaction WHERE refund_of = '$ID'")" == 1 ]] || fail "repeated release made a second refund"
-wait_saga "$SAGA" REFUNDED 150
-echo "  refund $(state "$RF"); one refund for $ID"
+case_f3() {
+  log "F3: listed refusal -> COMPENSATING -> two-person refund release -> REFUNDED"
+  fee_payment "PMT-$RUN-REF"
+  wait_saga "$SAGA" COMPENSATING 120
+  S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"ops.a","approver":"ops.a"}')
+  [[ "$S" == 422 ]] || fail "one-person refund release returned $S"
+  S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"fin.a","approver":"fin.b"}')
+  [[ "$S" == 201 ]] || fail "refund release returned $S: $(cat /tmp/op.body)"
+  RF=$(jq -r .refund_txn_id /tmp/op.body); echo "  refund $RF"
+  S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"fin.a","approver":"fin.b"}')
+  [[ "$S" == 200 || "$S" == 409 ]] || fail "repeated release returned $S"
+  [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE refund_of = '$ID'")" == 1 ]] || fail "repeated release made a second refund"
+  wait_saga "$SAGA" REFUNDED 150
+  echo "  refund $(state "$RF"); one refund for $ID"
+}
 
-log "F4: quote expired at CPR -> late registration -> REGISTERED"
-fee_payment "PMT-$RUN-EXP"
-wait_saga "$SAGA" REGISTERED 150
-[[ "$(cpr_calls RequestLateRegistration "$SAGA")" == 1 ]] || fail "expected 1 RequestLateRegistration for $SAGA"
-[[ "$(attempts "$SAGA")" == 2 ]] || fail "expected 2 attempt records for $SAGA, saw $(attempts "$SAGA")"
-grep -q LATE_REG_REQUESTED <<<"$(sql "SELECT string_agg(coalesce(to_state,''), ',') FROM mx_saga_journal WHERE saga_id = '$SAGA'")" \
-  || fail "saga never passed LATE_REG_REQUESTED"
+case_f4() {
+  log "F4: quote expired at CPR -> late registration -> REGISTERED"
+  fee_payment "PMT-$RUN-EXP"
+  wait_saga "$SAGA" REGISTERED 150
+  [[ "$(cpr_calls RequestLateRegistration "$SAGA")" == 1 ]] || fail "expected 1 RequestLateRegistration for $SAGA"
+  [[ "$(attempts "$SAGA")" == 2 ]] || fail "expected 2 attempt records for $SAGA, saw $(attempts "$SAGA")"
+  grep -q LATE_REG_REQUESTED <<<"$(sql "SELECT string_agg(coalesce(to_state,''), ',') FROM mx_saga_journal WHERE saga_id = '$SAGA'")" \
+    || fail "saga never passed LATE_REG_REQUESTED"
+}
 
-log "F5: request outside the CPR schema -> step DEFECT, no CPR call"
-fee_payment "PMT-$RUN-$(printf 'L%.0s' {1..30})"   # 45 chars > CPR PermitId maxLength 40
-t=0; until [[ "$(sql "SELECT count(*) FROM mx_saga_step WHERE saga_id = '$SAGA' AND status = 'DEFECT'")" == 1 ]]; do
-  t=$((t+3)); (( t > 120 )) && fail "no DEFECT step for $SAGA"; sleep 3; done
-[[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 0 ]] || fail "CPR saw a registration for a defective request"
-[[ "$(saga_state "$SAGA")" == PAID ]] || fail "defect saga state $(saga_state "$SAGA")"
-echo "  DEFECT after ${t}s; saga PAID awaiting review; nothing sent"
+case_f5() {
+  log "F5: request outside the CPR schema -> step DEFECT, no CPR call"
+  fee_payment "PMT-$RUN-$(printf 'L%.0s' {1..30})"   # 45 chars > CPR PermitId maxLength 40
+  t=0; until [[ "$(sql "SELECT count(*) FROM mx_saga_step WHERE saga_id = '$SAGA' AND status = 'DEFECT'")" == 1 ]]; do
+    t=$((t+3)); (( t > 120 )) && fail "no DEFECT step for $SAGA"; sleep 3; done
+  [[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 0 ]] || fail "CPR saw a registration for a defective request"
+  [[ "$(saga_state "$SAGA")" == PAID ]] || fail "defect saga state $(saga_state "$SAGA")"
+  echo "  DEFECT after ${t}s; saga PAID awaiting review; nothing sent"
+}
 
-# ------------------------------------------------------------------------------------------------ reconciliation
-log "R0: three fresh payments"
-PM=$(pay 1100 "RCN-M-$RUN" TRANSFER); PA=$(pay 1200 "RCN-A-$RUN" TRANSFER); PX=$(pay 1300 "RCN-X-$RUN" TRANSFER)
-for i in "$PM" "$PA" "$PX"; do wait_state "$i" COMPLETED 120; done
-UNKNOWN_E2E="MXE01$(tr -dc 'A-HJKMNP-TV-Z0-9' </dev/urandom | head -c 24)"
-REQ=$(jq -nc --arg a "MXE$PA" --arg x "MXE$PX" --arg u "$UNKNOWN_E2E" \
-  '{file_seq:1, amount_delta:{($a):"1.000"}, omit:[$x], extra:[{e2e_id:$u, amount:"50.000"}]}')
-FILE=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d "$REQ" | jq -r .name)
-echo "  NGB wrote $FILE"
+case_recon() {
+  log "R0: three fresh payments"
+  PM=$(pay 1100 "RCN-M-$RUN" TRANSFER); PA=$(pay 1200 "RCN-A-$RUN" TRANSFER); PX=$(pay 1300 "RCN-X-$RUN" TRANSFER)
+  for i in "$PM" "$PA" "$PX"; do wait_state "$i" COMPLETED 120; done
+  UNKNOWN_E2E="MXE01$(tr -dc 'A-HJKMNP-TV-Z0-9' </dev/urandom | head -c 24)"
+  REQ=$(jq -nc --arg a "MXE$PA" --arg x "MXE$PX" --arg u "$UNKNOWN_E2E" \
+    '{file_seq:1, amount_delta:{($a):"1.000"}, omit:[$x], extra:[{e2e_id:$u, amount:"50.000"}]}')
+  FILE=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d "$REQ" | jq -r .name)
+  echo "  NGB wrote $FILE"
 
-log "R1-R4: MI pulls the file over SFTP; MXTL reconciles"
-t=0; until [[ "$(sql "SELECT status FROM mx_settlement_file WHERE name = '$FILE'")" == DONE ]]; do
-  t=$((t+5)); (( t > 180 )) && fail "$FILE not reconciled within 180 s (status $(sql "SELECT status FROM mx_settlement_file WHERE name = '$FILE'"))"; sleep 5; done
-echo "  $FILE DONE after ${t}s"
-wait_state "$PM" SETTLED 30
-wait_state "$PA" RECON_EXCEPTION 30
-[[ "$(sql "SELECT break_type FROM mx_recon_break WHERE mx_txn_id = '$PA'")" == FIELD_MISMATCH ]] || fail "no FIELD_MISMATCH break for $PA"
-[[ "$(curl -sk "$GW/payments/v1/$PA" -H "Authorization: Bearer $TOKEN" | jq -r .status)" == COMPLETED ]] \
-  || fail "partner status changed under RECON_EXCEPTION"
-wait_state "$PX" RECON_EXCEPTION 30
-[[ "$(sql "SELECT break_type FROM mx_recon_break WHERE mx_txn_id = '$PX'")" == MISSING_IN_FILE ]] || fail "no MISSING_IN_FILE break for $PX"
-[[ "$(sql "SELECT count(*) FROM mx_recon_break WHERE e2e_id = '$UNKNOWN_E2E' AND break_type = 'UNMATCHED_BANK_RECORD'")" == 1 ]] \
-  || fail "no UNMATCHED_BANK_RECORD break for $UNKNOWN_E2E"
-[[ "$(sql "SELECT count(*) FROM mx_transaction WHERE e2e_id = '$UNKNOWN_E2E'")" == 0 ]] || fail "a transaction was created for an unknown record"
-echo "  match SETTLED; mismatch and missing RECON_EXCEPTION with breaks; unknown record -> break only"
-echo "  states now: $(sql "SELECT string_agg(state || '=' || n, ' ') FROM (SELECT state, count(*) n FROM mx_transaction GROUP BY state) s")"
+  log "R1-R4: MI pulls the file over SFTP; MXTL reconciles"
+  t=0; until [[ "$(sql "SELECT status FROM mx_settlement_file WHERE name = '$FILE'")" == DONE ]]; do
+    t=$((t+5)); (( t > 180 )) && fail "$FILE not reconciled within 180 s (status $(sql "SELECT status FROM mx_settlement_file WHERE name = '$FILE'"))"; sleep 5; done
+  echo "  $FILE DONE after ${t}s"
+  wait_state "$PM" SETTLED 30
+  wait_state "$PA" RECON_EXCEPTION 30
+  [[ "$(sql "SELECT break_type FROM mx_recon_break WHERE mx_txn_id = '$PA'")" == FIELD_MISMATCH ]] || fail "no FIELD_MISMATCH break for $PA"
+  [[ "$(curl -sk "$GW/payments/v1/$PA" -H "Authorization: Bearer $TOKEN" | jq -r .status)" == COMPLETED ]] \
+    || fail "partner status changed under RECON_EXCEPTION"
+  wait_state "$PX" RECON_EXCEPTION 30
+  [[ "$(sql "SELECT break_type FROM mx_recon_break WHERE mx_txn_id = '$PX'")" == MISSING_IN_FILE ]] || fail "no MISSING_IN_FILE break for $PX"
+  [[ "$(sql "SELECT count(*) FROM mx_recon_break WHERE e2e_id = '$UNKNOWN_E2E' AND break_type = 'UNMATCHED_BANK_RECORD'")" == 1 ]] \
+    || fail "no UNMATCHED_BANK_RECORD break for $UNKNOWN_E2E"
+  [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE e2e_id = '$UNKNOWN_E2E'")" == 0 ]] || fail "a transaction was created for an unknown record"
+  echo "  match SETTLED; mismatch and missing RECON_EXCEPTION with breaks; unknown record -> break only"
+  echo "  states now: $(sql "SELECT string_agg(state || '=' || n, ' ') FROM (SELECT state, count(*) n FROM mx_transaction GROUP BY state) s")"
 
-log "R5: truncated file -> QUARANTINED, nothing staged"
-BAD=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d '{"file_seq":2,"truncate":true}' | jq -r .name)
-t=0; until [[ "$(sql "SELECT status FROM mx_settlement_file WHERE name = '$BAD'")" == QUARANTINED ]]; do
-  t=$((t+5)); (( t > 120 )) && fail "$BAD not quarantined within 120 s"; sleep 5; done
-[[ "$(sql "SELECT count(*) FROM mx_settlement_record r JOIN mx_settlement_file f USING (file_id) WHERE f.name = '$BAD'")" == 0 ]] \
-  || fail "records staged from a quarantined file"
-echo "  $BAD QUARANTINED after ${t}s ($(sql "SELECT reason FROM mx_settlement_file WHERE name = '$BAD'"))"
+  log "R5: truncated file -> QUARANTINED, nothing staged"
+  BAD=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d '{"file_seq":2,"truncate":true}' | jq -r .name)
+  t=0; until [[ "$(sql "SELECT status FROM mx_settlement_file WHERE name = '$BAD'")" == QUARANTINED ]]; do
+    t=$((t+5)); (( t > 120 )) && fail "$BAD not quarantined within 120 s"; sleep 5; done
+  [[ "$(sql "SELECT count(*) FROM mx_settlement_record r JOIN mx_settlement_file f USING (file_id) WHERE f.name = '$BAD'")" == 0 ]] \
+    || fail "records staged from a quarantined file"
+  echo "  $BAD QUARANTINED after ${t}s ($(sql "SELECT reason FROM mx_settlement_file WHERE name = '$BAD'"))"
+}
+
+# Each case runs in its own subshell: a failure is reported and the next case still runs (one CI cycle shows
+# every remaining problem). The script fails at the end if any case failed.
+FAILED=()
+for c in case_f1 case_f2 case_f3 case_f4 case_f5 case_recon; do
+  ( set -euo pipefail; "$c" ) || FAILED+=("$c")
+done
+if (( ${#FAILED[@]} )); then echo "saga + recon cases FAILED: ${FAILED[*]}" >&2; exit 1; fi
 log "saga + recon cases: PASS"
