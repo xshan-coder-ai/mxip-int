@@ -56,6 +56,15 @@ and the `k8s-e2e` job (`tests/k8s/`, `scripts/k8s-e2e/run.sh`).
   edge; NEG-3/3b/3c Z1 pods (gateway, edge, unlabelled identity) -> ledger blocked, Z2 `app=mi` control 200.
 - k6 over mTLS with the bound token: 350/350 checks, p99 260 ms; 51 signed webhooks verified at the partner mock.
 
+**Hardening verified: run 49358765337 (9f5cc1b), all 7 jobs green:**
+- Gateway -> MI is **mTLS**: the gateway presents its own `gateway-tls` key (chart value `keystores.tls`,
+  lab-CA signed); MI's 8253 listener requires it (`listener.verify_client = "require"`, own listener truststore).
+  NEG-4: a gateway-labelled Z1 pod without a client cert is refused at the handshake (curl exit 35, MI sent
+  CertificateRequest); NEG-4b: a foreign-CA client cert is refused (exit 35); CTRL-4: the gateway's cert completes
+  TLS and MI's backend-JWT handler answers 401 (no JWT). The partner flow, k6 and webhooks still pass over it.
+- Resident KM validation is a deploy step, `deploy/helm/apim/configure-resident-km.sh` (`jwks` with an internal
+  URL, or `pem`): k8s-e2e runs it twice and requires `changed`/`unchanged` then `unchanged` (idempotent).
+
 ### Defects found in M4
 18. `kind load docker-image` imports `--all-platforms` and fails on the runner's containerd store: host-platform `ctr` import.
 19. Keystore Secret exceeds the last-applied annotation: server-side apply.
@@ -77,15 +86,16 @@ and the `k8s-e2e` job (`tests/k8s/`, `scripts/k8s-e2e/run.sh`).
 31. **Production API definition:** POST's `payments:write` was only in the OpenAPI global `security`; APIM derives
     resource scopes from operation-level security, so POST had **no scope** (NEG-2 caught it). Now operation-level;
     k8s-e2e asserts the resource scopes after import.
-32. Maven Central 429s on CI: `mvn_retry` in the provided-jar installer; Publisher indexing lag: Publish retried.
+32. Publisher indexing lag after import: Publish is retried.
+33. Maven Central answered HTTP 429 to CI runners for minutes: the MI-provided jars are now written straight into
+    the local repository layout (no plugin download).
+34. In-cluster probes with `kubectl run -i` dropped output intermittently (and read `$?` after an `echo`): long-lived
+    probe pods + `kubectl exec`.
 
 ### Lab-only differences (kind)
 - nginx stands in for the Z1 edge; RabbitMQ is plaintext AMQP on 5671 so the production policies apply unchanged;
   single replicas; GA images; per-run lab CA, partner certificate (its own CA) and dev-only keystore passwords.
-- Gateway -> MI is HTTPS with server verification only; MI does not yet **require** a gateway client certificate
-  (production design: mTLS + backend JWT, CH-18 §7). The backend JWT is enforced.
-- Resident KM `PEM` validation is set through the Admin API at test time; production needs the same decision
-  (internal JWKS URL or PEM) as a deployment step (see the next milestone).
+- The KM deploy step runs with `KM_VALIDATION=pem` in the lab; production chooses `jwks` (internal URL) or `pem`.
 
 ## M3 Webhooks (2026-12-14)
 
@@ -155,7 +165,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 2. CPR permit-fee saga.
 3. Settlement and reconciliation (SFTP file, SETTLED / RECON_EXCEPTION).
 4. Reversals.
-5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4; remaining: MI requires the gateway client certificate, KM validation as a deploy step.
+5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
 6. DR (D-CH33-1/2/3).
 7. Payment-invariant oracle job (TBL-CH57-05).
 8. Outbox relay confirms one message at a time.
