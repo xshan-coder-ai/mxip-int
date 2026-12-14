@@ -14,5 +14,7 @@
     </else>
   </filter>
   <property name="HTTP_SC" expression="$ctx:ledger_status" scope="axis2"/>
+  <!-- the partner's request was a GET: MI flags it NO_ENTITY_BODY and would answer with headers only -->
+  <property name="NO_ENTITY_BODY" action="remove" scope="axis2"/>
   <respond/>
 </sequence>
