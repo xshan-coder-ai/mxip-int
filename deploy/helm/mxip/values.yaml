@@ -54,5 +54,5 @@ mi:
     path: mxip/mi                    # keys: rabbit_password, keystore_password, truststore_password, coord_db_password
   gatewayJwtCertSecret: mi-gateway-jwt-cert
   webhookMaxRetries: "12"
-  runAsUser: 802                 # wso2carbon in the MI image (named USER; runAsNonRoot needs the uid)
+  runAsUser: 10001               # wso2carbon in the WSO2 4.x images (named USER; runAsNonRoot needs the uid)
   deploymentTomlConfigMap: ""    # optional ConfigMap (key deployment.toml) replacing the image's toml (labs)

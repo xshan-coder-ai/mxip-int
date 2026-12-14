@@ -133,8 +133,10 @@ kubectl -n $ZP rollout status deploy/ngb-mock deploy/orbitpay-mock --timeout=180
 log "4. mxip chart: MXTL + signer (Z3), MI (Z2)"
 helm upgrade --install mxip-core "$ROOT/deploy/helm/mxip" -n $Z3 -f "$K8S/values-mxip.kind.yaml" \
   --set mxtl.enabled=true --set webhookSigner.enabled=true --wait --timeout 8m
+MI_UID=$(docker run --rm --entrypoint id mxip/mi:dev -u)   # the image's wso2carbon uid (runAsNonRoot needs it numeric)
+echo "MI image uid: $MI_UID"
 helm upgrade --install mxip-int "$ROOT/deploy/helm/mxip" -n $Z2 -f "$K8S/values-mxip.kind.yaml" \
-  --set mi.enabled=true --wait --timeout 8m
+  --set mi.enabled=true --set mi.runAsUser="$MI_UID" --wait --timeout 8m
 
 log "5. APIM Pattern 3 (official charts, $HELM_APIM_REF)"
 HAPIM="$OUT/helm-apim"
