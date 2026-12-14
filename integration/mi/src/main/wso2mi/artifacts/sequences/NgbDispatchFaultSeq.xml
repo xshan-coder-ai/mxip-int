@@ -25,7 +25,8 @@
       <sequence key="ReportOutcomeSeq"/>
     </then>
     <else>
-      <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
+      <!-- Before the NGB stage nothing was sent; the payment stays RECEIVED for the D-021 re-drive.
+           Unparseable messages fail before injection, which MI rejects to the DLX itself. -->
       <drop/>
     </else>
   </filter>

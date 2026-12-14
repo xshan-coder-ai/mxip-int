@@ -138,4 +138,19 @@ class AcceptConcurrencyIT {
         assertEquals("UNKNOWN", jdbc.sql("SELECT state FROM mx_transaction WHERE mx_txn_id = :id")
                 .param("id", id).query(String.class).single());
     }
+
+    @Test
+    void notSentReturnsToReceivedAndSchedulesOneRetry() {
+        UUID key = UUID.randomUUID();
+        String id = accept.accept("client-a", key, req("OP-N-" + key, "100"), null).mxTxnId();
+        LedgerRepository.Claim c = dispatch.claim(id, null).orElseThrow();
+        assertEquals(DispatchService.Result.APPLIED,
+                dispatch.recordOutcome(id, c.claimVersion(), DispatchOutcome.NOT_SENT, null, null, null));
+        assertEquals("RECEIVED", jdbc.sql("SELECT state FROM mx_transaction WHERE mx_txn_id = :id")
+                .param("id", id).query(String.class).single());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'")
+                .param("id", id).query(Integer.class).single());
+        // The same e2e_id is reused on the next claim (D-025): no new identity for a retry.
+        assertEquals(c.e2eId(), dispatch.claim(id, null).orElseThrow().e2eId());
+    }
 }

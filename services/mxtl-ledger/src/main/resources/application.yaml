@@ -47,6 +47,8 @@ mxtl:
     backoff-max: 5m
     lease: 60s
     finality-window: 10m      # NGB "not found" counts as definitive only after this (I1)
+  dispatch:
+    max-not-sent-retries: 120 # ~10 min at the 5 s retry TTL; then the D-021 re-drive takes over
   redrive:
     received-older-than: 15m  # D-021 re-drive of RECEIVED payments whose trigger was lost
     submitting-deadline: 2m   # > NGB endpoint timeout + outcome call; past it SUBMITTING -> UNKNOWN

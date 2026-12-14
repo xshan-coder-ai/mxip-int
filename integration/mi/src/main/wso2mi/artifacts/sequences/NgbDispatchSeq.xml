@@ -33,8 +33,10 @@
       <drop/>
     </case>
     <default>
-      <!-- Ledger refused or failed: nothing was sent to NGB, so nack for a delayed retry. -->
-      <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
+      <!-- Ledger refused or failed: nothing was sent to NGB. A nack here would be ignored (MI acks when
+           injection returns, before this response); the payment stays RECEIVED and the D-021 re-drive
+           re-triggers it. -->
+      <log category="WARN"><property name="event" value="dispatch-claim-failed"/><property name="mx_txn_id" expression="$ctx:mx_txn_id"/><property name="ledger_status" expression="$axis2:HTTP_SC"/></log>
       <drop/>
     </default>
   </switch>

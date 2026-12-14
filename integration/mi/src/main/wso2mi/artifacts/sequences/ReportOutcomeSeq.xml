@@ -3,8 +3,9 @@
   Report the classified NGB outcome to MXTL. If the report itself fails the message is NOT nacked
   for redelivery (the claim is no longer RECEIVED, a redelivery would only 409): MXTL's dispatch
   deadline moves the payment to UNKNOWN and inquiry resolves it.
-  NOT_SENT is the exception: after recording it the message is nacked so the DLX retry path
-  re-triggers dispatch with the same e2e_id.
+  NOT_SENT is retried by MXTL (payment.retry outbox event through the TTL retry queue), not by a nack:
+  MI 4.6 decides ack/nack when injection returns, before a non-blocking call completes, so a rollback set
+  here would be ignored (RabbitMQInjectHandler#onMessage).
 -->
 <sequence xmlns="http://ws.apache.org/ns/synapse" name="ReportOutcomeSeq" onError="ReportOutcomeErrorSeq">
   <property name="uri.var.ledger_path" expression="fn:concat('/v1/transactions/', $ctx:mx_txn_id, '/outcome')"/>
@@ -29,8 +30,5 @@
     <property name="outcome" expression="$ctx:outcome"/>
     <property name="ledger_status" expression="$axis2:HTTP_SC"/>
   </log>
-  <filter source="$ctx:outcome" regex="NOT_SENT">
-    <then><property name="SET_ROLLBACK_ONLY" value="true" scope="default"/></then>
-  </filter>
   <drop/>
 </sequence>

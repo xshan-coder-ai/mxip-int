@@ -94,6 +94,11 @@ public class LedgerRepository {
                 .update();
     }
 
+    public int countJournal(String mxTxnId, String entryType) {
+        return jdbc.sql("SELECT count(*) FROM mx_journal WHERE mx_txn_id = :id AND entry_type = :t")
+                .param("id", mxTxnId).param("t", entryType).query(Integer.class).single();
+    }
+
     public void outbox(String mxTxnId, String routingKey, String payloadJson) {
         jdbc.sql("INSERT INTO mx_outbox (aggregate_id, routing_key, payload) VALUES (:id, :rk, CAST(:p AS jsonb))")
                 .param("id", mxTxnId).param("rk", routingKey).param("p", payloadJson).update();

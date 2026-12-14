@@ -56,8 +56,30 @@ public class DispatchService {
         }
         repo.journal(mxTxnId, "OUTCOME_" + outcome.name(), TxnState.SUBMITTING, target, claimVersion,
                 Json.objectString(ev), correlationId);
+        if (outcome == DispatchOutcome.NOT_SENT) {
+            scheduleRetry(mxTxnId, correlationId);
+        }
         emitIfPartnerVisible(mxTxnId, target);
         return Result.APPLIED;
+    }
+
+    /**
+     * Nothing reached NGB, so the payment is retried with the same e2e_id. The ledger owns the retry:
+     * MI 4.6's RabbitMQ inbound decides ack/nack when injection returns, before a non-blocking call's
+     * response or fault, so a rollback set after the call is ignored (RabbitMQInjectHandler#onMessage).
+     * payment.retry is routed to ngb-dispatch.retry (TTL) and dead-letters back as payment.received.
+     * Bounded; beyond the bound the D-021 re-drive picks the payment up.
+     */
+    void scheduleRetry(String mxTxnId, String correlationId) {
+        int attempts = repo.countJournal(mxTxnId, "OUTCOME_NOT_SENT");
+        if (attempts > props.dispatch().maxNotSentRetries()) {
+            return;
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("mx_txn_id", mxTxnId);
+        event.put("correlation_id", correlationId);
+        event.put("retry", attempts);
+        repo.outbox(mxTxnId, "payment.retry", Json.objectString(event));
     }
 
     void emitIfPartnerVisible(String mxTxnId, TxnState target) {

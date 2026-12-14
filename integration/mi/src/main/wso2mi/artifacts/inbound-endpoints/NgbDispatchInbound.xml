@@ -2,7 +2,9 @@
 <!--
   Competing consumers on one shared, non-exclusive quorum queue (D-021, D-023): coordination=false so
   every MI node consumes; manual ack; prefetch 1 = one message, one NGB call per consumer thread.
-  SET_ROLLBACK_ONLY nacks the message to the DLX retry path (D-CH27-2).
+  MI 4.6 decides ack/nack when injection returns (RabbitMQInjectHandler#onMessage), i.e. before a
+  non-blocking call's response or fault, so this flow does not rely on SET_ROLLBACK_ONLY: MXTL schedules
+  NOT_SENT retries (payment.retry) and the D-021 re-drive covers anything left in RECEIVED.
   onError is the CLASSIFYING fault sequence: MI routes asynchronous endpoint faults of an inbound-injected
   flow to the inbound's onError, not the sequence's (found in e2e Case A: a non-classifying handler left
   the payment in SUBMITTING without an outcome).
