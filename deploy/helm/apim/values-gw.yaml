@@ -15,6 +15,12 @@ wso2:
         encryptionKeyKey: encryptionKey
       security:
         jksSecretName: "apim-keystore-secret"
+        # The gateway's own TLS key: server certificate on 8243 and the CLIENT certificate it presents to
+        # MI's 8253 listener (MI: listener.verify_client = "require"). Signed by the MX internal CA that MI's
+        # listener truststore trusts. The primary keystore (backend-JWT signing) stays separate.
+        # Passwords via jksExistingSecret (tlsKeystorePasswordKey / tlsKeystoreKeyPasswordKey) from Vault.
+        keystores:
+          tls: { enabled: true, name: "gateway-tls.jks", alias: "gateway-tls" }
       km:
         serviceUrl: "apim-acp-wso2am-acp-service.mx-z3-core.svc"
         servicePort: 9443

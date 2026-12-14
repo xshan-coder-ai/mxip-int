@@ -3,7 +3,7 @@ wso2:
     configurations:
       security:
         keystores:
-          tls: { password: "wso2carbon", keyPassword: "wso2carbon" }   # dev-only
+          tls: { password: "dev-gw-tls", keyPassword: "dev-gw-tls" }   # dev-only, per-run gateway-tls.jks
         truststore: { password: "wso2carbon" }
       throttling:
         urls: [ "apim-tm-wso2am-tm-1-service.mx-z2-int.svc" ]

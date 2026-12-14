@@ -37,3 +37,12 @@ Certificate-bound tokens: the edge also forwards the partner certificate on `/oa
 one-line DER Base64 (the Key Manager does not URL-decode; the gateway header stays URL-encoded PEM); the ACP's resident
 Key Manager (`[oauth.mutualtls] client_certificate_header`) writes `cnf.x5t#S256` into the JWT and the gateway
 (`[apim.oauth_config] enable_certificate_bound_access_token`) rejects a token presented with another certificate.
+
+Gateway -> MI mTLS: the gateway's TLS keystore (`keystores.tls`, `gateway-tls.jks` in `apim-keystore-secret`) is
+signed by the MX internal CA; MI's 8253 listener requires it (`listener.verify_client = "require"`, listener
+truststore = that CA). The primary keystore (backend-JWT signing) is separate.
+
+Deploy step after the control plane is up (idempotent; run on every deploy): `configure-resident-km.sh` sets how
+gateways validate Resident Key Manager JWTs, an internal JWKS URL (`KM_VALIDATION=jwks KM_JWKS_URL=...`) or the
+KM signing certificate (`KM_VALIDATION=pem KM_CERT_FILE=...`). Without it, gateways use a JWKS URL built from the
+control plane's public hostname.

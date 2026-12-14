@@ -10,6 +10,14 @@ password = "dev-mi-tls"        # dev-only, per-run keystore
 alias = "mi-listener"
 key_password = "dev-mi-tls"
 
+# Gateway -> MI is mTLS, as in integration/mi/deployment/deployment.toml: the listener requires a client
+# certificate issued by the lab CA (the gateway's gateway-tls key). Outbound HTTPS keeps the default truststore.
+[transport.http]
+listener.verify_client = "require"
+listener.truststore.location = "/home/wso2carbon/listener-tls/mi-listener-trust.p12"
+listener.truststore.type = "PKCS12"
+listener.truststore.password = "dev-mi-tls"   # dev-only
+
 [truststore]
 file_name = "repository/resources/security/client-truststore.jks"
 password = "wso2carbon"

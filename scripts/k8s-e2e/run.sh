@@ -91,15 +91,34 @@ openssl x509 -req -in "$OUT/certs/mi.csr" -CA "$OUT/certs/lab-ca.pem" -CAkey "$O
 openssl pkcs12 -export -in "$OUT/certs/mi.crt" -inkey "$OUT/certs/mi.key" -certfile "$OUT/certs/lab-ca.pem" -name mi-listener \
   -passout pass:dev-mi-tls -out "$OUT/certs/mi-listener.p12"
 chmod a+r "$OUT"/certs/*
-kubectl -n $Z2 create secret generic mi-listener-tls --from-file=mi-listener.p12="$OUT/certs/mi-listener.p12" --dry-run=client -o yaml \
+# Gateway TLS key (lab-CA signed; server cert on 8243 and client cert towards MI's mTLS listener).
+openssl req -newkey rsa:2048 -nodes -subj "/CN=apim-gw-wso2am-universal-gw-service.mx-z1-dmz.svc" -keyout "$OUT/certs/gw.key" -out "$OUT/certs/gw.csr" 2>/dev/null
+printf 'subjectAltName=DNS:apim-gw-wso2am-universal-gw-service.mx-z1-dmz.svc,DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n' > "$OUT/certs/gw.ext"
+openssl x509 -req -in "$OUT/certs/gw.csr" -CA "$OUT/certs/lab-ca.pem" -CAkey "$OUT/certs/lab-ca.key" -CAcreateserial -days 2 \
+  -extfile "$OUT/certs/gw.ext" -out "$OUT/certs/gw.crt" 2>/dev/null
+openssl pkcs12 -export -in "$OUT/certs/gw.crt" -inkey "$OUT/certs/gw.key" -certfile "$OUT/certs/lab-ca.pem" -name gateway-tls \
+  -passout pass:dev-gw-tls -out "$OUT/certs/gw.p12"
+chmod a+r "$OUT"/certs/*
+docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c '
+  KT="${JAVA_HOME:-/opt/java/openjdk}/bin/keytool"
+  "$KT" -importkeystore -noprompt -srckeystore /out/certs/gw.p12 -srcstoretype PKCS12 -srcstorepass dev-gw-tls \
+    -destkeystore /out/gateway-tls.jks -deststoretype JKS -deststorepass dev-gw-tls -destkeypass dev-gw-tls -alias gateway-tls
+  "$KT" -importcert -noprompt -alias mxip-lab-ca -file /out/certs/lab-ca.pem -storetype PKCS12 \
+    -keystore /out/certs/mi-listener-trust.p12 -storepass dev-mi-tls
+  chmod a+r /out/gateway-tls.jks /out/certs/mi-listener-trust.p12'
+kubectl -n $Z2 create secret generic mi-listener-tls --from-file=mi-listener.p12="$OUT/certs/mi-listener.p12" \
+  --from-file=mi-listener-trust.p12="$OUT/certs/mi-listener-trust.p12" --dry-run=client -o yaml \
   | kubectl apply --server-side --force-conflicts -f -
 docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
   "\"\${JAVA_HOME:-/opt/java/openjdk}/bin/keytool\" -importcert -noprompt -alias mxip-lab-ca -file /out/certs/lab-ca.pem \
      -keystore /out/client-truststore.jks -storepass wso2carbon && chmod a+r /out/client-truststore.jks"
-for ns in $Z1 $Z2 $Z3; do
+for ns in $Z2 $Z3; do
   kubectl -n "$ns" create secret generic apim-keystore-secret --dry-run=client -o yaml \
     --from-file=wso2carbon.jks="$OUT/wso2carbon.jks" --from-file=client-truststore.jks="$OUT/client-truststore.jks" | kubectl apply --server-side --force-conflicts -f -
 done
+kubectl -n $Z1 create secret generic apim-keystore-secret --dry-run=client -o yaml \
+  --from-file=wso2carbon.jks="$OUT/wso2carbon.jks" --from-file=client-truststore.jks="$OUT/client-truststore.jks" \
+  --from-file=gateway-tls.jks="$OUT/gateway-tls.jks" | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z2 create secret generic mi-gateway-jwt-cert --from-file=tls.crt="$OUT/gateway-jwt.pem" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z3 create secret generic mxtl-owner --from-literal=db_owner_password=dev-owner-pw --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z3 create secret generic mxtl-app --from-literal=db_password=dev-app-pw --from-literal=rabbit_password=dev-relay-pw --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
@@ -194,7 +213,7 @@ DCR=$(curl -sk -u admin:admin -H 'Content-Type: application/json' -X POST "$APIM
 CID=$(jq -r .clientId <<<"$DCR"); CSEC=$(jq -r .clientSecret <<<"$DCR")
 utoken() { curl -sk -u "$CID:$CSEC" --data-urlencode grant_type=password --data-urlencode "username=$1" --data-urlencode "password=$2" \
   --data-urlencode "scope=$3" "$APIM/oauth2/token" | jq -r .access_token; }
-ADMIN_TOKEN=$(utoken admin admin "apim:tier_view apim:tier_manage apim:admin apim:keymanagers_manage")
+ADMIN_TOKEN=$(utoken admin admin "apim:tier_view apim:tier_manage apim:admin")
 [[ -n "$ADMIN_TOKEN" && "$ADMIN_TOKEN" != null ]] || { echo "no admin token" >&2; exit 1; }
 ADM="$APIM/api/am/admin/v4"
 if ! curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/throttling/policies/advanced" | jq -e '.list[] | select(.policyName=="MxPartnerBurst")' >/dev/null; then
@@ -204,16 +223,13 @@ if ! curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/throttling/policies/
   jq -e '.policyId' "$OUT/policy.json" >/dev/null || { cat "$OUT/policy.json"; exit 1; }
 fi
 
-# Gateways validate Resident Key Manager JWTs with a JWKS URL derived from the control plane's PUBLIC hostname
-# (unresolvable from Z1 here; in production a cross-zone hop). Validate with the signing certificate instead.
-KM_ID=$(curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/key-managers" | jq -r '.list[] | select(.name=="Resident Key Manager") | .id')
-curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/key-managers/$KM_ID" > "$OUT/km.json"
-# URL-encoded: KeyManagerJMSMessageListener URL-decodes the value before parsing it.
-jq --rawfile pem "$OUT/gateway-jwt.pem" '.certificates = {"type": "PEM", "value": ($pem | @uri)}' \
-  "$OUT/km.json" > "$OUT/km-put.json"
-curl -sk -o "$OUT/km-updated.json" -w 'Resident Key Manager -> PEM validation: HTTP %{http_code}\n' -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H 'Content-Type: application/json' -X PUT "$ADM/key-managers/$KM_ID" --data-binary @"$OUT/km-put.json"
-jq -e '.certificates.type == "PEM"' "$OUT/km-updated.json" >/dev/null || { head -c 800 "$OUT/km-updated.json"; exit 1; }
+# Deploy step: gateways validate Resident-KM JWTs with the KM signing certificate (see the script header).
+for run in 1 2; do
+  APIM_URL="$APIM" APIM_ADMIN_USER=admin APIM_ADMIN_PASSWORD=admin KM_VALIDATION=pem KM_CERT_FILE="$OUT/gateway-jwt.pem" \
+    CURL_INSECURE=1 "$ROOT/deploy/helm/apim/configure-resident-km.sh" | tee "$OUT/km-step-$run.txt"
+done
+grep -q '(changed)\|(unchanged)' "$OUT/km-step-1.txt" && grep -q '(unchanged)' "$OUT/km-step-2.txt" \
+  || { echo "KM deploy step is not idempotent"; exit 1; }
 
 log "8. Import the Payments API: real scopes (payments:write/read -> mx-partner), mutualssl_mandatory, Gold cert"
 WORK="$OUT/payments-api"; cp -r "$ROOT/apim/payments-api" "$WORK"
@@ -338,6 +354,14 @@ printf '%-62s %s (expect blocked)\n' "NEG-3b Z1 pod with the edge's labels -> le
 printf '%-62s %s (expect blocked)\n' "NEG-3c Z1 unlabelled pod -> ledger :8080" "$R_ANY"
 [[ "$R_CTRL" == 200 ]] || { echo "positive control failed: policy test is inconclusive"; NEG=1; }
 for r in "$R_GW" "$R_EDGE" "$R_ANY"; do [[ "$r" == blocked ]] || NEG=1; done
+# NEG-4: a Z1 pod with the gateway's labels (admitted to 8253 by policy) but without the gateway's client
+# certificate must fail the TLS handshake at MI: curl exit 35/56 (handshake/recv), not 28 (timeout = policy).
+MI_IP=$(kubectl -n $Z2 get svc mi -o jsonpath='{.spec.clusterIP}')
+R_MTLS=$(kubectl -n $Z1 run "probe-$RANDOM" --image=curlimages/curl:8.17.0 --restart=Never --labels=product=apim --quiet --rm -i --command -- \
+  sh -c "curl -sk -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x; echo; echo result=\$?" \
+  2>/dev/null | sed -n 's/^result=//p' | tail -1)
+printf '%-62s curl exit %s (expect 35 or 56: handshake refused)\n' "NEG-4 Z1 pod, gateway labels, no client cert -> MI :8253" "${R_MTLS:-none}"
+[[ "$R_MTLS" == 35 || "$R_MTLS" == 56 ]] || NEG=1
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
 
 log "13. k6 smoke through the edge (partner mTLS + bound token)"
