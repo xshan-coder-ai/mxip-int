@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Separate endpoint so inquiry has its own breaker and keeps running when dispatch's is open (D-CH11-1). -->
+<!-- Separate endpoint and URL so inquiry has its own breaker and network path, and keeps running when
+     dispatch's breaker is open or its path is faulted (D-CH11-1). In production both URLs may be the same. -->
 <endpoint xmlns="http://ws.apache.org/ns/synapse" name="NgbCoreBankInquiryEP">
-  <address uri="$SYSTEM:NGB_COREBANK_URL" format="soap12">
+  <address uri="$SYSTEM:NGB_COREBANK_INQUIRY_URL" format="soap12">
     <timeout><duration>5000</duration><responseAction>fault</responseAction></timeout>
     <suspendOnFailure>
       <errorCodes>101503,101504,101505,101508</errorCodes>

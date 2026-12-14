@@ -71,14 +71,25 @@ services:
       - ../../mocks/ngb/__files:/home/wiremock/__files:ro
     ports: ["8089:8080"]
 
+  # TCP fault proxy for MI -> NGB dispatch (LAB-3, CH-57 TBL-CH57-03). Inquiry bypasses it on purpose,
+  # so a "reply lost" fault on dispatch leaves the inquiry path healthy. API on :8474.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes: [ "./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro" ]
+    depends_on: [ngb-mock]
+    ports: ["8474:8474"]
+
   mi:
     image: mxip/mi:dev
     build: { context: ../../integration, dockerfile: mi/Dockerfile }
     depends_on:
       mxtl: { condition: service_healthy }
+      toxiproxy: { condition: service_started }
     environment:
       JAVA_OPTS: "-Dmx.ledger.base.url=http://mxtl:8080"
-      NGB_COREBANK_URL: http://ngb-mock:8080/CoreBank/TransferService
+      NGB_COREBANK_URL: http://toxiproxy:8666/CoreBank/TransferService            # dispatch, via fault proxy
+      NGB_COREBANK_INQUIRY_URL: http://ngb-mock:8080/CoreBank/TransferService     # inquiry, direct
       RABBIT_HOST: rabbitmq
       RABBIT_PORT: "5672"
       RABBIT_TLS: "false"

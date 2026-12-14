@@ -1,0 +1,60 @@
+"""Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
+import unittest
+from check_invariants import check
+
+T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
+E = "MXE" + T
+
+
+def j(i, typ, frm, to, ms, ev=None):
+    return {"id": i, "mx_txn_id": T, "entry_type": typ, "from_state": frm, "to_state": to,
+            "claim_version": 1, "evidence": ev or {}, "recorded_ms": ms}
+
+
+GOOD_JOURNAL = [j(1, "ACCEPTED", None, "RECEIVED", 1000), j(2, "ATTEMPT_STARTED", "RECEIVED", "SUBMITTING", 2000),
+                j(3, "OUTCOME_COMPLETED", "SUBMITTING", "COMPLETED", 3000)]
+TXN = {"mx_txn_id": T, "e2e_id": E, "client_id": "c", "op_payment_ref": "R", "state": "COMPLETED"}
+IDEM = [{"client_id": "c", "idem_key": "k", "mx_txn_id": T, "stored_status": 202}]
+CALL = {"e2e_id": E, "status": 200, "logged_ms": 2500}
+
+
+class OracleTest(unittest.TestCase):
+    def test_clean_history_passes(self):
+        self.assertEqual([], check([TXN], GOOD_JOURNAL, IDEM, [CALL]))
+
+    def test_case_b_unknown_then_inquiry_passes(self):
+        journal = GOOD_JOURNAL[:2] + [j(3, "OUTCOME_AMBIGUOUS", "SUBMITTING", "UNKNOWN", 3000),
+                                      j(4, "INQUIRY_PROCESSING", "UNKNOWN", "UNKNOWN", 4000),
+                                      j(5, "INQUIRY_RESOLVED", "UNKNOWN", "COMPLETED", 5000)]
+        self.assertEqual([], check([TXN], journal, IDEM, [CALL]))
+
+    def test_o1_double_posting(self):
+        self.assertTrue(any(b.startswith("O1") for b in check([TXN], GOOD_JOURNAL, IDEM, [CALL, CALL])))
+
+    def test_o1_call_before_attempt_started(self):
+        early = dict(CALL, logged_ms=500)
+        self.assertTrue(any("no ATTEMPT_STARTED" in b for b in check([TXN], GOOD_JOURNAL, IDEM, [early])))
+
+    def test_o2_stored_202_for_rejected(self):
+        self.assertTrue(any(b.startswith("O2") for b in check([dict(TXN, state="REJECTED")],
+                        [j(1, "REJECTED_AT_ACCEPT", None, "REJECTED", 1)], IDEM, [])))
+
+    def test_o4_failed_without_evidence_or_after_posting(self):
+        failed = dict(TXN, state="FAILED")
+        journal = GOOD_JOURNAL[:2] + [j(3, "OUTCOME_REJECTED_BY_BANK", "SUBMITTING", "FAILED", 3000,
+                                        {"fault_code": "transport-101504"})]
+        breaks = check([failed], journal, IDEM, [CALL])
+        self.assertTrue(any("without definitive evidence" in b for b in breaks))
+        self.assertTrue(any("but the mock posted" in b for b in breaks))
+
+    def test_o5_completed_without_posting(self):
+        self.assertTrue(any(b.startswith("O5") for b in check([TXN], GOOD_JOURNAL, IDEM, [])))
+
+    def test_o10_gap_and_state_mismatch(self):
+        gap = [GOOD_JOURNAL[0], GOOD_JOURNAL[2]]
+        self.assertTrue(any("journal gap" in b for b in check([TXN], gap, IDEM, [dict(CALL, logged_ms=10)])))
+        self.assertTrue(any("journal ends at" in b for b in check([dict(TXN, state="SETTLED")], GOOD_JOURNAL, IDEM, [CALL])))
+
+
+if __name__ == "__main__":
+    unittest.main()

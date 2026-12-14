@@ -35,6 +35,7 @@ spec:
           env:
             - { name: JAVA_OPTS, value: "-Dmx.ledger.base.url={{ $v.ledgerBaseUrl }} -XX:MaxRAMPercentage=70" }
             - { name: NGB_COREBANK_URL, value: {{ $v.ngbCoreBankUrl | quote }} }
+            - { name: NGB_COREBANK_INQUIRY_URL, value: {{ $v.ngbCoreBankInquiryUrl | quote }} }
             - { name: RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
             - { name: RABBIT_PORT, value: {{ $v.rabbit.port | quote }} }
             - { name: RABBIT_TLS, value: {{ $v.rabbit.tls | quote }} }

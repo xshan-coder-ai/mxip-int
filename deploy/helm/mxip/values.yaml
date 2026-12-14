@@ -34,6 +34,7 @@ mi:
     limits: { memory: 2Gi }
   ledgerBaseUrl: http://mxtl.mx-z3-core.svc:8080
   ngbCoreBankUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
+  ngbCoreBankInquiryUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
   rabbit: { host: rabbitmq.mx-z3-core.svc, port: "5671", tls: "true" }
   externalSecret:
     storeRef: vault-mxip

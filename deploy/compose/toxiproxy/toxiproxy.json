@@ -1,0 +1,8 @@
+[
+  {
+    "name": "ngb",
+    "listen": "0.0.0.0:8666",
+    "upstream": "ngb-mock:8080",
+    "enabled": true
+  }
+]

@@ -100,6 +100,7 @@ KEYS=$(curl -sk "${AUTH[@]}" -X POST "$DP/applications/$APP_ID/generate-keys" \
 CK=$(jq -r .consumerKey <<<"$KEYS"); CS=$(jq -r .consumerSecret <<<"$KEYS")
 TOKEN=$(curl -sk -u "$CK:$CS" -d 'grant_type=client_credentials' "$APIM/oauth2/token" | jq -r .access_token)
 [[ -n "$TOKEN" && "$TOKEN" != null ]] || { echo "no partner token: $KEYS" >&2; exit 1; }
+printf '%s' "$TOKEN" > "$OUT/partner-token"   # reused by scripts/e2e/fault-cases.sh
 sleep 10   # gateway picks up the subscription via events
 
 log "6a. Layer probes (status + body, so failures are diagnosable from the job log)"
