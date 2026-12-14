@@ -73,7 +73,7 @@ for ns in $Z1 $Z2 $Z3; do
   kubectl -n "$ns" create secret generic apim-secrets --dry-run=client -o yaml \
     --from-literal=adminPassword=admin \
     --from-literal=apimDBPassword="$APIM_DB_PW" --from-literal=sharedDBPassword="$APIM_DB_PW" \
-    --from-literal=encryptionKey="$ENC_KEY" | kubectl apply -f -
+    --from-literal=encryptionKey="$ENC_KEY" | kubectl apply --server-side --force-conflicts -f -
 done
 # Keystores: the GA image's own (alias wso2carbon); the gateway signs the backend JWT with it.
 docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
@@ -83,17 +83,17 @@ docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
 grep -q 'BEGIN CERTIFICATE' "$OUT/gateway-jwt.pem"
 for ns in $Z1 $Z2 $Z3; do
   kubectl -n "$ns" create secret generic apim-keystore-secret --dry-run=client -o yaml \
-    --from-file=wso2carbon.jks="$OUT/wso2carbon.jks" --from-file=client-truststore.jks="$OUT/client-truststore.jks" | kubectl apply -f -
+    --from-file=wso2carbon.jks="$OUT/wso2carbon.jks" --from-file=client-truststore.jks="$OUT/client-truststore.jks" | kubectl apply --server-side --force-conflicts -f -
 done
-kubectl -n $Z2 create secret generic mi-gateway-jwt-cert --from-file=tls.crt="$OUT/gateway-jwt.pem" --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $Z3 create secret generic mxtl-owner --from-literal=db_owner_password=dev-owner-pw --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $Z3 create secret generic mxtl-app --from-literal=db_password=dev-app-pw --from-literal=rabbit_password=dev-relay-pw --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $Z2 create secret generic mi-gateway-jwt-cert --from-file=tls.crt="$OUT/gateway-jwt.pem" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $Z3 create secret generic mxtl-owner --from-literal=db_owner_password=dev-owner-pw --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $Z3 create secret generic mxtl-app --from-literal=db_password=dev-app-pw --from-literal=rabbit_password=dev-relay-pw --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 WEBHOOK_KEY="$(openssl rand -hex 32)"
-kubectl -n $Z3 create secret generic webhook-keys --from-literal=WEBHOOK_KEYS_DEFAULT="$WEBHOOK_KEY" --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $ZP create secret generic orbitpay-webhook-key --from-literal=key="$WEBHOOK_KEY" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $Z3 create secret generic webhook-keys --from-literal=WEBHOOK_KEYS_DEFAULT="$WEBHOOK_KEY" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $ZP create secret generic orbitpay-webhook-key --from-literal=key="$WEBHOOK_KEY" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z2 create secret generic mi-secrets --from-literal=rabbit_password=dev-mi-pw --from-literal=keystore_password=wso2carbon \
-  --from-literal=truststore_password=wso2carbon --from-literal=coord_db_password=unused --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $Z2 create configmap mi-toml --from-file=deployment.toml="$K8S/mi-deployment.toml" --dry-run=client -o yaml | kubectl apply -f -
+  --from-literal=truststore_password=wso2carbon --from-literal=coord_db_password=unused --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $Z2 create configmap mi-toml --from-file=deployment.toml="$K8S/mi-deployment.toml" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 
 # Edge server cert and the partner (Orbit Pay) client cert; the partner cert is self-signed and is its own CA.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=api.mx.example" -addext "subjectAltName=DNS:localhost,DNS:api.mx.example" \
@@ -103,17 +103,17 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=orbit-pay-client/O=
   -addext "extendedKeyUsage=clientAuth" -keyout "$OUT/certs/orbit-pay-client.key" -out "$OUT/certs/orbit-pay-client.pem" 2>/dev/null
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=intruder" -addext "extendedKeyUsage=clientAuth" \
   -keyout "$OUT/certs/intruder.key" -out "$OUT/certs/intruder.pem" 2>/dev/null
-kubectl -n $Z1 create secret tls mx-edge-tls --cert="$OUT/certs/edge.crt" --key="$OUT/certs/edge.key" --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $Z1 create secret generic mx-partner-ca --from-file=ca.pem="$OUT/certs/orbit-pay-client.pem" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $Z1 create secret tls mx-edge-tls --cert="$OUT/certs/edge.crt" --key="$OUT/certs/edge.key" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $Z1 create secret generic mx-partner-ca --from-file=ca.pem="$OUT/certs/orbit-pay-client.pem" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 chmod a+r "$OUT"/certs/*
 
 # Data stores and partner mocks
-kubectl -n $Z3 create configmap pg-ledger-init --from-file=01-init.sql="$ROOT/deploy/compose/postgres/init.sql" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $Z3 create configmap pg-ledger-init --from-file=01-init.sql="$ROOT/deploy/compose/postgres/init.sql" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 docker run --rm --user 0 --entrypoint sh -v "$OUT:/out" "$ACP_BASE" -c \
   "cp $ACP_HOME/dbscripts/apimgt/postgresql.sql /out/apimgt-postgresql.sql && cp $ACP_HOME/dbscripts/postgresql.sql /out/shared-postgresql.sql && chmod a+r /out/*.sql"
 SZ=$(( $(stat -c %s "$OUT/apimgt-postgresql.sql") + $(stat -c %s "$OUT/shared-postgresql.sql") ))
 (( SZ < 1000000 )) || { echo "APIM dbscripts ($SZ bytes) exceed the ConfigMap limit" >&2; exit 1; }
-kubectl -n $Z3 create configmap apim-dbscripts --from-file="$OUT/apimgt-postgresql.sql" --from-file="$OUT/shared-postgresql.sql" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $Z3 create configmap apim-dbscripts --from-file="$OUT/apimgt-postgresql.sql" --from-file="$OUT/shared-postgresql.sql" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 cat > "$OUT/01-apim.sh" <<'SH'
 #!/bin/sh
 set -e
@@ -121,11 +121,11 @@ psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c 'CREATE DATABASE apim
 psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d apim_db -f /apim-dbscripts/apimgt-postgresql.sql
 psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d shared_db -f /apim-dbscripts/shared-postgresql.sql
 SH
-kubectl -n $Z3 create configmap pg-apim-init --from-file=01-apim.sh="$OUT/01-apim.sh" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n $Z3 create configmap pg-apim-init --from-file=01-apim.sh="$OUT/01-apim.sh" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 printf 'load_definitions = /etc/rabbitmq/definitions.json\nloopback_users = none\ndefault_vhost = mx\nlisteners.tcp.default = 5671\n' > "$OUT/rabbitmq.conf"
 kubectl -n $Z3 create configmap rabbitmq-conf --from-file=rabbitmq.conf="$OUT/rabbitmq.conf" \
-  --from-file=definitions.json="$ROOT/deploy/compose/rabbitmq/definitions.json" --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n $ZP create configmap partner-mocks --from-file="$ROOT/mocks/ngb/ngb_mock.py" --from-file="$ROOT/mocks/orbitpay/orbitpay_mock.py" --dry-run=client -o yaml | kubectl apply -f -
+  --from-file=definitions.json="$ROOT/deploy/compose/rabbitmq/definitions.json" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $ZP create configmap partner-mocks --from-file="$ROOT/mocks/ngb/ngb_mock.py" --from-file="$ROOT/mocks/orbitpay/orbitpay_mock.py" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl apply -f "$K8S/manifests/data.yaml" -f "$K8S/manifests/partners.yaml"
 kubectl -n $Z3 rollout status deploy/pg-ledger deploy/pg-apim deploy/rabbitmq --timeout=300s
 kubectl -n $ZP rollout status deploy/ngb-mock deploy/orbitpay-mock --timeout=180s
