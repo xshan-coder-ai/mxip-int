@@ -193,7 +193,7 @@ fi
 # (unresolvable from Z1 here; in production a cross-zone hop). Validate with the signing certificate instead.
 KM_ID=$(curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/key-managers" | jq -r '.list[] | select(.name=="Resident Key Manager") | .id')
 curl -sk -H "Authorization: Bearer $ADMIN_TOKEN" "$ADM/key-managers/$KM_ID" > "$OUT/km.json"
-jq --rawfile pem "$OUT/gateway-jwt.pem" '.certificates = {"type": "PEM", "value": $pem}' \
+jq --rawfile pem "$OUT/gateway-jwt.pem" '.certificates = {"type": "PEM", "value": ($pem | @uri)}'   # URL-encoded: the KM listener URL-decodes it \
   "$OUT/km.json" > "$OUT/km-put.json"
 curl -sk -o "$OUT/km-updated.json" -w 'Resident Key Manager -> PEM validation: HTTP %{http_code}\n' -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' -X PUT "$ADM/key-managers/$KM_ID" --data-binary @"$OUT/km-put.json"
