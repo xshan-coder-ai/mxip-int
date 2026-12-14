@@ -17,14 +17,24 @@ HOME_DIR="${HOME_DIR:-/home/wso2carbon/wso2mi-4.6.0}"
 docker cp "mi-jars:${HOME_DIR}/wso2" "$WORK/wso2"
 docker cp "mi-jars:${HOME_DIR}/lib" "$WORK/lib" 2>/dev/null || true
 
-# Maven Central rate-limits CI runners (HTTP 429): retry with backoff.
-mvn_retry() {
-  local n
-  for n in 1 2 3 4 5; do
-    mvn "$@" && return 0
-    echo "mvn failed (attempt $n), retrying in $((n * 20)) s" >&2; sleep $((n * 20))
-  done
-  return 1
+# Written straight into the local repository layout: no Maven plugin, no network (Maven Central answered
+# HTTP 429 to CI runners for minutes at a time). Maven treats these as locally installed artifacts.
+M2_REPO="${M2_REPO:-${MAVEN_REPO_LOCAL:-$HOME/.m2/repository}}"
+put_artifact() {  # jar groupId artifactId version
+  local dir="$M2_REPO/${2//.//}/$3/$4"
+  mkdir -p "$dir"
+  cp "$1" "$dir/$3-$4.jar"
+  cat > "$dir/$3-$4.pom" <<POM
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>$2</groupId>
+  <artifactId>$3</artifactId>
+  <version>$4</version>
+  <packaging>jar</packaging>
+  <description>Provided by $IMAGE (not published publicly)</description>
+</project>
+POM
 }
 
 find_jar() {  # $1 = artifact base name; matches name_ver.jar (OSGi) or name-ver.jar
@@ -35,8 +45,7 @@ install() {  # groupId artifactId version basename
   local jar; jar="$(find_jar "$4")"
   if [[ -z "$jar" ]]; then echo "ERROR: $4 jar not found in $IMAGE" >&2; exit 1; fi
   echo "installing $(basename "$jar") as $1:$2:$3"
-  mvn_retry -B -q -ntp org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file -Dfile="$jar" -DgroupId="$1" -DartifactId="$2" -Dversion="$3" \
-      -Dpackaging=jar -DgeneratePom=true
+  put_artifact "$jar" "$1" "$2" "$3"
 }
 
 install org.apache.synapse synapse-core    "$SYNAPSE_VERSION" synapse-core
@@ -52,5 +61,4 @@ if [[ -z "$AXIOM_JAR" ]]; then
   mkdir -p "$WORK/empty" && (cd "$WORK/empty" && jar cf ../axiom-shim.jar -C . .) && AXIOM_JAR="$WORK/axiom-shim.jar"
 fi
 echo "installing $(basename "$AXIOM_JAR") as org.apache.ws.commons.axiom.wso2:axiom:1.2.11.wso2v4 (CAR plugin shim)"
-mvn_retry -B -q -ntp org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file -Dfile="$AXIOM_JAR" -DgroupId=org.apache.ws.commons.axiom.wso2 \
-    -DartifactId=axiom -Dversion=1.2.11.wso2v4 -Dpackaging=jar -DgeneratePom=true
+put_artifact "$AXIOM_JAR" org.apache.ws.commons.axiom.wso2 axiom 1.2.11.wso2v4
