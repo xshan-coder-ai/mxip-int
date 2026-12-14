@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Webhook consumer (CH-27 D-CH27-2): competing consumers on webhook-dispatch, client ack, prefetch 1.
+  The flow uses BLOCKING calls, so the whole attempt runs on the consumer thread and SET_ROLLBACK_ONLY set
+  in WebhookFaultSeq is seen when MI decides ack/nack (RabbitMQInjectHandler#onMessage; payx-int finding F1).
+  Rollback -> DLX -> webhook-dispatch.retry (TTL) -> back. Past the cap MI publishes to mx.webhook-error
+  (without an error exchange it would DISCARD the message: RabbitMQConsumer, finding F3).
+-->
+<inboundEndpoint xmlns="http://ws.apache.org/ns/synapse" name="WebhookDispatchInbound"
+                 protocol="rabbitmq" sequence="WebhookDispatchSeq" onError="WebhookFaultSeq" suspend="false">
+  <parameters>
+    <parameter name="sequential">true</parameter>
+    <parameter name="coordination">false</parameter>
+    <parameter name="rabbitmq.server.host.name">$SYSTEM:RABBIT_HOST</parameter>
+    <parameter name="rabbitmq.server.port">$SYSTEM:RABBIT_PORT</parameter>
+    <parameter name="rabbitmq.connection.ssl.enabled">$SYSTEM:RABBIT_TLS</parameter>
+    <parameter name="rabbitmq.server.user.name">mi-dispatch</parameter>
+    <parameter name="rabbitmq.server.password">$SYSTEM:RABBIT_MI_PASSWORD</parameter>
+    <parameter name="rabbitmq.server.virtual.host">mx</parameter>
+    <parameter name="rabbitmq.queue.name">webhook-dispatch</parameter>
+    <parameter name="rabbitmq.queue.autodeclare">false</parameter>
+    <parameter name="rabbitmq.exchange.autodeclare">false</parameter>
+    <parameter name="rabbitmq.queue.auto.ack">false</parameter>
+    <parameter name="rabbitmq.channel.consumer.qos">1</parameter>
+    <parameter name="rabbitmq.message.content.type">application/json</parameter>
+    <parameter name="rabbitmq.message.max.dead.lettered.count">$SYSTEM:WEBHOOK_MAX_RETRIES</parameter>
+    <parameter name="rabbitmq.message.error.exchange.name">mx.webhook-error</parameter>
+    <parameter name="rabbitmq.message.error.queue.routing.key">webhook-error</parameter>
+  </parameters>
+</inboundEndpoint>

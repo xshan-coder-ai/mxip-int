@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Retry cap reached (message arrived via mx.webhook-error). Record undeliverable and ack; never roll back. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="WebhookExhaustedSeq" onError="WebhookExhaustedErrorSeq">
+  <property name="mx_txn_id" expression="json-eval($.mx_txn_id)"/>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/undeliverable')"/>
+  <payloadFactory media-type="json">
+    <format>{"phase":"EXHAUSTED","status":"retries-exhausted","reason":"retry cap reached"}</format>
+    <args/>
+  </payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <log category="ERROR">
+    <property name="event" value="webhook-undeliverable"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+  </log>
+  <drop/>
+</sequence>

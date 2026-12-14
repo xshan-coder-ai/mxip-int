@@ -12,15 +12,20 @@ Checks implemented here:
   O4  every FAILED has definitive evidence; no FAILED where the mock posted
   O5  every mock posting has a ledger transaction; every COMPLETED/SETTLED has a mock posting
   O10 every state change is journalled: the journal forms an unbroken from->to chain ending in the current state
+  O9  webhooks: no accepted webhook contradicts the ledger (status, event_id), no webhook was rejected for its
+      signature, and every partner-visible final state is DELIVERED (receiver accepted that event) or recorded
+      UNDELIVERABLE with a journal row
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
+                           [--orbitpay http://localhost:8090] [--drain-seconds 120]
 """
 import argparse
 import json
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -52,6 +57,69 @@ def load_ledger(compose_dir: str):
         SELECT coalesce(json_agg(i), '[]') FROM (
           SELECT client_id, idem_key, mx_txn_id, stored_status FROM mx_idempotency) i""")
     return txns, journal, idem
+
+
+PARTNER_STATUS = {"COMPLETED": "COMPLETED", "SETTLED": "COMPLETED", "FAILED": "FAILED",
+                  "REVERSAL_PENDING": "REVERSED", "REVERSED": "REVERSED"}
+
+
+def load_deliveries(compose_dir: str):
+    return psql_json(compose_dir, """
+        SELECT coalesce(json_agg(d), '[]') FROM (
+          SELECT mx_txn_id, event_id, sequence, status, delivered_sequence FROM mx_webhook_delivery) d""")
+
+
+def load_webhooks(orbitpay: str):
+    with urllib.request.urlopen(f"{orbitpay}/__admin/webhooks", timeout=30) as r:
+        return json.load(r).get("attempts", [])
+
+
+def drain(compose_dir: str, seconds: int):
+    """Wait until no webhook delivery is PENDING (or time runs out; leftovers are then judged)."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if not any(d["status"] == "PENDING" for d in load_deliveries(compose_dir)):
+            return
+        time.sleep(3)
+
+
+def check_webhooks(txns, journal, deliveries, attempts):
+    breaks = []
+    by_id = {t["mx_txn_id"]: t for t in txns}
+    dl = {d["mx_txn_id"]: d for d in deliveries}
+    undeliverable_rows = {r["mx_txn_id"] for r in journal if r["entry_type"] == "WEBHOOK_UNDELIVERABLE"}
+    accepted = defaultdict(set)
+    for a in attempts:
+        if a.get("status") == 401 or a.get("signature_ok") is False:
+            breaks.append(f"O9 webhook rejected by the partner ({a.get('reason')}) for {a.get('mx_txn_id') or a.get('event_id')}")
+            continue
+        if not (200 <= int(a.get("status") or 0) < 300):
+            continue
+        t = by_id.get(a.get("mx_txn_id"))
+        if t is None:
+            breaks.append(f"O9 accepted webhook for unknown transaction {a.get('mx_txn_id')}")
+            continue
+        expected = PARTNER_STATUS.get(t["state"])
+        if a.get("payment_status") != expected:
+            breaks.append(f"O9 webhook for {t['mx_txn_id']} said {a.get('payment_status')}, ledger state {t['state']}")
+        if a.get("body_event_id_matches_header") is False:
+            breaks.append(f"O9 webhook for {t['mx_txn_id']} body event_id differs from X-MX-Event-Id")
+        accepted[t["mx_txn_id"]].add(a.get("event_id"))
+    for t in txns:
+        if t["state"] not in PARTNER_STATUS:
+            continue
+        d = dl.get(t["mx_txn_id"])
+        if d is None:
+            breaks.append(f"O9 final {t['state']} {t['mx_txn_id']} has no webhook delivery record")
+        elif d["status"] == "DELIVERED":
+            if d["event_id"] not in accepted[t["mx_txn_id"]]:
+                breaks.append(f"O9 {t['mx_txn_id']} recorded DELIVERED but the partner never accepted {d['event_id']}")
+        elif d["status"] == "UNDELIVERABLE":
+            if t["mx_txn_id"] not in undeliverable_rows:
+                breaks.append(f"O9 {t['mx_txn_id']} UNDELIVERABLE without a WEBHOOK_UNDELIVERABLE journal row")
+        else:
+            breaks.append(f"O9 final {t['state']} {t['mx_txn_id']} still {d['status']} after the drain")
+    return breaks
 
 
 def load_mock_calls(wiremock: str):
@@ -152,13 +220,20 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--compose-dir", default="deploy/compose")
     ap.add_argument("--wiremock", default="http://localhost:8089")
+    ap.add_argument("--orbitpay", default="http://localhost:8090")
+    ap.add_argument("--drain-seconds", type=int, default=120)
     a = ap.parse_args()
+    drain(a.compose_dir, a.drain_seconds)
     txns, journal, idem = load_ledger(a.compose_dir)
     calls = load_mock_calls(a.wiremock)
-    breaks = check(txns, journal, idem, calls)
+    deliveries = load_deliveries(a.compose_dir)
+    attempts = load_webhooks(a.orbitpay)
+    breaks = check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
-          f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock")
+          f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "
+          f"{len(deliveries)} webhook deliveries {dict(Counter(d['status'] for d in deliveries))}, "
+          f"{len(attempts)} webhook attempts at the partner")
     for b in breaks:
         print("BREAK", b)
     print("oracle:", "PASS" if not breaks else f"FAIL ({len(breaks)} breaks)")

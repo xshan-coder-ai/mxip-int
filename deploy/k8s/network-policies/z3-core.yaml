@@ -31,6 +31,8 @@ spec:
       ports: [ { protocol: TCP, port: 5432 } ]
     - to: [ { podSelector: { matchLabels: { app: rabbitmq } } } ]
       ports: [ { protocol: TCP, port: 5671 } ]
+    - to: [ { podSelector: { matchLabels: { app: webhook-signer } } } ]
+      ports: [ { protocol: TCP, port: 8091 } ]
     - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
       ports: [ { protocol: TCP, port: 4318 } ]
     - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
@@ -64,3 +66,14 @@ spec:
       ports: [ { protocol: TCP, port: 5671 } ]
     - from: [ { podSelector: { matchLabels: { app: rabbitmq } } } ]   # quorum replication
       ports: [ { protocol: TCP, port: 25672 }, { protocol: TCP, port: 4369 } ]
+---
+# Webhook signing service: only MXTL may ask for signatures; keys never leave it (CH-27 §5).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: webhook-signer-ingress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: webhook-signer } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [ { podSelector: { matchLabels: { app: mxtl } } } ]
+      ports: [ { protocol: TCP, port: 8091 } ]

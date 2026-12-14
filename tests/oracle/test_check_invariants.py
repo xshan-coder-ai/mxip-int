@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import check
+from check_invariants import check, check_webhooks
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -54,6 +54,37 @@ class OracleTest(unittest.TestCase):
         gap = [GOOD_JOURNAL[0], GOOD_JOURNAL[2]]
         self.assertTrue(any("journal gap" in b for b in check([TXN], gap, IDEM, [dict(CALL, logged_ms=10)])))
         self.assertTrue(any("journal ends at" in b for b in check([dict(TXN, state="SETTLED")], GOOD_JOURNAL, IDEM, [CALL])))
+
+
+DEL = {"mx_txn_id": T, "event_id": "evt-9", "sequence": 1, "status": "DELIVERED", "delivered_sequence": 1}
+OK_HOOK = {"status": 200, "signature_ok": True, "event_id": "evt-9", "mx_txn_id": T, "payment_status": "COMPLETED",
+           "body_event_id_matches_header": True}
+
+
+class O9Test(unittest.TestCase):
+    def test_delivered_and_accepted_passes(self):
+        self.assertEqual([], check_webhooks([TXN], GOOD_JOURNAL, [DEL], [dict(OK_HOOK, status=503), OK_HOOK]))
+
+    def test_undeliverable_with_journal_row_passes(self):
+        j_und = GOOD_JOURNAL + [j(4, "WEBHOOK_UNDELIVERABLE", None, None, 4000)]
+        self.assertEqual([], check_webhooks([TXN], j_und, [dict(DEL, status="UNDELIVERABLE")], []))
+
+    def test_contradicting_status(self):
+        self.assertTrue(any("said FAILED" in b for b in check_webhooks(
+            [TXN], GOOD_JOURNAL, [DEL], [dict(OK_HOOK, payment_status="FAILED")])))
+
+    def test_signature_rejected(self):
+        self.assertTrue(any("rejected by the partner" in b for b in check_webhooks(
+            [TXN], GOOD_JOURNAL, [DEL], [OK_HOOK, dict(OK_HOOK, status=401, signature_ok=False, reason="bad-signature")])))
+
+    def test_delivered_without_partner_acceptance(self):
+        self.assertTrue(any("never accepted" in b for b in check_webhooks([TXN], GOOD_JOURNAL, [DEL], [])))
+
+    def test_final_state_without_outcome(self):
+        self.assertTrue(any("still PENDING" in b for b in check_webhooks([TXN], GOOD_JOURNAL, [dict(DEL, status="PENDING")], [])))
+        self.assertTrue(any("no webhook delivery record" in b for b in check_webhooks([TXN], GOOD_JOURNAL, [], [])))
+        self.assertTrue(any("without a WEBHOOK_UNDELIVERABLE" in b for b in check_webhooks(
+            [TXN], GOOD_JOURNAL, [dict(DEL, status="UNDELIVERABLE")], [])))
 
 
 if __name__ == "__main__":

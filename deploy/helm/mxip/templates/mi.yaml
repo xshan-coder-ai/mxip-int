@@ -39,6 +39,7 @@ spec:
             - { name: RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
             - { name: RABBIT_PORT, value: {{ $v.rabbit.port | quote }} }
             - { name: RABBIT_TLS, value: {{ $v.rabbit.tls | quote }} }
+            - { name: WEBHOOK_MAX_RETRIES, value: {{ $v.webhookMaxRetries | quote }} }
             - name: RABBIT_MI_PASSWORD
               valueFrom: { secretKeyRef: { name: mi-secrets, key: rabbit_password } }
             - name: MI_KEYSTORE_PASSWORD

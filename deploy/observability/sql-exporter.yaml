@@ -23,3 +23,13 @@ collectors:
         key_labels: [state]
         values: [n]
         query: SELECT state, count(*) AS n FROM mx_transaction GROUP BY state
+      - metric_name: mx_webhook_undelivered_oldest_age_seconds
+        type: gauge
+        help: Age of the oldest PENDING webhook delivery (CH-27 undelivered sweep)
+        values: [age]
+        query: SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(updated_at)), 0) AS age FROM mx_webhook_delivery WHERE status = 'PENDING'
+      - metric_name: mx_webhook_undeliverable_total
+        type: gauge
+        help: Webhooks recorded undeliverable
+        values: [n]
+        query: SELECT count(*) AS n FROM mx_webhook_delivery WHERE status = 'UNDELIVERABLE'

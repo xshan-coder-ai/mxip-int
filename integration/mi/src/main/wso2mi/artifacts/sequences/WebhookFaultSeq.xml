@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Transport-level faults (timeout, connection refused, error statuses raised as faults by the blocking
+     sender). HTTP_SC carries the status when there was one; classification is the same as inline. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="WebhookFaultSeq">
+  <property name="wh_status" expression="$axis2:HTTP_SC"/>
+  <filter xpath="string-length($ctx:wh_status) = 0 or $ctx:wh_status = 'null' or $ctx:wh_status = '0'">
+    <then><property name="wh_status" expression="fn:concat('transport-', $ctx:ERROR_CODE)"/></then>
+  </filter>
+  <filter xpath="string-length($ctx:wh_phase) = 0">
+    <then>
+      <!-- before RENDER: unreadable trigger; let it dead-letter and count toward the cap -->
+      <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
+      <drop/>
+    </then>
+  </filter>
+  <sequence key="WebhookClassifySeq"/>
+</sequence>

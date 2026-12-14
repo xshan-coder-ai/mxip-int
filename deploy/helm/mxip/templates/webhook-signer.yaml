@@ -1,0 +1,39 @@
+{{- if .Values.webhookSigner.enabled }}
+{{- $v := .Values.webhookSigner }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: { name: webhook-keys }
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
+  target: { name: webhook-keys }
+  dataFrom: [ { extract: { key: {{ $v.externalSecret.path }} } } ]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: webhook-signer, labels: { app: webhook-signer, mx.zone: z3 } }
+spec:
+  replicas: {{ $v.replicas }}
+  selector: { matchLabels: { app: webhook-signer } }
+  template:
+    metadata: { labels: { app: webhook-signer, mx.zone: z3 } }
+    spec:
+      {{- include "mxip.podSecurity" . | nindent 6 }}
+      imagePullSecrets: {{ toYaml .Values.global.imagePullSecrets | nindent 8 }}
+      containers:
+        - name: signer
+          image: {{ include "mxip.image" (dict "root" . "img" $v.image) }}
+          ports: [ { name: http, containerPort: 8091 } ]
+          envFrom: [ { secretRef: { name: webhook-keys } } ]
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 10 }
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 256Mi } }
+          {{- include "mxip.containerSecurity" (dict) | nindent 10 }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: webhook-signer }
+spec:
+  selector: { app: webhook-signer }
+  ports: [ { name: http, port: 8091, targetPort: http } ]
+{{- end }}

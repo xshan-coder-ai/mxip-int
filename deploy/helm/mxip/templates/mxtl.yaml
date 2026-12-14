@@ -75,13 +75,32 @@ spec:
             - name: MXTL_RABBIT_PASSWORD
               valueFrom: { secretKeyRef: { name: mxtl-app, key: rabbit_password } }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.global.otlpEndpoint | quote }} }
+            - { name: MXTL_WEBHOOK_SIGNER_URL, value: {{ $v.webhookSignerUrl | quote }} }
+            # Partner webhook registry as a file: env-var map keys would lose the dashes in client ids.
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "optional:file:/config/webhook-targets.yaml" }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5 }
           livenessProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, failureThreshold: 6 }
           startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 5, failureThreshold: 36 }
           resources: {{ toYaml $v.resources | nindent 12 }}
-          volumeMounts: [ { name: tmp, mountPath: /tmp } ]
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: webhook-targets, mountPath: /config, readOnly: true }
           {{- include "mxip.containerSecurity" (dict) | nindent 10 }}
-      volumes: [ { name: tmp, emptyDir: {} } ]
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: webhook-targets, configMap: { name: mxtl-webhook-targets } }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: mxtl-webhook-targets }
+data:
+  webhook-targets.yaml: |
+    mxtl:
+      webhooks:
+        targets:
+          {{- range $client, $url := $v.webhookTargets }}
+          "[{{ $client }}]": {{ $url | quote }}
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service

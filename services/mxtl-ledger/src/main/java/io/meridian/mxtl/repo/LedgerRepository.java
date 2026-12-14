@@ -99,9 +99,72 @@ public class LedgerRepository {
                 .param("id", mxTxnId).param("t", entryType).query(Integer.class).single();
     }
 
-    public void outbox(String mxTxnId, String routingKey, String payloadJson) {
-        jdbc.sql("INSERT INTO mx_outbox (aggregate_id, routing_key, payload) VALUES (:id, :rk, CAST(:p AS jsonb))")
-                .param("id", mxTxnId).param("rk", routingKey).param("p", payloadJson).update();
+    /** Returns the outbox id, which doubles as the event's message id (event_id = "evt-" + id). */
+    public long outbox(String mxTxnId, String routingKey, String payloadJson) {
+        return jdbc.sql("INSERT INTO mx_outbox (aggregate_id, routing_key, payload) VALUES (:id, :rk, CAST(:p AS jsonb)) RETURNING id")
+                .param("id", mxTxnId).param("rk", routingKey).param("p", payloadJson).query(Long.class).single();
+    }
+
+    // ---- webhook delivery (CH-27) ----
+
+    /** A new partner-visible state: next sequence, new event_id, delivery back to PENDING. */
+    public void upsertWebhookDelivery(String mxTxnId, String eventId) {
+        jdbc.sql("""
+                INSERT INTO mx_webhook_delivery (mx_txn_id, event_id, sequence, status)
+                VALUES (:id, :ev, 1, 'PENDING')
+                ON CONFLICT (mx_txn_id) DO UPDATE
+                   SET event_id = EXCLUDED.event_id, sequence = mx_webhook_delivery.sequence + 1,
+                       status = 'PENDING', delivering_until = NULL, updated_at = now()""")
+                .param("id", mxTxnId).param("ev", eventId).update();
+    }
+
+    public record WebhookDelivery(String mxTxnId, String eventId, int sequence, String status,
+                                  Integer deliveredSequence, boolean leaseHeld, boolean notBeforeFuture) {}
+
+    public Optional<WebhookDelivery> lockWebhookDelivery(String mxTxnId) {
+        return jdbc.sql("""
+                SELECT mx_txn_id, event_id, sequence, status, delivered_sequence,
+                       coalesce(delivering_until > now(), false), coalesce(not_before > now(), false)
+                  FROM mx_webhook_delivery WHERE mx_txn_id = :id FOR UPDATE""")
+                .param("id", mxTxnId)
+                .query((rs, i) -> new WebhookDelivery(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
+                        (Integer) rs.getObject(5), rs.getBoolean(6), rs.getBoolean(7)))
+                .optional();
+    }
+
+    public void takeWebhookLease(String mxTxnId, Duration lease) {
+        jdbc.sql("""
+                UPDATE mx_webhook_delivery SET delivering_until = now() + CAST(:l AS interval),
+                       attempts = attempts + 1, last_phase = 'RENDER', updated_at = now()
+                 WHERE mx_txn_id = :id""")
+                .param("l", lease.toMillis() + " milliseconds").param("id", mxTxnId).update();
+    }
+
+    public void webhookAttemptFailed(String mxTxnId, String phase, String status) {
+        jdbc.sql("""
+                UPDATE mx_webhook_delivery SET delivering_until = NULL, last_phase = :p, last_status = :s, updated_at = now()
+                 WHERE mx_txn_id = :id AND status = 'PENDING'""")
+                .param("p", phase).param("s", status).param("id", mxTxnId).update();
+    }
+
+    public void webhookDelivered(String mxTxnId, int sequence) {
+        jdbc.sql("""
+                UPDATE mx_webhook_delivery
+                   SET status = CASE WHEN :seq >= sequence THEN 'DELIVERED' ELSE status END,
+                       delivered_sequence = greatest(coalesce(delivered_sequence, 0), :seq),
+                       delivering_until = NULL, last_phase = 'RECORD', last_status = '2xx',
+                       delivered_at = now(), updated_at = now()
+                 WHERE mx_txn_id = :id""")
+                .param("seq", sequence).param("id", mxTxnId).update();
+    }
+
+    public void webhookUndeliverable(String mxTxnId, String phase, String status, String reason) {
+        jdbc.sql("""
+                UPDATE mx_webhook_delivery
+                   SET status = 'UNDELIVERABLE', delivering_until = NULL, last_phase = :p, last_status = :s,
+                       last_reason = :r, updated_at = now()
+                 WHERE mx_txn_id = :id AND status = 'PENDING'""")
+                .param("p", phase).param("s", status).param("r", reason).param("id", mxTxnId).update();
     }
 
     public record TxnView(String mxTxnId, String clientId, String opPaymentRef, String amount, String currency,

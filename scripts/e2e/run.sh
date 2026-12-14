@@ -44,7 +44,7 @@ YAML
 log "3. Start the stack"
 cd "$COMPOSE_DIR"
 docker compose -f docker-compose.yml -f .e2e/docker-compose.e2e.yml up -d \
-  postgres rabbitmq mxtl-migrate mxtl ngb-mock mi apim otel-collector jaeger
+  postgres rabbitmq mxtl-migrate mxtl ngb-mock webhook-signer orbitpay-mock toxiproxy mi apim otel-collector jaeger
 wait_for() {  # name, command, timeout seconds
   local t=0; until eval "$2" >/dev/null 2>&1; do
     t=$((t+5)); if (( t > $3 )); then echo "TIMEOUT waiting for $1" >&2; docker compose ps; docker compose logs --tail 200 "$4" >&2; exit 1; fi; sleep 5

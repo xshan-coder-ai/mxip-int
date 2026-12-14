@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CH-27 §5.1 classification by phase and status:
+    RENDER  404 | 422 -> permanent; 409, 5xx, timeout -> retryable
+    POST    400 | 401 | 403 | 404 | 410 | 415 | 422 -> permanent (partner alert); timeout, connection error,
+            408, 409, 429, 5xx -> retryable
+    RECORD  always retryable (never "undeliverable": the partner has it and dedupes)
+  Simplification vs CH-27: 401/403 go straight to permanent (no extra fresh render); alert on the journal row.
+  Permanent: record undeliverable, ack (rollback only if that write fails). Retryable: release the lease (POST),
+  then SET_ROLLBACK_ONLY -> DLX retry. Calls are blocking, so the rollback is honoured.
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="WebhookClassifySeq">
+  <property name="wh_class" value="retryable"/>
+  <filter source="$ctx:wh_phase" regex="RENDER">
+    <then><filter source="$ctx:wh_status" regex="^(404|422)$"><then><property name="wh_class" value="permanent"/></then></filter></then>
+  </filter>
+  <filter source="$ctx:wh_phase" regex="POST">
+    <then><filter source="$ctx:wh_status" regex="^(400|401|403|404|410|415|422)$"><then><property name="wh_class" value="permanent"/></then></filter></then>
+  </filter>
+  <log category="WARN">
+    <property name="event" value="webhook-attempt-failed"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="phase" expression="$ctx:wh_phase"/>
+    <property name="status" expression="$ctx:wh_status"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+    <property name="class" expression="$ctx:wh_class"/>
+  </log>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <filter source="$ctx:wh_class" regex="permanent">
+    <then>
+      <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/undeliverable')"/>
+      <payloadFactory media-type="json">
+        <format>{"event_id":"$1","phase":"$2","status":"$3","reason":"permanent-$4"}</format>
+        <args>
+          <arg evaluator="xml" expression="$ctx:wh_event"/>
+          <arg evaluator="xml" expression="$ctx:wh_phase"/>
+          <arg evaluator="xml" expression="$ctx:wh_status"/>
+          <arg evaluator="xml" expression="$ctx:wh_status"/>
+        </args>
+      </payloadFactory>
+      <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+      <filter source="$axis2:HTTP_SC" regex="204">
+        <then/>
+        <else><property name="SET_ROLLBACK_ONLY" value="true" scope="default"/></else>
+      </filter>
+      <drop/>
+    </then>
+    <else>
+      <filter source="$ctx:wh_phase" regex="POST">
+        <then>
+          <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/attempt-failed')"/>
+          <payloadFactory media-type="json">
+            <format>{"phase":"$1","status":"$2"}</format>
+            <args><arg evaluator="xml" expression="$ctx:wh_phase"/><arg evaluator="xml" expression="$ctx:wh_status"/></args>
+          </payloadFactory>
+          <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+        </then>
+      </filter>
+      <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
+      <drop/>
+    </else>
+  </filter>
+</sequence>

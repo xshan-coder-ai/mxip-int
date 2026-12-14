@@ -56,6 +56,8 @@ services:
       MXTL_RABBIT_PASSWORD: dev-relay-pw
       SPRING_RABBITMQ_VIRTUAL_HOST: mx
       MXTL_TRACE_SAMPLING: "1.0"
+      MXTL_WEBHOOK_SIGNER_URL: http://webhook-signer:8091
+      MXTL_WEBHOOK_DEFAULT_TARGET: http://toxiproxy:8667/orbit-pay/webhooks   # lab only; prod: per-partner registry
     healthcheck:
       # No curl/wget assumed in the JRE image: plain bash TCP.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '\"UP\"' <&3"]
@@ -72,13 +74,27 @@ services:
     volumes: [ "../../mocks/ngb/ngb_mock.py:/app/ngb_mock.py:ro" ]
     ports: ["8089:8080"]
 
+  # Webhook signing service (keys only here; ESO from Vault in Kubernetes). LAB KEY, dev only.
+  webhook-signer:
+    image: mxip/webhook-signer:dev
+    build: { context: ../../services/webhook-signer }
+    environment: { WEBHOOK_KEYS_DEFAULT: "5f0c8e2a9b7d4e1f3a6c8b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f0a1c3e5b7d9f" }
+
+  # Orbit Pay webhook receiver mock: verifies the HMAC on raw bytes; scripted 503 sequences (admin API).
+  orbitpay-mock:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/app/orbitpay_mock.py"]
+    environment: { WEBHOOK_KEYS: "5f0c8e2a9b7d4e1f3a6c8b0d2e4f6a8c1b3d5e7f9a0c2e4b6d8f0a1c3e5b7d9f" }
+    volumes: [ "../../mocks/orbitpay/orbitpay_mock.py:/app/orbitpay_mock.py:ro" ]
+    ports: ["8090:8080"]
+
   # TCP fault proxy for MI -> NGB dispatch (LAB-3, CH-57 TBL-CH57-03). Inquiry bypasses it on purpose,
   # so a "reply lost" fault on dispatch leaves the inquiry path healthy. API on :8474.
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
     command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
     volumes: [ "./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro" ]
-    depends_on: [ngb-mock]
+    depends_on: [ngb-mock, orbitpay-mock]
     ports: ["8474:8474"]
 
   mi:
@@ -95,6 +111,7 @@ services:
       RABBIT_PORT: "5672"
       RABBIT_TLS: "false"
       RABBIT_MI_PASSWORD: dev-mi-pw
+      WEBHOOK_MAX_RETRIES: "3"        # lab; production 12 (x 5 min TTL, CH-27 retry budget)
     volumes:
       - ./mi/deployment.local.toml:/home/wso2carbon/wso2mi-4.6.0/conf/deployment.toml:ro
       - ./mi/gateway-jwt.pem:/home/wso2carbon/secrets/gateway-jwt.pem:ro

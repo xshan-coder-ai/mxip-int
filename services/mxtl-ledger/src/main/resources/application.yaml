@@ -47,6 +47,12 @@ mxtl:
     backoff-max: 5m
     lease: 60s
     finality-window: 10m      # NGB "not found" counts as definitive only after this (I1)
+  webhooks:
+    signer-url: ${MXTL_WEBHOOK_SIGNER_URL:http://localhost:8091}
+    signer-timeout: 2s
+    lease: 15s                # >= MI webhook POST timeout (10 s) + margin (CH-27, COR-049)
+    default-target: ${MXTL_WEBHOOK_DEFAULT_TARGET:}
+    targets: {}
   dispatch:
     max-not-sent-retries: 120 # ~10 min at the 5 s retry TTL; then the D-021 re-drive takes over
   redrive:

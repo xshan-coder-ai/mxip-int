@@ -27,3 +27,12 @@ groups:
         for: 5m
         labels: { severity: page }
         annotations: { summary: "MXTL 5xx above 1%" }
+      - alert: WebhookUndelivered
+        expr: mx_webhook_undelivered_oldest_age_seconds > 4200      # cap 12 x TTL 5 min + 10 min margin
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "Webhook PENDING beyond the retry budget (lost error publish?)" }
+      - alert: WebhookUndeliverable
+        expr: increase(mx_webhook_undeliverable_total[15m]) > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Webhook recorded undeliverable; partner relies on GET until re-delivery" }

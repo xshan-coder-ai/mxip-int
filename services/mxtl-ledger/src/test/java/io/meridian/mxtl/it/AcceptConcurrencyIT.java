@@ -11,6 +11,7 @@ import io.meridian.mxtl.domain.PaymentRequest;
 import io.meridian.mxtl.repo.LedgerRepository;
 import io.meridian.mxtl.service.AcceptService;
 import io.meridian.mxtl.service.DispatchService;
+import io.meridian.mxtl.webhook.WebhookService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -49,6 +50,7 @@ class AcceptConcurrencyIT {
     @Autowired DispatchService dispatch;
     @Autowired LedgerRepository repo;
     @Autowired JdbcClient jdbc;
+    @Autowired WebhookService webhooks;
 
     private static PaymentRequest req(String ref, String amount) {
         return new PaymentRequest(ref, amount, "IQD", "NGB0012345678", "TRANSFER");
@@ -152,5 +154,28 @@ class AcceptConcurrencyIT {
                 .param("id", id).query(Integer.class).single());
         // The same e2e_id is reused on the next claim (D-025): no new identity for a retry.
         assertEquals(c.e2eId(), dispatch.claim(id, null).orElseThrow().e2eId());
+    }
+
+    @Test
+    void finalStateCreatesWebhookDeliveryAndDeliveryIsNotOverwritten() {
+        UUID key = UUID.randomUUID();
+        String id = accept.accept("client-a", key, req("OP-W-" + key, "100"), null).mxTxnId();
+        assertTrue(webhooks.render(id) instanceof WebhookService.NotFound, "no webhook before a final state");
+        LedgerRepository.Claim c = dispatch.claim(id, null).orElseThrow();
+        dispatch.recordOutcome(id, c.claimVersion(), DispatchOutcome.COMPLETED, "NGB-77", null, null);
+        // Delivery row written in the same transaction as the final state, with the event's outbox id.
+        String eventId = jdbc.sql("SELECT event_id FROM mx_webhook_delivery WHERE mx_txn_id = :id AND sequence = 1 AND status = 'PENDING'")
+                .param("id", id).query(String.class).single();
+        Long outboxId = jdbc.sql("SELECT id FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.final'")
+                .param("id", id).query(Long.class).single();
+        assertEquals("evt-" + outboxId, eventId);
+        assertTrue(webhooks.delivered(id, eventId, 1, null));
+        assertTrue(webhooks.render(id) instanceof WebhookService.AlreadyDelivered, "render after delivery is 204");
+        // A late "undeliverable" (e.g. after RECORD retries) must not overwrite the delivery.
+        assertTrue(webhooks.undeliverable(id, eventId, "EXHAUSTED", "retries-exhausted", "cap", null));
+        assertEquals("DELIVERED", jdbc.sql("SELECT status FROM mx_webhook_delivery WHERE mx_txn_id = :id")
+                .param("id", id).query(String.class).single());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_journal WHERE mx_txn_id = :id AND entry_type = 'WEBHOOK_DELIVERED'")
+                .param("id", id).query(Integer.class).single());
     }
 }

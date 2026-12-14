@@ -22,6 +22,16 @@ mxtl:
     appPath: mxip/mxtl/app          # keys: db_password, rabbit_password
     ownerPath: mxip/mxtl/owner      # keys: db_owner_password (migration Job only)
   hpa: { enabled: true, minReplicas: 3, maxReplicas: 8, cpu: 65 }
+  webhookSignerUrl: http://webhook-signer.mx-z3-core.svc:8091
+  webhookTargets: {}             # client_id -> registered HTTPS URL (SSRF guard); no default target in production
+
+webhookSigner:
+  enabled: false                 # install in Z3 with mxtl
+  image: { repository: mxip/webhook-signer, tag: "0.1.0", digest: "" }
+  replicas: 2
+  externalSecret:
+    storeRef: vault-mxip
+    path: mxip/webhook-keys      # keys: WEBHOOK_KEYS_<PARTNER> (hex, newest first, comma-separated)
 
 mi:
   enabled: false
@@ -40,3 +50,4 @@ mi:
     storeRef: vault-mxip
     path: mxip/mi                    # keys: rabbit_password, keystore_password, truststore_password, coord_db_password
   gatewayJwtCertSecret: mi-gateway-jwt-cert
+  webhookMaxRetries: "12"

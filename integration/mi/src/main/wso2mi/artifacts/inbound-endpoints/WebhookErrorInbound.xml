@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Retries exhausted: record undeliverable and alert (CH-27 §5.1 "After the last retry"). Never rolls back:
+     webhook-error has no DLX, so a reject would discard; MXTL's undelivered sweep is the backstop. -->
+<inboundEndpoint xmlns="http://ws.apache.org/ns/synapse" name="WebhookErrorInbound"
+                 protocol="rabbitmq" sequence="WebhookExhaustedSeq" onError="WebhookExhaustedErrorSeq" suspend="false">
+  <parameters>
+    <parameter name="sequential">true</parameter>
+    <parameter name="coordination">false</parameter>
+    <parameter name="rabbitmq.server.host.name">$SYSTEM:RABBIT_HOST</parameter>
+    <parameter name="rabbitmq.server.port">$SYSTEM:RABBIT_PORT</parameter>
+    <parameter name="rabbitmq.connection.ssl.enabled">$SYSTEM:RABBIT_TLS</parameter>
+    <parameter name="rabbitmq.server.user.name">mi-dispatch</parameter>
+    <parameter name="rabbitmq.server.password">$SYSTEM:RABBIT_MI_PASSWORD</parameter>
+    <parameter name="rabbitmq.server.virtual.host">mx</parameter>
+    <parameter name="rabbitmq.queue.name">webhook-error</parameter>
+    <parameter name="rabbitmq.queue.autodeclare">false</parameter>
+    <parameter name="rabbitmq.exchange.autodeclare">false</parameter>
+    <parameter name="rabbitmq.queue.auto.ack">false</parameter>
+    <parameter name="rabbitmq.channel.consumer.qos">1</parameter>
+    <parameter name="rabbitmq.message.content.type">application/json</parameter>
+  </parameters>
+</inboundEndpoint>

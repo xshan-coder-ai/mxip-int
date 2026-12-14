@@ -87,7 +87,8 @@ public class DispatchService {
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("mx_txn_id", mxTxnId);
             event.put("state", target.name());
-            repo.outbox(mxTxnId, "payment.final", Json.objectString(event));
+            long outboxId = repo.outbox(mxTxnId, "payment.final", Json.objectString(event));
+            repo.upsertWebhookDelivery(mxTxnId, "evt-" + outboxId);   // same transaction as the state change
         }
     }
 }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recording "undeliverable" failed: ack anyway (no DLX on webhook-error; a reject would discard).
+     MXTL's undelivered sweep alerts on PENDING deliveries past cap x TTL + margin. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="WebhookExhaustedErrorSeq">
+  <log category="ERROR">
+    <property name="event" value="webhook-undeliverable-record-failed"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+  </log>
+  <drop/>
+</sequence>

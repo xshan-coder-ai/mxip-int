@@ -38,8 +38,8 @@
       "user": "mi-dispatch",
       "vhost": "mx",
       "configure": "^$",
-      "write": "^mx\\.(retry|error)$",
-      "read": "^(ngb-dispatch|webhook-dispatch)$"
+      "write": "^mx\\.(retry|error|webhook-error)$",
+      "read": "^(ngb-dispatch|webhook-dispatch|webhook-error)$"
     },
     {
       "user": "mx-admin",
@@ -76,6 +76,15 @@
       "auto_delete": false,
       "internal": false,
       "arguments": {}
+    },
+    {
+      "name": "mx.webhook-error",
+      "vhost": "mx",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
     }
   ],
   "queues": [
@@ -108,18 +117,43 @@
       }
     },
     {
+      "name": "mx-parked",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
       "name": "webhook-dispatch",
       "vhost": "mx",
       "durable": true,
       "auto_delete": false,
       "arguments": {
         "x-queue-type": "quorum",
-        "x-dead-letter-exchange": "mx.error",
-        "x-delivery-limit": 10
+        "x-dead-letter-exchange": "mx.retry",
+        "x-dead-letter-routing-key": "webhook-dispatch",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish"
       }
     },
     {
-      "name": "mx-parked",
+      "name": "webhook-dispatch.retry",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "mx.payment",
+        "x-dead-letter-routing-key": "payment.webhook-retry",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish"
+      }
+    },
+    {
+      "name": "webhook-error",
       "vhost": "mx",
       "durable": true,
       "auto_delete": false,
@@ -168,7 +202,31 @@
       "destination_type": "queue",
       "routing_key": "payment.retry",
       "arguments": {}
+    },
+    {
+      "source": "mx.retry",
+      "vhost": "mx",
+      "destination": "webhook-dispatch.retry",
+      "destination_type": "queue",
+      "routing_key": "webhook-dispatch",
+      "arguments": {}
+    },
+    {
+      "source": "mx.payment",
+      "vhost": "mx",
+      "destination": "webhook-dispatch",
+      "destination_type": "queue",
+      "routing_key": "payment.webhook-retry",
+      "arguments": {}
+    },
+    {
+      "source": "mx.webhook-error",
+      "vhost": "mx",
+      "destination": "webhook-error",
+      "destination_type": "queue",
+      "routing_key": "webhook-error",
+      "arguments": {}
     }
   ],
-  "_comment": "LOCAL DEV ONLY. Passwords: mxtl-relay/dev-relay-pw, mi-dispatch/dev-mi-pw, mx-admin/dev-admin-pw. Production users and passwords come from Vault's RabbitMQ secrets engine; never reuse this file."
+  "_comment": "LOCAL DEV ONLY. Passwords: mxtl-relay/dev-relay-pw, mi-dispatch/dev-mi-pw, mx-admin/dev-admin-pw. Production users and passwords come from Vault's RabbitMQ secrets engine; never reuse this file. Retry TTLs here are lab values (5 s); production uses 5 min for webhooks (CH-27 retry budget)."
 }

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  One webhook attempt (CH-27 FIG-CH27-02), all calls BLOCKING:
+    RENDER  MXTL renders the latest state, signs it (signing service) and takes the delivery lease
+    POST    the exact rendered bytes + X-MX-* headers to the registered target (no content-aware mediator)
+    RECORD  MXTL records delivery; the message is acked only after this write (F27-05)
+  wh_phase is set before each call so WebhookFaultSeq / WebhookClassifySeq know which call failed (F27-09).
+  The event is only a trigger: what is sent comes from MXTL (CH-08 §8C).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="WebhookDispatchSeq" onError="WebhookFaultSeq">
+  <property name="mx_txn_id" expression="json-eval($.mx_txn_id)"/>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+
+  <!-- RENDER -->
+  <property name="wh_phase" value="RENDER"/>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/render')"/>
+  <payloadFactory media-type="json"><format>{}</format><args/></payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <!-- copy the render response's X-MX-* headers back after a blocking call (Synapse BlockingMsgSender) -->
+  <property name="BLOCKING_SENDER_PRESERVE_REQ_HEADERS" value="false"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <property name="wh_status" expression="$axis2:HTTP_SC"/>
+  <filter source="$ctx:wh_status" regex="204">
+    <then>
+      <log category="INFO"><property name="event" value="webhook-already-delivered"/><property name="mx_txn_id" expression="$ctx:mx_txn_id"/></log>
+      <drop/>
+    </then>
+  </filter>
+  <filter source="$ctx:wh_status" regex="200">
+    <then/>
+    <else><sequence key="WebhookClassifySeq"/></else>
+  </filter>
+  <property name="wh_ts" expression="$trp:X-MX-Timestamp"/>
+  <property name="wh_sig" expression="$trp:X-MX-Signature"/>
+  <property name="wh_event" expression="$trp:X-MX-Event-Id"/>
+  <property name="wh_seq" expression="$trp:X-MX-Sequence"/>
+  <property name="uri.var.wh_target" expression="$trp:X-MX-Webhook-Target"/>
+
+  <!-- POST: only the signature headers go out; the body is relayed as rendered (F27-10) -->
+  <property name="wh_phase" value="POST"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <header name="X-MX-Timestamp" scope="transport" expression="$ctx:wh_ts"/>
+  <header name="X-MX-Signature" scope="transport" expression="$ctx:wh_sig"/>
+  <header name="X-MX-Event-Id" scope="transport" expression="$ctx:wh_event"/>
+  <header name="X-MX-Sequence" scope="transport" expression="$ctx:wh_seq"/>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="ContentType" value="application/json" scope="axis2"/>
+  <call blocking="true"><endpoint key="WebhookTargetEP"/></call>
+  <property name="wh_status" expression="$axis2:HTTP_SC"/>
+  <filter source="$ctx:wh_status" regex="^2[0-9][0-9]$">
+    <then/>
+    <else><sequence key="WebhookClassifySeq"/></else>
+  </filter>
+
+  <!-- RECORD: always retryable on failure; the partner dedupes on event_id -->
+  <property name="wh_phase" value="RECORD"/>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/delivered')"/>
+  <payloadFactory media-type="json">
+    <format>{"event_id":"$1","sequence":$2}</format>
+    <args><arg evaluator="xml" expression="$ctx:wh_event"/><arg evaluator="xml" expression="$ctx:wh_seq"/></args>
+  </payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <property name="wh_status" expression="$axis2:HTTP_SC"/>
+  <filter source="$ctx:wh_status" regex="204">
+    <then>
+      <log category="INFO">
+        <property name="event" value="webhook-delivered"/>
+        <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+        <property name="event_id" expression="$ctx:wh_event"/>
+      </log>
+      <drop/>
+    </then>
+    <else><sequence key="WebhookClassifySeq"/></else>
+  </filter>
+</sequence>
