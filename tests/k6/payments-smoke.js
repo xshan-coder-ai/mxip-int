@@ -34,6 +34,9 @@ export default function () {
   });
 
   const first = http.post(`${BASE}/`, body, { headers: headers(key) });
+  if (first.status !== 202 && __ITER === 0 && __VU === 1) {
+    console.error(`first accept failed: HTTP ${first.status} ${String(first.body).slice(0, 400)}`);
+  }
   check(first, {
     'accept is 202 (never a synchronous success)': (r) => r.status === 202,
     'accept says PENDING': (r) => r.json('status') === 'PENDING',
