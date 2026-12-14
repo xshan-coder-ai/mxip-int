@@ -87,8 +87,23 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, "", "text/plain")
 
+    def _read_body(self):
+        # MI's pass-through transport sends chunked bodies (no Content-Length).
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            parts = []
+            while True:
+                size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                if size == 0:
+                    while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                        pass  # trailers
+                    break
+                parts.append(self.rfile.read(size))
+                self.rfile.readline()  # CRLF after each chunk
+            return b"".join(parts).decode("utf-8", "replace")
+        return self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
+
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
+        body = self._read_body()
         if self.path == "/__admin/reset":
             with _lock:
                 _postings.clear()
