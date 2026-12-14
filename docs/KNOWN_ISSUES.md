@@ -38,6 +38,68 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M5 CPR saga + reconciliation (2026-12-14, done)
+
+Permit-fee saga (CH-45: D-026, D-CH45-1, D-CH45-2) and settlement import (CH-40: D-CH40-1, D-CH40-2).
+- **MXTL:** `V4__fee_saga_and_reconciliation.sql` (quote, saga, step, journal, settlement file/record, break);
+  `SagaService` (states, CPR outcome classification, timers, four-eyes refund release and resolution),
+  `SettlementIngest` (SHA-256 marker, strict TBL-CH40-03 parse, quarantine, sequence HELD), `ReconService`
+  (`mx_recon_classify`, TBL-CH40-04 actions, missing-in-file pass). Payments gain optional `quote_id` (fp2).
+- **MI:** `PermitFeesAPI` (QuoteFee, mapped fields recorded before answering), `CprStepInbound`/`CprStepSeq`
+  (claim, CPR XSD, attempt record, one call, classified outcome), `ngbSftp` + `SettlementFileTask` /
+  `SettlementFetchSeq` (File connector 7.0.0 over SFTP, read-only, key login, host key pinned).
+- **APIM:** `PermitFeesAPI` project (`permits:read`); Payments OAS gains `quote_id`.
+- **Lab:** stateful CPR mock, `atmoz/sftp` serving the NGB mock's settlement folder read-only (dev-only keys per
+  run), `scripts/e2e/saga-recon-cases.sh`, oracle O11 (saga) and O12 (reconciliation).
+
+**Verified: run 49393618737 (68770a3), all 7 jobs green** (ledger incl. `FeeSagaReconIT` 12 tests, MI, contracts,
+Helm, compose e2e, k8s-e2e, images):
+- F1 quote reused on a second GET, wrong amount 422 `quote-invalid`, PERMIT_FEE paid, one RegisterFeePaid,
+  REGISTERED. F2 CPR reply after MI's timeout: CPR_UNKNOWN, refund release refused (409 `not-compensating`),
+  one-person resolution 422, four-eyes resolution REGISTERED, one attempt record. F3 listed refusal:
+  COMPENSATING, one-person release 422, two-person release 201, repeat release makes no second refund, REFUNDED.
+  F4 QUOTE_EXPIRED: LATE_REG_REQUESTED, one late registration, REGISTERED, two attempt records. F5 permit outside
+  the CPR schema: step DEFECT, nothing sent to CPR, saga PAID awaiting review.
+- R1 full match SETTLED; R2 amount mismatch RECON_EXCEPTION + FIELD_MISMATCH break, partner still sees COMPLETED;
+  R3 missing in file RECON_EXCEPTION + MISSING_IN_FILE break; R4 unknown record UNMATCHED_BANK_RECORD break, no
+  transaction created; R5 truncated file QUARANTINED, nothing staged. 66 earlier payments settled by match.
+- Oracle PASS over 71 transactions, 7 sagas, 68 settlement records (O1, O2, O4, O5, O9, O10, O11, O12).
+- k8s-e2e unchanged and green (MI carries the new artifacts; the SFTP task fails harmlessly there, see below).
+
+### Defects found in M5
+35. File connector 7.x: the CAR plugin resolves the connector's drivers from its `descriptor.yml`;
+    `smbj 0.14.0.wso2v2` is in no reachable repository. SMB is unused, so `connector-config.json` omits it.
+36. File connector 7.x `listFiles`/`read` require `responseVariable` even with `overwriteBody`.
+37. The blocking sender appends the API's `REST_URL_POSTFIX` to uri-template endpoints too: `/v1/quotes` became
+    `/v1/quotes/{permit}/fee` (404). `PermitFeesAPI` removes it once.
+38. Blocking calls build responses with `axis2_blocking_client.xml`, which lacks deployment.toml's
+    `application/problem+json` builder: RFC 9457 bodies failed as XML. The MI image patches the template.
+39. After a blocking call in a GET resource, `NO_ENTITY_BODY` and a non-JSON message type dropped the body;
+    `PermitFeeRelaySeq` sets both.
+40. APIM had no `application/problem+json` builder: with response schema validation the partner got an empty
+    422 body. Added to the e2e toml and to `values-gw.yaml`.
+41. The quote echoed CPR's `25000.000`; IQD partners may send 0 decimals, so paying the quote was rejected
+    (`too-many-decimals`). The quote now states the partner precision; an unpayable fee is not recorded.
+42. `GET /v1/quotes/live` bound `permitId`, not `permit_id` (snake_case covers JSON only).
+43. Missing-in-file compared `completed_at` with NGB's second-precision creation time; a payment completed in
+    that second was not expected. Now compared at second precision (it is expected in the next file).
+44. CI: a Central 429 left a cached "missing" marker (setup-java cache); `mvn -U` re-checks. k8s-e2e: verified
+    cert copy into the probe pod (exit 58 once) and re-opened edge port-forward before k6.
+
+### M5 limits and lab-only differences
+- File connector 7.x worked on the **GA** MI 4.6.0 image in the lab; the handbook ties it to U27+ (Q-001):
+  re-verify on the subscription image.
+- `SettlementFileTask` polls every 20 s (lab); production 300 s needs a per-environment task (trigger intervals
+  take no expressions). In k8s-e2e the task fails every poll (placeholder host, no egress); production MI
+  NetworkPolicy has **no egress to NGB SFTP or CPR yet**: add with the real endpoints (Q-058, CH-46).
+- k8s-e2e does not import `PermitFeesAPI` or run saga/recon cases (compose covers them).
+- The CPR response hash covers the mapped fields MI forwards, not the raw SOAP bytes (no digest mediator without
+  a class mediator).
+- Refund transactions (`client mx-saga`) emit webhooks to the lab's default target; production needs no partner
+  webhook for internal refunds (or an ops target).
+- Not built: CPR registration windows and paused clocks, the lost-window register, corrections (`replaces`),
+  WS-Security signing toward CPR (CH-41), agency calendar check, bank reversal handling (Gap 4).
+
 ## M4 APIM on Kubernetes (2026-12-14, done)
 
 Pattern 3 on the official `wso2/helm-apim` charts (`deploy/helm/apim/`, tags `*-4.7.0-5`: ACP on PostgreSQL in
@@ -147,7 +209,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ### Not covered yet
 
-- O3 (after the drain, nothing stuck outside final/UNKNOWN-under-inquiry), O6 (concurrency ≤ L, ≤ R), O7 (amount unchanged per hop), O8 (CPR): need mock concurrency counters and the M5 flows. O9 done in M3.
+- O3 (after the drain, nothing stuck outside final/UNKNOWN-under-inquiry), O6 (concurrency ≤ L, ≤ R), O7 (amount unchanged per hop): need mock concurrency counters. O9 done in M3; O8 (CPR) covered by O11 in M5.
 - NOT_FOUND → FAILED after the finality window (10 min) is implemented and unit-covered, but not exercised in e2e (would add 10 min per run; candidate for a nightly job with a short window).
 - Dispatch-deadline path (SUBMITTING > 2 min → UNKNOWN) is not exercised in e2e.
 
@@ -162,8 +224,8 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 ## Gaps (not implemented in v0.1)
 
 1. ~~Webhook delivery~~ done in M3; remaining: operator re-delivery endpoint, partner "not before" setter.
-2. CPR permit-fee saga.
-3. Settlement and reconciliation (SFTP file, SETTLED / RECON_EXCEPTION).
+2. ~~CPR permit-fee saga~~ done in M5; remaining: windows/paused clocks, lost-window register, WS-Security.
+3. ~~Settlement and reconciliation~~ done in M5; remaining: break workflow UI, production SFTP egress, 300 s task.
 4. Reversals.
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
 6. DR (D-CH33-1/2/3).
@@ -179,4 +241,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | **Cases A–D and oracle green 2026-12-14**; 1,000-run soak still to do (nightly) |
 | M3 Webhooks | Signing service, MI webhook flow | **Done 2026-12-14** (W1–W4, O9) |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Done 2026-12-14** (k8s-e2e, run 49338829776) |
-| M5 CPR + reconciliation | Saga, settlement import | LAB-4/LAB-5 |
+| M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
