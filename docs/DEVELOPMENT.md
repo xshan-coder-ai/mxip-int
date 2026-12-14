@@ -20,6 +20,7 @@ make lint     # MI architecture lint + OpenAPI contract lint
 make build    # CAR, extension jar, JDBC driver, images
 make up       # local stack; APIM console https://localhost:9443/publisher
 make smoke    # k6 invariants through the gateway (needs a partner token)
+scripts/e2e/run.sh   # full M1 check: backend JWT, cert export, apictl import, token, k6 (what CI runs)
 ```
 
 Import the API locally:

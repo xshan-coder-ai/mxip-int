@@ -8,6 +8,8 @@ RUN --mount=type=cache,target=/root/.m2 mvn -q -B -DskipTests package \
  && java -Djarmode=tools -jar target/mxtl-ledger-*.jar extract --layers --launcher --destination /out
 
 FROM eclipse-temurin:21-jre-noble
+# Apply OS security fixes newer than the base image (Trivy gate: fixed HIGH/CRITICAL fail the build).
+RUN apt-get update && apt-get -y upgrade --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN groupadd -r -g 10001 mxtl && useradd -r -u 10001 -g mxtl mxtl
 WORKDIR /app
 COPY --from=build /out/dependencies/ ./

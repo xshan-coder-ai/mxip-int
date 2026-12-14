@@ -1,44 +1,50 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-14, M1 pass 1)
+## Verification status (updated 2026-12-14, M1)
 
-Build sandbox limits: Maven Central, WSO2 Nexus and Docker Hub are blocked, and there is no Docker
-daemon. Dependency coordinates and runtime behaviour were therefore verified **against upstream
-source code at the pinned tags** (read from GitHub), not by building.
+Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
-| Area | Verified | How | Still to verify |
+| Area | Result | Evidence |
+|---|---|---|
+| MXTL ledger: unit + Testcontainers IT (PostgreSQL 18, RabbitMQ 4) | Pass | `ledger` job: parallel same-key burst creates one payment; byte-identical replays; key reuse 422; per-client scope; duplicate reference; stale claim fenced; timeout → UNKNOWN |
+| MI extension (JWT handler) | Pass | `mi` job: compiled against the MI 4.6.0 image's own Synapse/Axis2 jars; 4 tests incl. APIM standard-Base64 tokens |
+| MI CAR build | Pass | `mi` job: vscode-car-plugin 5.4.21 |
+| Architecture lint | Pass | DB access, script mediators, payload logging, `<filter>` without `<then>`, unpackaged registry keys, context without `{version}` |
+| API contract | Pass | Spectral, custom money / idempotency rules |
+| Helm, manifests | Pass | `helm lint`, `kubeconform` |
+| **End to end** | **Pass, 350/350 k6 checks** | `e2e` job: compose (APIM 4.7.0, MI 4.6.0, MXTL, PostgreSQL, RabbitMQ, NGB mock) → backend JWT on → gateway cert exported → API imported with apictl and published → DevPortal app, subscription, client-credentials token → k6: 202 PENDING, byte-identical replay, key reuse 422, missing key 400, payment reaches COMPLETED with `ngb_ref` |
+
+## Defects found and fixed in M1
+
+Source review (pass 1): Boot 4 RabbitMQ starter; IT Flyway credentials; IT pool size; ledger command URL encoding (`{+…}`); poison messages discarded without an error exchange; version placeholders; MI Dockerfile path.
+
+CI and e2e (pass 2):
+
+| # | Defect | Found by | Fix |
 |---|---|---|---|
-| MXTL domain rules | 11/11 tests pass | JDK 21 | — |
-| MI JWT verifier | 3/3 tests pass at `--release 17` | JDK 21 | — |
-| Spring Boot 4.2.0 starters | `webmvc`, `validation`, `jdbc`, `flyway`, `actuator`, `opentelemetry`, `rabbitmq`, `test` exist; Flyway PG module and Testcontainers 2.0.5 managed by the BOM | spring-boot v4.2.0 source | `mvn verify` |
-| Spring AMQP 4.2.0 | `CorrelationData.getFuture()`, `getReturned()`, `Confirm` is a record with `ack()` | spring-amqp v4.2.0 source | — |
-| Testcontainers 2.0.5 | `org.testcontainers.postgresql.PostgreSQLContainer`, `org.testcontainers.rabbitmq.RabbitMQContainer`, `(String)` constructors; artifacts `testcontainers-postgresql/-rabbitmq/-junit-jupiter`; `@ServiceConnection` supports both | testcontainers-java 2.0.5 + spring-boot source | IT run |
-| Config properties | `spring.jackson.property-naming-strategy`, `spring.rabbitmq.*` (publisher confirm type, template mandatory), `management.opentelemetry.tracing.export.otlp.endpoint` | Boot 4.2.0 `@ConfigurationProperties` | — |
-| MI build | CAR plugin 5.4.21, project layout and pom match the MI for VS Code template | wso2/mi-vscode source | `mvn package` |
-| MI extension deps | Synapse 4.1.0-wso2v48, Axis2 1.6.1-wso2v127; `AbstractHandler`, `JsonUtil.getNewJsonPayload(ctx, String, boolean, boolean)`, `Axis2Sender` exist; handler properties set via setters and `addProperty` | wso2/micro-integrator v4.6.0 pom, wso2/wso2-synapse v4.1.0-wso2v48 | `mvn verify` |
-| RabbitMQ inbound | All parameter names exist; `autodeclare=false` honoured; `SET_ROLLBACK_ONLY` → reject without requeue (DLX); past `max.dead.lettered.count` → publish to error exchange, else **discard** | MI v4.6.0 `RabbitMQConsumer`, wso2-axis2-transports v2.0.0-wso2v87 | Runtime |
-| Parameter injection | `$SYSTEM:X` resolves env var `X`; address endpoints resolve it; `get-property('system'|'env', …)` scopes exist | Synapse `ResolverFactory`, `AddressEndpointFactory`, `XMLConfigConstants` | Runtime |
-| HTTP endpoint templates | Only the first variable gets reserved (`{+}`) expansion automatically | Synapse `HTTPEndpoint` | Runtime |
-| Contract, manifests | Spectral clean; YAML/XML well-formed; architecture lint passes | local | `helm lint`, `kubeconform` (CI) |
-| Not run at all | `make test`, CAR and image builds, `docker compose up`, `apictl import`, `make smoke` | — | Needs CI (push) or a Docker host |
+| 1 | Synapse 4.1.0-wso2v48 / Axis2 1.6.1-wso2v127 not on any public Maven repo | `mi` job | `install-mi-provided-jars.sh` installs them from `wso2/wso2mi:4.6.0` |
+| 2 | vscode-car-plugin needs `axiom 1.2.11.wso2v4`, no longer published | `mi` job | Shim from the MI image (plugin uses axiom-impl 1.2.20 directly) |
+| 3 | APIM gateway signs backend JWT with **standard** Base64; verifier read base64url only | carbon-apimgt source | Verifier accepts both alphabets; test vector |
+| 4 | Ledger image build stage had no Maven | `e2e` | `maven:3.9-eclipse-temurin-21` |
+| 5 | `<filter>` with only `<else>` → "Unknown mediator else", whole CApp rolled back | `e2e` (MI log) | `<then/>` added; lint rule |
+| 6 | Request schema not packaged (registry resources need `resources/registry/artifact.xml`) | `e2e` (MI log) | `artifact.xml`; lint rule |
+| 7 | `context="/payments"` with `version-type="context"`: Synapse substitutes only `{version}`, so every resource saw `/v1/...` → 404 | `e2e` probes | `context="/payments/{version}"`; lint rule |
+| 8 | JWT handler 401 echoed the caller's request body | `e2e` probes | 401 with no body + `WWW-Authenticate` |
+| 9 | `application/problem+json` rendered as XML by MI | `e2e` | Custom JSON formatter/builder in both TOMLs |
+| 10 | MXTL OTLP export 404 (`OTEL_EXPORTER_OTLP_ENDPOINT` held a `/v1/traces` URL) | `e2e` logs | Base URL in env; per-signal URLs in Spring config; collector metrics pipeline |
+| 11 | Explicit sequence grants for the least-privilege app role | review during e2e | `V2__app_sequence_grants.sql` |
+| 12 | `trivy-action@0.33.1` tag does not exist; `deploy-dev` would queue forever without the `mx-dev` runner | `images` job | `v0.36.0`; deploy gated on `vars.DEV_DEPLOY_ENABLED` |
+| 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
-## Defects fixed in M1 pass 1
-
-1. **RabbitMQ starter:** since Boot 4, `spring-boot-starter-amqp` is generic AMQP 1.0 with no `RabbitTemplate` or publisher confirms. Changed to `spring-boot-starter-rabbitmq`. Boot raised from 4.0.1 to 4.2.0.
-2. **IT Flyway credentials:** `${spring.datasource.username}` resolved to `mxtl_app` (absent in the container) under `@ServiceConnection`. Removed; Flyway uses the container's connection details. Empty `spring.flyway.user/password` defaults removed from `application.yaml`.
-3. **IT pool vs threads:** 24 threads against a 20-connection pool could turn pool waits into failures. Reduced to 16.
-4. **Ledger command URLs:** `{uri.var.ledger_base}{uri.var.ledger_path}` would percent-encode `/` and `?` in the path (claim, outcome, lease, inquiry-result). Now `{+…}{+…}`.
-5. **Poison messages discarded:** without an error exchange, MI acks and drops messages past the dead-letter limit. Added `rabbitmq.message.error.exchange.name=mx.error` (→ `mx-parked`, alerted).
-6. **Version placeholders:** CAR plugin 5.4.21, Synapse 4.1.0-wso2v48, Axis2 1.6.1-wso2v127; MI pom aligned with the generated template; extension compiled for Java 17.
-7. **MI Dockerfile:** uses the base image's `WSO2_SERVER_HOME` instead of a hard-coded path.
-
-No payment rule changed (D-011, D-015, D-016, D-021 untouched).
+No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
 ## Open items
 
 - Flyway: Boot 4.2 manages Flyway 12.11; the migration images still use `flyway/flyway:11-alpine`. Plain SQL works on both; align after confirming the 12.x image tag.
 - `deploy/compose/mi/deployment.local.toml` mounts at `/home/wso2carbon/wso2mi-4.6.0/conf` (layout per the product's Docker distribution; confirm on the image).
-- Local end-to-end needs APIM's backend JWT enabled, the gateway cert exported for MI, and a local API variant without `mutualssl` (DEVELOPMENT.md). Not yet scripted.
+- e2e uses a **local API variant**: no partner mTLS, no partner role, scopes stripped from `api.yaml` and the OpenAPI definition, gateway → MI over plain HTTP inside compose. Scope enforcement and partner mTLS are therefore not covered by e2e yet (M4).
+- Two WSO2 build inputs are taken from the MI image rather than a Maven repository (Synapse/Axis2 provided jars, the CAR plugin's axiom dependency). Replace with WSO2's subscription Nexus once available.
+- The images job (build, Trivy, cosign) runs only on `main`; `deploy-dev` stays off until a self-hosted `mx-dev` runner exists and `DEV_DEPLOY_ENABLED=true`.
 
 ## Gaps (not implemented in v0.1)
 
@@ -56,7 +62,7 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched).
 
 | Milestone | Content | Exit criteria |
 |---|---|---|
-| M1 Build green | CI green on GitHub; compose stack up; API imported; smoke passes | All four |
+| M1 Build green | CI green on GitHub; compose stack up; API imported; smoke passes | **Done 2026-12-14** (images job: see run status) |
 | M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | Zero oracle breaks over 1,000 faulted runs |
 | M3 Webhooks | Signing service, MI webhook flow | T27 set |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | Staging token/quota/mTLS tests |
