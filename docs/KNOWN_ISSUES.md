@@ -38,6 +38,28 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M3 Webhooks (2026-12-14)
+
+Run 49250615670 (`7c6a8f8`), first run green. Design follows CH-27 D-CH27-2 and the CH-36 render/record contracts.
+
+| Part | Implementation |
+|---|---|
+| Signing service | `services/webhook-signer` (JDK only): `X-MX-Signature: v1=hex(HMAC-SHA256(key, ts + "." + raw body))`, one `v1=` per active key (rotation), per-partner keys ≥ 256 bits from env (ESO from Vault); only MXTL may call it (NetworkPolicy) |
+| MXTL | `mx_webhook_delivery` (V3) written in the same transaction as the final state (`event_id = evt-<outbox id>`, `sequence`); render: 200 raw body + `X-MX-Timestamp/Signature/Event-Id/Sequence/Webhook-Target`, 204 delivered, 409 lease held / not before, 404, 422, 503 signer down; 15 s delivery lease; `delivered`, `attempt-failed` (releases the lease), `undeliverable` (never overwrites a delivery); targets from a registry only (SSRF guard) |
+| MI | `WebhookDispatchInbound`: **blocking** render → POST → record, so rollback is honoured (finding F1); `whPhase` classification per CH-27 §5.1; past the cap MI publishes to `mx.webhook-error` → `WebhookErrorInbound` records UNDELIVERABLE (EXHAUSTED) |
+| Broker | `webhook-dispatch` → `webhook-dispatch.retry` (TTL 5 s lab / 5 min prod) → back; `mx.webhook-error` → `webhook-error` |
+| Receiver mock | `mocks/orbitpay`: HMAC verified on raw bytes, constant time, 300 s window, any `v1=`; `event_id` dedupe; scripted 503 sequences; reached through Toxiproxy route `orbitpay` |
+
+| Case | Observed |
+|---|---|
+| W1 COMPLETED | Delivered in 3 s; partner attempts `[200]` |
+| W2 FAILED | FAILED webhook delivered in 3 s |
+| W3 503, 503, 200 | Delivered in 12 s with fresh signatures; partner attempts `[503,503,200]` |
+| W4 receiver down | 3 retries exhausted → UNDELIVERABLE (phase EXHAUSTED) in 21 s; partner saw nothing; `GET` still returns COMPLETED |
+| O9 | PASS over 61 payments: 60 DELIVERED, 1 UNDELIVERABLE; 62 partner attempts, **0 signature rejections** (MI relays the signed bytes unchanged, F27-10) |
+
+Simplifications vs CH-27, tracked: 401/403 go straight to permanent (no extra fresh render); partner "not before" is stored and honoured by render but nothing sets it yet; no operator re-delivery endpoint yet (runbook item); retry TTL is one value per environment.
+
 ## M2 LAB-3 parity (2026-12-14)
 
 Run 49241728636 (`97e39e5`), all jobs green. The `e2e` job now runs, after the k6 smoke:
@@ -66,7 +88,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ### Not covered yet
 
-- O3 (after the drain, nothing stuck outside final/UNKNOWN-under-inquiry), O6 (concurrency ≤ L, ≤ R), O7 (amount unchanged per hop), O8 (CPR), O9 (webhooks): need a drain phase, mock concurrency counters and the M3/M5 flows.
+- O3 (after the drain, nothing stuck outside final/UNKNOWN-under-inquiry), O6 (concurrency ≤ L, ≤ R), O7 (amount unchanged per hop), O8 (CPR): need mock concurrency counters and the M5 flows. O9 done in M3.
 - NOT_FOUND → FAILED after the finality window (10 min) is implemented and unit-covered, but not exercised in e2e (would add 10 min per run; candidate for a nightly job with a short window).
 - Dispatch-deadline path (SUBMITTING > 2 min → UNKNOWN) is not exercised in e2e.
 
@@ -80,7 +102,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ## Gaps (not implemented in v0.1)
 
-1. Webhook delivery (signing service + MI flow); queue and event exist.
+1. ~~Webhook delivery~~ done in M3; remaining: operator re-delivery endpoint, partner "not before" setter.
 2. CPR permit-fee saga.
 3. Settlement and reconciliation (SFTP file, SETTLED / RECON_EXCEPTION).
 4. Reversals.
@@ -96,6 +118,6 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 |---|---|---|
 | M1 Build green | CI green on GitHub; compose stack up; API imported; smoke passes | **Done 2026-12-14** (images job: see run status) |
 | M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | **Cases A–D and oracle green 2026-12-14**; 1,000-run soak still to do (nightly) |
-| M3 Webhooks | Signing service, MI webhook flow | T27 set |
+| M3 Webhooks | Signing service, MI webhook flow | **Done 2026-12-14** (W1–W4, O9) |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | Staging token/quota/mTLS tests |
 | M5 CPR + reconciliation | Saga, settlement import | LAB-4/LAB-5 |

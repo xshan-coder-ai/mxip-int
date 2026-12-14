@@ -56,7 +56,8 @@ Every arrow is an allowed network path; everything else is denied by the zone Ne
 |---|---|---|
 | APIM Gateway | AuthN (OAuth2 client credentials + mTLS), subscription tiers, burst throttling, request schema, backend JWT | Mediate, retry POSTs, hold state |
 | MI | Idempotency-Key form check, client-id resolution from the backend JWT, protocol mediation (REST↔SOAP), outcome *classification*, inquiry calls | Store payment state, decide final states, retry bank calls on its own, log payloads |
-| MXTL | Idempotency records, state machine, `claim_version` fence, journal, outbox, re-drive, dispatch deadline, inquiry scheduling | Call partners directly |
+| MXTL | Idempotency records, state machine, `claim_version` fence, journal, outbox, re-drive, dispatch deadline, inquiry scheduling, NOT_SENT retry, webhook render / lease / delivery records | Call partners directly, hold signing keys |
+| Webhook signer | Per-partner HMAC keys; signs exactly the bytes MXTL rendered | Accept calls from anything but MXTL |
 | RabbitMQ | Durable delivery of triggers, delayed retry (DLX/TTL), parking | Be the system of record (replay comes from the outbox) |
 
 ## 4. Payment flow
