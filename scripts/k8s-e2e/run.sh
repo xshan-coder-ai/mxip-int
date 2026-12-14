@@ -236,6 +236,8 @@ jq -e '[.scopes[].scope.name] | sort == ["payments:read","payments:write"]' "$OU
 curl -sk -H "Authorization: Bearer $PUB_TOKEN" "$PUB/apis/$PUB_API_ID/client-certs/PRODUCTION" | tee "$OUT/client-certs.json" | jq -e '.count >= 1' >/dev/null \
   || curl -sk -H "Authorization: Bearer $PUB_TOKEN" "$PUB/apis/$PUB_API_ID/client-certificates" | tee "$OUT/client-certs.json" | jq -e '.count >= 1' >/dev/null \
   || { echo "client certificate not registered:"; cat "$OUT/client-certs.json"; exit 1; }
+jq -e '[.operations[] | select(.verb=="POST") | .scopes[]] == ["payments:write"] and [.operations[] | select(.verb=="GET") | .scopes[]] == ["payments:read"]' \
+  "$OUT/api-published.json" >/dev/null || { echo "resource scopes wrong:"; jq -c '[.operations[] | {verb, target, scopes}]' "$OUT/api-published.json"; exit 1; }
 echo "API $PUB_API_ID: securityScheme=$(jq -c .securityScheme "$OUT/api-published.json") scopes=$(jq -c '[.scopes[].scope.name]' "$OUT/api-published.json")"
 
 log "9. Partner (orbitpay, role mx-partner): DevPortal app, Gold subscription, keys"
@@ -299,6 +301,7 @@ call 401 "NEG-1b forged x-wso2-client-certificate header, no TLS cert" -X POST "
   -H 'Content-Type: application/json' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "${BODY/PROBE-1/NEG-1B}" || NEG=1
 call 403 "NEG-2 token without payments:write (cert present)" "${CERT[@]}" -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $NOSCOPE" \
   -H 'Content-Type: application/json' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "${BODY/PROBE-1/NEG-2}" || NEG=1
+call 403 "NEG-2c GET with a token without payments:read" "${CERT[@]}" "$EDGE/payments/v1/$PROBE_ID" -H "Authorization: Bearer $NOSCOPE" || NEG=1
 # Edge rejects a certificate outside the partner CA bundle before APIM (nginx answers 400).
 call 400 "NEG-2b certificate not issued by a partner CA" --cert "$OUT/certs/intruder.pem" --key "$OUT/certs/intruder.key" \
   -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY" || NEG=1
@@ -307,7 +310,8 @@ MXTL_IP=$(kubectl -n $Z3 get svc mxtl -o jsonpath='{.spec.clusterIP}')
 reach() {  # namespace, label, description -> prints HTTP code or "blocked"
   local name="probe-$RANDOM"
   kubectl -n "$1" run "$name" --image=curlimages/curl:8.17.0 --restart=Never --labels="$2" --quiet --rm -i --command -- \
-    sh -c "curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 http://$MXTL_IP:8080/actuator/health/readiness || echo blocked" 2>/dev/null | tail -1
+    sh -c "c=\$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 http://$MXTL_IP:8080/actuator/health/readiness); echo; echo result=\$c" \
+    2>/dev/null | sed -n 's/^result=//p' | tail -1 | sed 's/^000$/blocked/; s/^$/blocked/' 
 }
 R_CTRL=$(reach $Z2 "app=mi" "control")
 R_GW=$(reach $Z1 "product=apim" "z1 gateway identity")
@@ -318,7 +322,7 @@ printf '%-62s %s (expect blocked)\n' "NEG-3 Z1 pod with the gateway's labels -> 
 printf '%-62s %s (expect blocked)\n' "NEG-3b Z1 pod with the edge's labels -> ledger :8080" "$R_EDGE"
 printf '%-62s %s (expect blocked)\n' "NEG-3c Z1 unlabelled pod -> ledger :8080" "$R_ANY"
 [[ "$R_CTRL" == 200 ]] || { echo "positive control failed: policy test is inconclusive"; NEG=1; }
-for r in "$R_GW" "$R_EDGE" "$R_ANY"; do [[ "$r" == *blocked* || "$r" == 000 ]] || NEG=1; done
+for r in "$R_GW" "$R_EDGE" "$R_ANY"; do [[ "$r" == blocked ]] || NEG=1; done
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
 
 log "13. k6 smoke through the edge (partner mTLS + bound token)"

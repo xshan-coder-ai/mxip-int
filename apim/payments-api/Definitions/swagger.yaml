@@ -20,6 +20,10 @@ paths:
       summary: Submit a payment
       description: Persists the request and returns 202 PENDING; dispatch to the bank is asynchronous.
       tags: [payments]
+      # Operation-level on purpose: APIM derives per-resource scopes from operation security only;
+      # with just the global block above, POST carried no scope (k8s-e2e NEG-2).
+      security:
+        - oauth2: [payments:write]
       parameters:
         - name: Idempotency-Key
           in: header
