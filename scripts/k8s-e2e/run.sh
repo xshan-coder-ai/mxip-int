@@ -395,6 +395,12 @@ kubectl -n $Z1 delete pod probe-gw probe-edge probe-any --wait=false >/dev/null;
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
 
 log "13. k6 smoke through the edge (partner mTLS + bound token)"
+# kubectl port-forward exits when its pod connection drops (seen once after the negative tests): re-open it.
+if ! (exec 3<>/dev/tcp/127.0.0.1/8443) 2>/dev/null; then
+  echo "edge port-forward is down ($(tail -2 "$OUT/pf-edge.log" | tr '\n' ' ')); restarting"
+  kubectl -n $Z1 port-forward svc/mx-edge 8443:8443 >"$OUT/pf-edge.log" 2>&1 & PF_PIDS+=($!)
+  for _ in $(seq 1 20); do (exec 3<>/dev/tcp/127.0.0.1/8443) 2>/dev/null && break; sleep 1; done
+fi
 docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" -v "$OUT/certs:/certs:ro" grafana/k6:latest run /scripts/payments-smoke.js \
   -e BASE_URL="$EDGE/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1 \
   -e CLIENT_CERT=/certs/orbit-pay-client.pem -e CLIENT_KEY=/certs/orbit-pay-client.key
