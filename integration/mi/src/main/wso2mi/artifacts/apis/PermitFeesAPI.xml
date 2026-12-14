@@ -37,7 +37,8 @@
       <filter source="$ctx:ledger_status" regex="^(200|409)$">
         <then>
           <log category="INFO"><property name="event" value="permit-fee-from-ledger"/><property name="status" expression="$ctx:ledger_status"/></log>
-          <respond/>
+          <!-- after a blocking GET the message type is not JSON: the formatter would drop the body -->
+          <sequence key="PermitFeeRelaySeq"/>
         </then>
       </filter>
 
@@ -91,13 +92,13 @@
       <property name="ledger_status" expression="$axis2:HTTP_SC"/>
       <filter source="$ctx:ledger_status" regex="^(200|201)$">
         <then>
-          <property name="HTTP_SC" value="200" scope="axis2"/>
           <log category="INFO"><property name="event" value="permit-fee-quoted"/><property name="cpr_quote_ref" expression="$ctx:cpr_quote_ref"/></log>
-          <respond/>
+          <property name="ledger_status" value="200"/>   <!-- the partner sees 200 for a new or reused quote -->
+          <sequence key="PermitFeeRelaySeq"/>
         </then>
       </filter>
       <filter source="$ctx:ledger_status" regex="409">
-        <then><respond/></then>
+        <then><sequence key="PermitFeeRelaySeq"/></then>
       </filter>
       <property name="fee_problem" value="quote-not-recorded"/>
       <sequence key="PermitFeeUnavailableSeq"/>

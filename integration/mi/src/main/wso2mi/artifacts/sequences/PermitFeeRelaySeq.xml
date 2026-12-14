@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Relays MXTL's answer (200 quote or 409 problem) to the partner with the right content type. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="PermitFeeRelaySeq">
+  <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <filter source="$ctx:ledger_status" regex="^2..$">
+    <then>
+      <property name="messageType" value="application/json" scope="axis2"/>
+      <property name="ContentType" value="application/json" scope="axis2"/>
+    </then>
+    <else>
+      <property name="messageType" value="application/problem+json" scope="axis2"/>
+      <property name="ContentType" value="application/problem+json" scope="axis2"/>
+    </else>
+  </filter>
+  <property name="HTTP_SC" expression="$ctx:ledger_status" scope="axis2"/>
+  <respond/>
+</sequence>
