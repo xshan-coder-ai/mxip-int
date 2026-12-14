@@ -59,7 +59,8 @@ public class SagaController {
     }
 
     @GetMapping("/quotes/live")
-    public ResponseEntity<byte[]> live(@RequestHeader("X-MX-Client-Id") String clientId, @RequestParam String permitId) {
+    public ResponseEntity<byte[]> live(@RequestHeader("X-MX-Client-Id") String clientId,
+                                       @RequestParam("permit_id") String permitId) {
         return quoteResponse(sagas.liveQuote(clientId, permitId));
     }
 

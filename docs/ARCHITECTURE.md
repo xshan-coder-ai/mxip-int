@@ -146,12 +146,32 @@ stateDiagram-v2
   UNKNOWN --> COMPLETED: inquiry POSTED
   UNKNOWN --> FAILED: NOT_FOUND after finality window
   UNKNOWN --> RECON_EXCEPTION
-  COMPLETED --> SETTLED: reconciliation
+  UNKNOWN --> COMPLETED: settlement record matches (then SETTLED)
+  RECEIVED --> FAILED: fee quote expired before dispatch (D-026)
+  COMPLETED --> SETTLED: reconciliation (full match, D-CH40-2)
+  COMPLETED --> RECON_EXCEPTION: break (mismatch, missing past tolerance)
+  SETTLED --> RECON_EXCEPTION: later conflicting record
+  FAILED --> RECON_EXCEPTION: found posted after FAILED
   COMPLETED --> REVERSAL_PENDING
   REVERSAL_PENDING --> REVERSED
 ```
 
-Encoded in `TxnState` and enforced in SQL by compare-and-set on `(state, claim_version)`.
+Encoded in `TxnState` and enforced in SQL by compare-and-set on `(state, claim_version)`. Under
+`RECON_EXCEPTION` the partner keeps the status it had (`status_before_exception`); absence from a settlement
+file never makes a payment FAILED.
+
+**Permit-fee saga (M5, CH-45).** `mx_saga` (FEE_QUOTED → PAYMENT_PENDING → PAID → REGISTERED, with
+LATE_REG_REQUESTED, CPR_UNKNOWN, MANUAL_REVIEW, COMPENSATING → REFUNDED, ABANDONED, CLOSED), one fenced
+`mx_saga_step` row per CPR attempt, append-only `mx_saga_journal`. Payment-linked transitions run in the
+payment's own transaction; MXTL publishes `saga.cpr_step` through the outbox and MI (`CprStepInbound` →
+`CprStepSeq`) claims the step, validates against the CPR schema, records the attempt, calls CPR once and reports
+the classified outcome. Only a listed refusal (or a four-eyes resolution) leads to COMPENSATING; a refund is a new
+REFUND transaction released by two people. An unknown is never compensated (CH-13 rule 2).
+
+**Settlement import (M5, CH-40).** `SettlementFileTask` lists NGB's folder over SFTP (File connector 7.x,
+read-only, host key pinned), asks MXTL which marked file is next, reads marker and data and posts the raw bytes;
+MXTL verifies the SHA-256, parses TBL-CH40-03 strictly (quarantine on any error, HELD on a sequence gap),
+stages records, and `ReconService` classifies each one (`mx_recon_classify`) and acts per TBL-CH40-04.
 
 ## 5. Deployment view
 

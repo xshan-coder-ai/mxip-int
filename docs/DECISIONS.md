@@ -17,6 +17,11 @@ Handbook decisions (D-xxx) are inherited unchanged and referenced in code commen
 | D-CH28-1 | MI never touches the ledger DB | NetworkPolicy, `tests/arch` |
 | D-CH30-1 | Layer responsibilities | ARCHITECTURE §3 |
 | D-CH37-1/2/4 | Unique-index wait + lock_timeout; fingerprint fp1; stored bytes | `insertIdempotency`, `Fingerprint`, `Json` |
+| D-026 | MI records quote Q in MXTL; the payment names it by optional `quote_id`; fingerprint fp2 | `PermitFeesAPI`, `SagaService.recordQuote/checkAccept`, `Fingerprint.v2` |
+| D-CH45-1 | Saga, step and timer tables; payment-linked transitions in the payment's transaction; one fenced step per CPR attempt | `V4__fee_saga_and_reconciliation.sql`, `SagaService`, `CprStepSeq` |
+| D-CH45-2 | Refund only on CPR's definitive refusal: new REFUND transaction, key `saga_id:refund:n`, four-eyes release | `SagaService.releaseRefund` |
+| D-CH40-1 | MI pulls over SFTP (File connector 7.x, read-only, key login, host key pinned); MXTL validates, stores, stages in one transaction | `SettlementFetchSeq`, `ngbSftp`, `SettlementIngest` |
+| D-CH40-2 | Match on e2e_id with every field equal; only a full match settles; absence is never FAILED | `ReconService.classify/secondPass` |
 
 ## New in this repository
 

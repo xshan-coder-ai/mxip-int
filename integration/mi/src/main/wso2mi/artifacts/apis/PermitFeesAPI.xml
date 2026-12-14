@@ -19,6 +19,9 @@
         </else>
       </filter>
       <property name="permit_id" expression="$ctx:uri.var.permit_id"/>
+      <!-- The blocking sender appends the API's REST_URL_POSTFIX ("/{permit_id}/fee") to every endpoint URL,
+           uri-template endpoints included: /v1/quotes became /v1/quotes/P-1/fee (404). Drop it once here. -->
+      <property name="REST_URL_POSTFIX" action="remove" scope="axis2"/>
       <property name="client_id" expression="$ctx:mx.client_id"/>
       <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
       <header name="X-JWT-Assertion" scope="transport" action="remove"/>
