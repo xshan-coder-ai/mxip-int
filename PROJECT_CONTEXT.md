@@ -12,4 +12,4 @@
 | Decisions | `docs/DECISIONS.md` (P-005 amends D-CH29-1 and needs approval) |
 | Build / run | `docs/DEVELOPMENT.md` |
 | Known issues / roadmap | `docs/KNOWN_ISSUES.md` |
-| Current milestone | M2 LAB-3 parity (M1 done: CI + e2e green) |
+| Current milestone | M3 Webhooks (M1 done; M2 fault cases A–D + oracle green; 1,000-run soak pending) |

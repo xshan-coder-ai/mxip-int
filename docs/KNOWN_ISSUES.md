@@ -38,6 +38,38 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M2 LAB-3 parity (2026-12-14)
+
+Run 49241728636 (`97e39e5`), all jobs green. The `e2e` job now runs, after the k6 smoke:
+
+| Case | Fault | Expected and observed |
+|---|---|---|
+| A | Toxiproxy proxy disabled (connection refused) | `OUTCOME_NOT_SENT` → ledger-scheduled retry, same `e2e_id` → COMPLETED; 0 NGB calls while refused, 1 after |
+| B | Toxiproxy `timeout` toxic on the reply (posted, reply lost) | `OUTCOME_AMBIGUOUS` → UNKNOWN (partner sees PENDING) → `INQUIRY_RESOLVED` → COMPLETED; 1 posting |
+| C | Mock replies after 15 s (> 10 s read timeout) | UNKNOWN → inquiry → COMPLETED; no `OUTCOME_COMPLETED` row (late reply never applied); 1 posting |
+| D | Documented business fault | FAILED with `fault_code=ngb:InsufficientFunds`; partner sees FAILED |
+
+**Oracle** (`tests/oracle/check_invariants.py`, evidence = ledger journal + NGB mock journal): O1, O2, O4, O5, O10 pass over every payment of the run. A self-test proves each check fires on a bad history.
+
+**NGB mock** is now stateful (`mocks/ngb/ngb_mock.py`): postings per `e2e_id`; `GetTransferStatus` answers from real postings (POSTED with the original reference, else NOT_FOUND); a resubmitted `e2e_id` is not posted twice.
+
+### Defects found in M2
+
+| # | Defect | Found by | Fix |
+|---|---|---|---|
+| 14 | **MI 4.6 RabbitMQ inbound ignores a rollback set after a non-blocking `call`**: `RabbitMQInjectHandler#onMessage` reads `SET_ROLLBACK_ONLY` when injection returns, before the call's response or fault, then acks | Case A (NOT_SENT payment never retried) + MI source | NOT_SENT retry moved to MXTL: `payment.retry` outbox event → `ngb-dispatch.retry` (5 s TTL) → `ngb-dispatch`, bounded at 120; claim-stage failures fall back to the D-021 re-drive. MI no longer sets post-call rollbacks. **Affects the handbook's D-CH27-2 assumption (U-062/U-063).** |
+| 15 | Async endpoint faults of an inbound-injected flow go to the **inbound's** `onError`, not the sequence's; the old handler only nacked, leaving the payment SUBMITTING with no outcome | Case A (MI log) | Inbound `onError` = classifying `NgbDispatchFaultSeq` |
+| 16 | WireMock inquiry stub always answered POSTED: after the dispatch deadline it could mark an unsent payment COMPLETED | Review of Case A | Stateful mock (above); O5 also guards it |
+| 17 | Mock read `Content-Length` only; MI pass-through sends chunked bodies | e2e (all payments UNKNOWN, none falsely FAILED, oracle held) | Chunked decoding |
+
+Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so dispatch-path faults leave inquiry healthy.
+
+### Not covered yet
+
+- O3 (after the drain, nothing stuck outside final/UNKNOWN-under-inquiry), O6 (concurrency ≤ L, ≤ R), O7 (amount unchanged per hop), O8 (CPR), O9 (webhooks): need a drain phase, mock concurrency counters and the M3/M5 flows.
+- NOT_FOUND → FAILED after the finality window (10 min) is implemented and unit-covered, but not exercised in e2e (would add 10 min per run; candidate for a nightly job with a short window).
+- Dispatch-deadline path (SUBMITTING > 2 min → UNKNOWN) is not exercised in e2e.
+
 ## Open items
 
 - Flyway: Boot 4.2 manages Flyway 12.11; the migration images still use `flyway/flyway:11-alpine`. Plain SQL works on both; align after confirming the 12.x image tag.
@@ -63,7 +95,7 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
 | Milestone | Content | Exit criteria |
 |---|---|---|
 | M1 Build green | CI green on GitHub; compose stack up; API imported; smoke passes | **Done 2026-12-14** (images job: see run status) |
-| M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | Zero oracle breaks over 1,000 faulted runs |
+| M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | **Cases A–D and oracle green 2026-12-14**; 1,000-run soak still to do (nightly) |
 | M3 Webhooks | Signing service, MI webhook flow | T27 set |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | Staging token/quota/mTLS tests |
 | M5 CPR + reconciliation | Saga, settlement import | LAB-4/LAB-5 |
