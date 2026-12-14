@@ -340,30 +340,38 @@ call 400 "NEG-2b certificate not issued by a partner CA" --cert "$OUT/certs/intr
   -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$BODY" || NEG=1
 
 MXTL_IP=$(kubectl -n $Z3 get svc mxtl -o jsonpath='{.spec.clusterIP}')
-reach() {  # namespace, label, description -> prints HTTP code or "blocked"
-  local name="probe-$RANDOM"
-  kubectl -n "$1" run "$name" --image=curlimages/curl:8.17.0 --restart=Never --labels="$2" --quiet --rm -i --command -- \
-    sh -c "c=\$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 http://$MXTL_IP:8080/actuator/health/readiness); echo; echo result=\$c" \
-    2>/dev/null | sed -n 's/^result=//p' | tail -1 | sed 's/^000$/blocked/; s/^$/blocked/' 
+MI_IP=$(kubectl -n $Z2 get svc mi -o jsonpath='{.spec.clusterIP}')
+# Long-lived probe pods + kubectl exec (kubectl run -i drops output intermittently).
+probe_pod() {  # namespace name labels
+  kubectl -n "$1" run "$2" --image=curlimages/curl:8.17.0 --restart=Never --labels="$3" --command -- sleep 900 >/dev/null
 }
-R_CTRL=$(reach $Z2 "app=mi" "control")
-R_GW=$(reach $Z1 "product=apim" "z1 gateway identity")
-R_EDGE=$(reach $Z1 "app=mx-edge" "z1 edge identity")
-R_ANY=$(reach $Z1 "app=probe" "z1 unlabelled")
+probe_pod $Z2 probe-ctrl app=mi
+probe_pod $Z1 probe-gw product=apim
+probe_pod $Z1 probe-edge app=mx-edge
+probe_pod $Z1 probe-any app=probe
+kubectl -n $Z2 wait --for=condition=Ready pod/probe-ctrl --timeout=120s >/dev/null
+kubectl -n $Z1 wait --for=condition=Ready pod/probe-gw pod/probe-edge pod/probe-any --timeout=120s >/dev/null
+reach() {  # namespace pod -> HTTP code or "blocked"
+  local c; c=$(kubectl -n "$1" exec "$2" -- curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 \
+    "http://$MXTL_IP:8080/actuator/health/readiness" 2>/dev/null || true)
+  [[ -z "$c" || "$c" == 000 ]] && echo blocked || echo "$c"
+}
+R_CTRL=$(reach $Z2 probe-ctrl); R_GW=$(reach $Z1 probe-gw); R_EDGE=$(reach $Z1 probe-edge); R_ANY=$(reach $Z1 probe-any)
 printf '%-62s %s (expect 200)\n' "CTRL  Z2 pod labelled app=mi -> ledger :8080" "$R_CTRL"
 printf '%-62s %s (expect blocked)\n' "NEG-3 Z1 pod with the gateway's labels -> ledger :8080" "$R_GW"
 printf '%-62s %s (expect blocked)\n' "NEG-3b Z1 pod with the edge's labels -> ledger :8080" "$R_EDGE"
 printf '%-62s %s (expect blocked)\n' "NEG-3c Z1 unlabelled pod -> ledger :8080" "$R_ANY"
 [[ "$R_CTRL" == 200 ]] || { echo "positive control failed: policy test is inconclusive"; NEG=1; }
 for r in "$R_GW" "$R_EDGE" "$R_ANY"; do [[ "$r" == blocked ]] || NEG=1; done
-# NEG-4: a Z1 pod with the gateway's labels (admitted to 8253 by policy) but without the gateway's client
-# certificate must fail the TLS handshake at MI: curl exit 35/56 (handshake/recv), not 28 (timeout = policy).
-MI_IP=$(kubectl -n $Z2 get svc mi -o jsonpath='{.spec.clusterIP}')
-R_MTLS=$(kubectl -n $Z1 run "probe-$RANDOM" --image=curlimages/curl:8.17.0 --restart=Never --labels=product=apim --quiet --rm -i --command -- \
-  sh -c "curl -skv -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x 2>&1 | grep -E 'subject:|issuer:|SSL connection|< HTTP|alert|error' >&2; curl -sk -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x; echo; echo result=\$?" \
-  2>"$OUT/neg4.err" | sed -n 's/^result=//p' | tail -1); cat "$OUT/neg4.err"
-printf '%-62s curl exit %s (expect 35 or 56: handshake refused)\n' "NEG-4 Z1 pod, gateway labels, no client cert -> MI :8253" "${R_MTLS:-none}"
+
+# NEG-4: the gateway-labelled Z1 pod is admitted to MI :8253 by policy but has no gateway client certificate:
+# MI must refuse the TLS session (curl exit 35/56), not answer HTTP. Exit 28 would mean the policy blocked it.
+kubectl -n $Z1 exec probe-gw -- sh -c "curl -skv -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x 2>&1 \
+  | grep -E 'SSL connection|subject:|issuer:|CERT|alert|< HTTP|curl: \(' | head -12" || true
+set +e; kubectl -n $Z1 exec probe-gw -- curl -sk -o /dev/null --connect-timeout 5 --max-time 8 "https://$MI_IP:8253/payments/v1/x"; R_MTLS=$?; set -e
+printf '%-62s curl exit %s (expect 35 or 56: handshake refused)\n' "NEG-4 Z1 pod, gateway labels, no client cert -> MI :8253" "$R_MTLS"
 [[ "$R_MTLS" == 35 || "$R_MTLS" == 56 ]] || NEG=1
+kubectl -n $Z1 delete pod probe-gw probe-edge probe-any --wait=false >/dev/null; kubectl -n $Z2 delete pod probe-ctrl --wait=false >/dev/null
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
 
 log "13. k6 smoke through the edge (partner mTLS + bound token)"
