@@ -36,6 +36,12 @@ def check(path: pathlib.Path) -> list[str]:
             problems.append(f"{path}: forbidden mediator <{tag}>")
         if tag == "messageStore" and "jdbc" in (el.get("class") or "").lower():
             problems.append(f"{path}: JDBC message store")
+        if tag == "filter":
+            kids = [c.tag.replace(NS, "") for c in el]
+            if "else" in kids and (not kids or kids[0] != "then"):
+                # Synapse only parses <else> as a branch after <then>; otherwise deployment fails
+                # with "Unknown mediator ... else" and the whole CApp is rolled back.
+                problems.append(f"{path}: <filter> with <else> must start with <then>")
         if tag == "log":
             for prop in el.iter(f"{NS}property"):
                 if "$body" in (prop.get("expression") or "") or "json-eval($)" in (prop.get("expression") or ""):
