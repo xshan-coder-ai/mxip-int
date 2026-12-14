@@ -15,9 +15,12 @@ securityContext:
   runAsNonRoot: true
   {{- with .runAsUser }}
   runAsUser: {{ . }}
-  runAsGroup: {{ . }}
-  fsGroup: {{ . }}
   {{- end }}
+  {{- $g := hasKey . "runAsGroup" | ternary .runAsGroup .runAsUser }}
+  {{- if not (kindIs "invalid" $g) }}{{- if ne (toString $g) "" }}
+  runAsGroup: {{ $g }}
+  fsGroup: {{ $g }}
+  {{- end }}{{- end }}
   seccompProfile: { type: RuntimeDefault }
 {{- end -}}
 

@@ -22,7 +22,7 @@ spec:
   template:
     metadata: { labels: { app: mi, mx.zone: z2 } }
     spec:
-      {{- include "mxip.podSecurity" (dict "runAsUser" $v.runAsUser) | nindent 6 }}
+      {{- include "mxip.podSecurity" (dict "runAsUser" $v.runAsUser "runAsGroup" $v.runAsGroup) | nindent 6 }}
       {{- include "mxip.pullSecrets" . | nindent 6 }}
       topologySpreadConstraints:
         - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: mi } } }
