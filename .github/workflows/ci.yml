@@ -32,6 +32,8 @@ jobs:
         with: { distribution: temurin, java-version: "21", cache: maven }
       - name: Architecture conformance (T30-01)
         run: python3 tests/arch/check_mi_boundaries.py integration/mi/src/main/wso2mi/artifacts
+      - name: Install MI 4.6.0 provided jars (from the runtime image)
+        run: integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
       - name: Extensions (JWT handler) build + tests
         run: mvn -B -ntp verify
         working-directory: integration/mi-extensions

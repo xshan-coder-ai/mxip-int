@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Installs the Synapse/Axis2 jars shipped INSIDE the pinned MI image into the local Maven repo,
+# under the coordinates mi-extensions/pom.xml uses. These wso2vNN builds are not published to
+# public Maven repositories, and compiling against the runtime's own jars guarantees a match.
+# Usage: scripts/install-mi-provided-jars.sh [image]   (default wso2/wso2mi:4.6.0)
+set -euo pipefail
+IMAGE="${1:-wso2/wso2mi:4.6.0}"
+SYNAPSE_VERSION=4.1.0-wso2v48
+AXIS2_VERSION=1.6.1-wso2v127
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"; docker rm -f mi-jars >/dev/null 2>&1 || true' EXIT
+
+docker pull -q "$IMAGE" >/dev/null
+docker create --name mi-jars "$IMAGE" >/dev/null
+HOME_DIR="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" | sed -n 's/^WSO2_SERVER_HOME=//p')"
+HOME_DIR="${HOME_DIR:-/home/wso2carbon/wso2mi-4.6.0}"
+docker cp "mi-jars:${HOME_DIR}/wso2" "$WORK/wso2"
+docker cp "mi-jars:${HOME_DIR}/lib" "$WORK/lib" 2>/dev/null || true
+
+find_jar() {  # $1 = artifact base name; matches name_ver.jar (OSGi) or name-ver.jar
+  find "$WORK" -type f \( -name "$1_*.jar" -o -name "$1-[0-9]*.jar" \) | sort | head -1
+}
+
+install() {  # groupId artifactId version basename
+  local jar; jar="$(find_jar "$4")"
+  if [[ -z "$jar" ]]; then echo "ERROR: $4 jar not found in $IMAGE" >&2; exit 1; fi
+  echo "installing $(basename "$jar") as $1:$2:$3"
+  mvn -B -q -ntp install:install-file -Dfile="$jar" -DgroupId="$1" -DartifactId="$2" -Dversion="$3" \
+      -Dpackaging=jar -DgeneratePom=true
+}
+
+install org.apache.synapse synapse-core    "$SYNAPSE_VERSION" synapse-core
+install org.apache.synapse synapse-commons "$SYNAPSE_VERSION" synapse-commons
+install org.apache.axis2.wso2 axis2        "$AXIS2_VERSION"   axis2

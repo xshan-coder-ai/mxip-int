@@ -39,9 +39,9 @@ public final class JwtVerifier {
         String payload;
         byte[] sig;
         try {
-            header = new String(Base64.getUrlDecoder().decode(parts[0]), StandardCharsets.UTF_8);
-            payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
-            sig = Base64.getUrlDecoder().decode(parts[2]);
+            header = new String(decode(parts[0]), StandardCharsets.UTF_8);
+            payload = new String(decode(parts[1]), StandardCharsets.UTF_8);
+            sig = decode(parts[2]);
         } catch (IllegalArgumentException e) {
             return Result.fail("bad encoding");
         }
@@ -65,6 +65,17 @@ public final class JwtVerifier {
         Optional<String> clientId = stringClaim(payload, clientIdClaim);
         if (clientId.isEmpty() || clientId.get().isBlank()) return Result.fail("no client id claim");
         return new Result(true, null, clientId.get());
+    }
+
+    /**
+     * APIM's gateway JWT generator encodes with standard Base64 (AbstractAPIMgtGatewayJWTGenerator#encode),
+     * optionally padded; RFC 7515 uses base64url. Accept both alphabets, padded or not.
+     */
+    static byte[] decode(String segment) {
+        String s = segment.replace('+', '-').replace('/', '_');
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '=') end--;
+        return Base64.getUrlDecoder().decode(s.substring(0, end));
     }
 
     // --- minimal flat-JSON claim readers (top-level string and number members only) ---
@@ -101,6 +112,7 @@ public final class JwtVerifier {
     static Optional<Long> numberClaim(String json, String name) {
         int i = findValue(json, name);
         if (i < 0) return Optional.empty();
+        if (json.charAt(i) == '"') i++;               // tolerate numbers serialised as strings
         int j = i;
         while (j < json.length() && (Character.isDigit(json.charAt(j)) || json.charAt(j) == '-')) j++;
         try {

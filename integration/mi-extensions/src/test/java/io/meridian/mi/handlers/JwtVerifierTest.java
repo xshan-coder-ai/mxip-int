@@ -65,6 +65,25 @@ class JwtVerifierTest {
         assertFalse(v.verify("a.b").valid());
     }
 
+    /** Gateway style: standard Base64 with padding, exp as a string, claim value forcing '+' and '/'. */
+    @Test
+    void acceptsApimGatewayStandardBase64Encoding() throws Exception {
+        KeyPair kp = keys();
+        String header = "{\"alg\":\"RS256\",\"typ\":\"JWT\",\"x5t\":\"??>>\"}";
+        String body = "{\"iss\":\"wso2.org/products/am\",\"exp\":\"" + (NOW + 60) + "\",\"" + CLAIM
+                + "\":\"app-~~~???\"}";
+        String h = Base64.getEncoder().encodeToString(header.getBytes(StandardCharsets.UTF_8));
+        String p = Base64.getEncoder().encodeToString(body.getBytes(StandardCharsets.UTF_8));
+        Signature s = Signature.getInstance("SHA256withRSA");
+        s.initSign(kp.getPrivate());
+        s.update((h + "." + p).getBytes(StandardCharsets.US_ASCII));
+        String token = h + "." + p + "." + Base64.getEncoder().encodeToString(s.sign());
+        assertTrue(token.contains("+") || token.contains("/") || token.contains("="), "vector must exercise the standard alphabet");
+        JwtVerifier.Result r = new JwtVerifier(kp.getPublic(), "wso2.org/products/am", CLAIM, 30, CLOCK).verify(token);
+        assertTrue(r.valid(), r.reason());
+        assertEquals("app-~~~???", r.clientId());
+    }
+
     @Test
     void tamperedPayloadFails() throws Exception {
         KeyPair kp = keys();

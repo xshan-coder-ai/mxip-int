@@ -1,11 +1,13 @@
 .PHONY: test lint build up down smoke
 test:            ## unit + integration tests (needs Docker for Testcontainers)
 	cd services/mxtl-ledger && mvn -B -ntp verify
+	integration/mi-extensions/scripts/install-mi-provided-jars.sh
 	cd integration/mi-extensions && mvn -B -ntp verify
 lint:            ## architecture + contract lint
 	python3 tests/arch/check_mi_boundaries.py integration/mi/src/main/wso2mi/artifacts
 	npx --yes @stoplight/spectral-cli@6 lint apim/payments-api/Definitions/swagger.yaml --ruleset .spectral.yaml
 build:           ## CAR, extension jar, JDBC driver, images
+	integration/mi-extensions/scripts/install-mi-provided-jars.sh
 	cd integration/mi-extensions && mvn -B -ntp package -DskipTests
 	cd integration/mi && mvn -B -ntp package
 	mkdir -p integration/build/lib && mvn -B -ntp dependency:copy -Dartifact=org.postgresql:postgresql:42.7.8 -DoutputDirectory=integration/build/lib
