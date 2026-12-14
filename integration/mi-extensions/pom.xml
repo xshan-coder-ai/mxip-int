@@ -17,6 +17,11 @@
   </properties>
 
   <repositories>
+    <!-- Same repositories as the MI for VS Code template; wso2-public lacks the wso2vNN releases. -->
+    <repository>
+      <id>wso2.releases</id>
+      <url>https://maven.wso2.org/nexus/content/repositories/releases/</url>
+    </repository>
     <repository>
       <id>wso2-public</id>
       <url>https://maven.wso2.org/nexus/content/groups/wso2-public/</url>
