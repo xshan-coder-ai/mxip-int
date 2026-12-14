@@ -33,6 +33,7 @@ certificate registered for it.
 
 `tests/k8s/` holds the kind overlays CI uses (`k8s-e2e` job).
 
-Certificate-bound tokens: the edge also forwards the partner certificate on `/oauth2/token`; the ACP's resident
+Certificate-bound tokens: the edge also forwards the partner certificate on `/oauth2/token`, as the bare
+one-line DER Base64 (the Key Manager does not URL-decode; the gateway header stays URL-encoded PEM); the ACP's resident
 Key Manager (`[oauth.mutualtls] client_certificate_header`) writes `cnf.x5t#S256` into the JWT and the gateway
 (`[apim.oauth_config] enable_certificate_bound_access_token`) rejects a token presented with another certificate.
