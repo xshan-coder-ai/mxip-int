@@ -6,3 +6,4 @@ build/
 *.iml
 deploy/compose/mi/gateway-jwt.pem
 .env
+deploy/compose/.e2e/

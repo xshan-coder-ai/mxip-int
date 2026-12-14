@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# End-to-end M1 check on one Docker host (CI runner or a laptop):
+#   1. enable APIM's backend JWT (base64url) in a copy of the image's own deployment.toml
+#   2. export the gateway signing cert (primary keystore, alias wso2carbon) for MI's JWT handler
+#   3. start deploy/compose (APIM, MI, MXTL, PostgreSQL, RabbitMQ, NGB mock, collector)
+#   4. import a LOCAL variant of the Payments API with apictl, publish it
+#   5. create a DevPortal app, subscribe, get a client-credentials token
+#   6. run tests/k6/payments-smoke.js through the gateway
+# Prereqs: docker (compose v2), curl, jq, python3 + PyYAML, apictl on PATH, images built (make build).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+COMPOSE_DIR="$ROOT/deploy/compose"
+OUT="$COMPOSE_DIR/.e2e"; mkdir -p "$OUT"
+APIM_IMAGE="${APIM_IMAGE:-wso2/wso2am:4.7.0}"
+APIM="https://localhost:9443"
+GW="https://localhost:8243"
+ADMIN="admin:admin"                      # GA image default; local only
+log() { printf '\n== %s\n' "$*"; }
+
+log "1. APIM config: backend JWT on"
+APIM_HOME="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$APIM_IMAGE" | sed -n 's/^WSO2_SERVER_HOME=//p')"
+APIM_HOME="${APIM_HOME:-/home/wso2carbon/wso2am-4.7.0}"
+docker run --rm --entrypoint cat "$APIM_IMAGE" "$APIM_HOME/repository/conf/deployment.toml" > "$OUT/apim-deployment.toml"
+if grep -qE '^\s*\[apim\.jwt\]' "$OUT/apim-deployment.toml"; then
+  echo "ERROR: image toml already has an active [apim.jwt]; edit it instead of appending" >&2; exit 1
+fi
+# The shipped toml has [apim.jwt] commented out (product-apim v4.7.0), so appending the table is valid TOML.
+printf '\n[apim.jwt]\nenable = true\nencoding = "base64url"\nclaim_dialect = "http://wso2.org/claims"\nheader = "X-JWT-Assertion"\nsigning_algorithm = "SHA256withRSA"\n' >> "$OUT/apim-deployment.toml"
+
+log "2. Export gateway JWT signing cert for MI"
+docker run --rm --entrypoint sh "$APIM_IMAGE" -c \
+  "\"\${JAVA_HOME:-/opt/java/openjdk}/bin/keytool\" -exportcert -rfc -alias wso2carbon -storepass wso2carbon \
+   -keystore $APIM_HOME/repository/resources/security/wso2carbon.jks" > "$COMPOSE_DIR/mi/gateway-jwt.pem"
+grep -q 'BEGIN CERTIFICATE' "$COMPOSE_DIR/mi/gateway-jwt.pem"
+
+cat > "$OUT/docker-compose.e2e.yml" <<YAML
+services:
+  apim:
+    volumes:
+      - ./.e2e/apim-deployment.toml:${APIM_HOME}/repository/conf/deployment.toml:ro
+YAML
+
+log "3. Start the stack"
+cd "$COMPOSE_DIR"
+docker compose -f docker-compose.yml -f .e2e/docker-compose.e2e.yml up -d \
+  postgres rabbitmq mxtl-migrate mxtl ngb-mock mi apim otel-collector jaeger
+wait_for() {  # name, command, timeout seconds
+  local t=0; until eval "$2" >/dev/null 2>&1; do
+    t=$((t+5)); if (( t > $3 )); then echo "TIMEOUT waiting for $1" >&2; docker compose ps; docker compose logs --tail 200 "$4" >&2; exit 1; fi; sleep 5
+  done; echo "$1 ready (${t}s)"
+}
+wait_for mxtl "curl -sf http://localhost:8080/actuator/health/readiness" 300 mxtl
+# MI answers 401 from the backend-JWT handler once the CApp is deployed.
+wait_for mi "[ \"\$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8290/payments/v1/01ARZ3NDEKTSV4RRFFQ69G5FAV)\" = 401 ]" 300 mi
+wait_for apim "curl -skf $APIM/services/Version" 600 apim
+
+log "4. Import the local Payments API variant"
+VARIANT="$OUT/payments-api"; rm -rf "$VARIANT"; cp -r "$ROOT/apim/payments-api" "$VARIANT"
+python3 - "$VARIANT/api.yaml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; d = yaml.safe_load(open(p))
+a = d["data"]
+# Local differences only: no partner client certs, no partner role, plain HTTP to MI inside compose.
+a["securityScheme"] = ["oauth2", "oauth_basic_auth_api_key_mandatory"]
+a["visibility"] = "PUBLIC"; a.pop("visibleRoles", None)
+a["policies"] = ["Unlimited"]; a.pop("apiThrottlingPolicy", None)
+for op in a["operations"]: op["scopes"] = []
+a["scopes"] = []
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+apictl add env e2e --apim "$APIM" >/dev/null 2>&1 || true
+apictl login e2e -u admin -p admin -k
+apictl import api -f "$VARIANT" -e e2e --params "$ROOT/apim/payments-api/Params/api_params.yaml" --update --rotate-revision -k \
+  || apictl import api -f "$VARIANT" -e e2e --params "$ROOT/apim/payments-api/Params/api_params.yaml" -k
+apictl change-status api -a Publish -n PaymentsAPI -v v1 -e e2e -k || true   # already PUBLISHED is fine
+
+log "5. DevPortal app, subscription, token"
+DCR=$(curl -sk -u "$ADMIN" -H 'Content-Type: application/json' -X POST "$APIM/client-registration/v0.17/register" \
+  -d '{"callbackUrl":"https://localhost","clientName":"mxip_e2e","owner":"admin","grantType":"client_credentials password refresh_token","saasApp":true}')
+CID=$(jq -r .clientId <<<"$DCR"); CSEC=$(jq -r .clientSecret <<<"$DCR")
+ADMIN_TOKEN=$(curl -sk -u "$CID:$CSEC" -d 'grant_type=password&username=admin&password=admin&scope=apim:subscribe apim:app_manage apim:sub_manage apim:api_view' \
+  "$APIM/oauth2/token" | jq -r .access_token)
+DP="$APIM/api/am/devportal/v3"; AUTH=(-H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json')
+API_ID=""; for _ in $(seq 1 30); do
+  API_ID=$(curl -sk "${AUTH[@]}" "$DP/apis?query=name:PaymentsAPI" | jq -r '.list[0].id // empty'); [[ -n "$API_ID" ]] && break; sleep 5
+done; [[ -n "$API_ID" ]] || { echo "API not visible in DevPortal" >&2; exit 1; }
+APP_ID=$(curl -sk "${AUTH[@]}" -X POST "$DP/applications" -d '{"name":"orbit-pay-e2e","throttlingPolicy":"Unlimited","description":"e2e"}' | jq -r .applicationId)
+curl -skf "${AUTH[@]}" -X POST "$DP/subscriptions" -d "{\"applicationId\":\"$APP_ID\",\"apiId\":\"$API_ID\",\"throttlingPolicy\":\"Unlimited\"}" >/dev/null
+KEYS=$(curl -sk "${AUTH[@]}" -X POST "$DP/applications/$APP_ID/generate-keys" \
+  -d '{"keyType":"PRODUCTION","keyManager":"Resident Key Manager","grantTypesToBeSupported":["client_credentials"],"callbackUrl":"","validityTime":3600}')
+CK=$(jq -r .consumerKey <<<"$KEYS"); CS=$(jq -r .consumerSecret <<<"$KEYS")
+TOKEN=$(curl -sk -u "$CK:$CS" -d 'grant_type=client_credentials' "$APIM/oauth2/token" | jq -r .access_token)
+[[ -n "$TOKEN" && "$TOKEN" != null ]] || { echo "no partner token: $KEYS" >&2; exit 1; }
+sleep 10   # gateway picks up the subscription via events
+
+log "6. k6 smoke through the gateway"
+docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" grafana/k6:latest run /scripts/payments-smoke.js \
+  -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1

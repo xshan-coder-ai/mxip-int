@@ -32,3 +32,15 @@ install() {  # groupId artifactId version basename
 install org.apache.synapse synapse-core    "$SYNAPSE_VERSION" synapse-core
 install org.apache.synapse synapse-commons "$SYNAPSE_VERSION" synapse-commons
 install org.apache.axis2.wso2 axis2        "$AXIS2_VERSION"   axis2
+
+# vscode-car-plugin 5.4.21 resolves org.apache.ws.commons.axiom.wso2:axiom:1.2.11.wso2v4 transitively;
+# that build is no longer on any public repository. The plugin depends on axiom-impl 1.2.20 directly
+# (wso2/maven-tools vscode-car-plugin/pom.xml), so this coordinate only has to resolve. Use MI's own
+# axiom bundle; fall back to an empty jar. Remove once WSO2 republishes the artifact.
+AXIOM_JAR="$(find_jar axiom)"
+if [[ -z "$AXIOM_JAR" ]]; then
+  mkdir -p "$WORK/empty" && (cd "$WORK/empty" && jar cf ../axiom-shim.jar -C . .) && AXIOM_JAR="$WORK/axiom-shim.jar"
+fi
+echo "installing $(basename "$AXIOM_JAR") as org.apache.ws.commons.axiom.wso2:axiom:1.2.11.wso2v4 (CAR plugin shim)"
+mvn -B -q -ntp install:install-file -Dfile="$AXIOM_JAR" -DgroupId=org.apache.ws.commons.axiom.wso2 \
+    -DartifactId=axiom -Dversion=1.2.11.wso2v4 -Dpackaging=jar -DgeneratePom=true

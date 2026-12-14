@@ -1,6 +1,15 @@
 # Per-environment overrides for `apictl import api --params`. Certificates and secrets are
 # injected by CI from the secret store; nothing sensitive is committed.
 environments:
+  - name: e2e                            # deploy/compose; gateway -> MI over the compose network
+    configs:
+      endpoints:
+        production: { url: "http://mi:8290/payments/v1" }
+        sandbox: { url: "http://mi:8290/payments/v1" }
+      policies: [Unlimited]
+      deploymentEnvironments:
+        - displayOnDevportal: true
+          deploymentEnvironment: Default
   - name: dev
     configs:
       endpoints:
