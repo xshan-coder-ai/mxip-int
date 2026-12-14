@@ -1,0 +1,63 @@
+# APIM 4.7.0 Universal Gateway, Pattern 3, Z1 (mx-z1-dmz). Chart wso2am-universal-gw 4.7.0-5.
+kubernetes:
+  ingress:
+    gateway: { enabled: false }       # the Z1 edge fronts the gateway (TLS, partner mTLS, header overwrite)
+    websocket: { enabled: false }
+    websub: { enabled: false }
+  gatewayAPI: { enabled: false }
+wso2:
+  apim:
+    configurations:
+      adminUsername: "admin"
+      existingSecret:
+        secretName: apim-secrets
+        adminPasswordKey: adminPassword
+        encryptionKeyKey: encryptionKey
+      security:
+        jksSecretName: "apim-keystore-secret"
+      km:
+        serviceUrl: "apim-acp-wso2am-acp-service.mx-z3-core.svc"
+        servicePort: 9443
+      throttling:
+        serviceUrl: "apim-tm-wso2am-tm-service.mx-z2-int.svc"
+        servicePort: 9443
+        urls:
+          - "apim-tm-wso2am-tm-1-service.mx-z2-int.svc"
+          - "apim-tm-wso2am-tm-2-service.mx-z2-int.svc"
+      eventhub:
+        enabled: true
+        serviceUrl: "apim-acp-wso2am-acp-service.mx-z3-core.svc"
+        servicePort: 9443
+        urls:
+          - "apim-acp-wso2am-acp-1-service.mx-z3-core.svc"
+          - "apim-acp-wso2am-acp-2-service.mx-z3-core.svc"
+      # Backend JWT to MI (CH-18 §7). MI's verifier accepts base64 and base64url (payx-int finding F7).
+      jwt:
+        enabled: true
+        encoding: "base64url"
+        header: "X-JWT-Assertion"
+        claimDialect: "http://wso2.org/claims"
+        signingAlgorithm: "SHA256withRSA"
+      extraConfigs: |
+        # Partner mTLS terminated at the Z1 edge; certificate forwarded in a header the edge always overwrites.
+        # enable_client_validation = false is acceptable ONLY because NetworkPolicy admits nothing but the
+        # edge to 8243 (APIM 4.7 docs, "Using MTLS Header to invoke APIs secured with Mutual SSL").
+        # Header name in lowercase: APIM docs warn mixed case can break certificate extraction.
+        [apimgt.mutual_ssl]
+        certificate_header = "x-wso2-client-certificate"
+        enable_client_validation = false
+        client_certificate_encode = true
+        enable_certificate_chain_validation = false
+
+        # Certificate-bound access tokens (RFC 8705): the token's cnf.x5t#S256 must match the presented cert.
+        [apim.oauth_config]
+        enable_certificate_bound_access_token = true
+  deployment:
+    image:
+      registry: "docker.wso2.com"
+      repository: "wso2am-universal-gw"
+      tag: "4.7.0"
+      imagePullPolicy: IfNotPresent
+    replicas: 2
+    minReplicas: 2
+    maxReplicas: 4

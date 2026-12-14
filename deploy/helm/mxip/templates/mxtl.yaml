@@ -1,5 +1,6 @@
 {{- if .Values.mxtl.enabled }}
 {{- $v := .Values.mxtl }}
+{{- if .Values.global.externalSecrets }}
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata: { name: mxtl-app }
@@ -17,6 +18,7 @@ spec:
   secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
   target: { name: mxtl-owner }
   dataFrom: [ { extract: { key: {{ $v.externalSecret.ownerPath }} } } ]
+{{- end }}
 ---
 # Migrations run as the owner role before the new pods roll (expand-only migrations, CH-56).
 apiVersion: batch/v1
@@ -32,10 +34,10 @@ spec:
     metadata: { labels: { app: mxtl-migrate } }
     spec:
       restartPolicy: Never
-      {{- include "mxip.podSecurity" . | nindent 6 }}
+      {{- include "mxip.podSecurity" (dict "runAsUser" 10001) | nindent 6 }}
       containers:
         - name: flyway
-          image: {{ .Values.global.imageRegistry }}/mxip/mxtl-migrations:{{ $v.image.tag }}
+          image: {{ include "mxip.image" (dict "root" . "img" (dict "repository" "mxip/mxtl-migrations" "tag" $v.image.tag "digest" "")) }}
           args: ["migrate"]
           env:
             - { name: FLYWAY_URL, value: {{ $v.db.url | quote }} }
@@ -54,10 +56,10 @@ spec:
   template:
     metadata: { labels: { app: mxtl, mx.zone: z3 } }
     spec:
-      {{- include "mxip.podSecurity" . | nindent 6 }}
-      imagePullSecrets: {{ toYaml .Values.global.imagePullSecrets | nindent 8 }}
+      {{- include "mxip.podSecurity" (dict "runAsUser" 10001) | nindent 6 }}
+      {{- include "mxip.pullSecrets" . | nindent 6 }}
       topologySpreadConstraints:
-        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: { matchLabels: { app: mxtl } } }
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: mxtl } } }
       terminationGracePeriodSeconds: 40
       containers:
         - name: mxtl
@@ -70,12 +72,15 @@ spec:
               valueFrom: { secretKeyRef: { name: mxtl-app, key: db_password } }
             - { name: MXTL_RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
             - { name: MXTL_RABBIT_PORT, value: {{ $v.rabbit.port | quote }} }
-            - { name: SPRING_RABBITMQ_SSL_ENABLED, value: "true" }
+            - { name: SPRING_RABBITMQ_SSL_ENABLED, value: {{ $v.rabbit.tls | quote }} }
             - { name: SPRING_RABBITMQ_VIRTUAL_HOST, value: mx }
             - name: MXTL_RABBIT_PASSWORD
               valueFrom: { secretKeyRef: { name: mxtl-app, key: rabbit_password } }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.global.otlpEndpoint | quote }} }
             - { name: MXTL_WEBHOOK_SIGNER_URL, value: {{ $v.webhookSignerUrl | quote }} }
+            {{- with $v.webhookDefaultTarget }}
+            - { name: MXTL_WEBHOOK_DEFAULT_TARGET, value: {{ . | quote }} }
+            {{- end }}
             # Partner webhook registry as a file: env-var map keys would lose the dashes in client ids.
             - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "optional:file:/config/webhook-targets.yaml" }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5 }

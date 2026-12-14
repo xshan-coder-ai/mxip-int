@@ -1,0 +1,50 @@
+# LAB ONLY: NGB core-banking mock and Orbit Pay webhook receiver mock (the same scripts as deploy/compose).
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ngb-mock, namespace: mx-partners }
+spec:
+  selector: { matchLabels: { app: ngb-mock } }
+  template:
+    metadata: { labels: { app: ngb-mock } }
+    spec:
+      containers:
+        - name: mock
+          image: python:3.13-alpine
+          command: [python3, -I, /app/ngb_mock.py]
+          env: [ { name: LATE_REPLY_SECONDS, value: "15" } ]
+          ports: [ { containerPort: 8080 } ]
+          readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 20m, memory: 32Mi } }
+          volumeMounts: [ { name: app, mountPath: /app } ]
+      volumes: [ { name: app, configMap: { name: partner-mocks } } ]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ngb-mock, namespace: mx-partners }
+spec: { selector: { app: ngb-mock }, ports: [ { port: 8080 } ] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: orbitpay-mock, namespace: mx-partners }
+spec:
+  selector: { matchLabels: { app: orbitpay-mock } }
+  template:
+    metadata: { labels: { app: orbitpay-mock } }
+    spec:
+      containers:
+        - name: mock
+          image: python:3.13-alpine
+          command: [python3, -I, /app/orbitpay_mock.py]
+          env:
+            - name: WEBHOOK_KEYS
+              valueFrom: { secretKeyRef: { name: orbitpay-webhook-key, key: key } }
+          ports: [ { containerPort: 8080 } ]
+          readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 20m, memory: 32Mi } }
+          volumeMounts: [ { name: app, mountPath: /app } ]
+      volumes: [ { name: app, configMap: { name: partner-mocks } } ]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: orbitpay-mock, namespace: mx-partners }
+spec: { selector: { app: orbitpay-mock }, ports: [ { port: 8080 } ] }

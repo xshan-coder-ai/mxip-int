@@ -1,0 +1,85 @@
+# LAB ONLY (kind): single-instance stores. Production uses CloudNativePG (pg-ledger-rw, TLS) and a
+# 3-node RabbitMQ cluster with TLS on 5671. Here AMQP is plaintext but listens on 5671, so the
+# production NetworkPolicies apply unchanged.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: pg-ledger, namespace: mx-z3-core }
+spec:
+  selector: { matchLabels: { app: pg-ledger } }
+  template:
+    metadata: { labels: { app: pg-ledger } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          env:
+            - { name: POSTGRES_DB, value: mxtl }
+            - { name: POSTGRES_USER, value: mxtl_owner }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: mxtl-owner, key: db_owner_password } }
+          ports: [ { containerPort: 5432 } ]
+          readinessProbe: { exec: { command: [pg_isready, -U, mxtl_owner, -d, mxtl] }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 96Mi } }
+          volumeMounts: [ { name: init, mountPath: /docker-entrypoint-initdb.d } ]
+      volumes: [ { name: init, configMap: { name: pg-ledger-init } } ]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: pg-ledger, namespace: mx-z3-core }
+spec: { selector: { app: pg-ledger }, ports: [ { port: 5432 } ] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: pg-apim, namespace: mx-z3-core }
+spec:
+  selector: { matchLabels: { app: pg-apim } }
+  template:
+    metadata: { labels: { app: pg-apim } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          env:
+            - { name: POSTGRES_DB, value: postgres }
+            - { name: POSTGRES_USER, value: apim }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: apim-secrets, key: apimDBPassword } }
+          ports: [ { containerPort: 5432 } ]
+          # Ready only after the init scripts (APIM schemas) ran and the server restarted.
+          readinessProbe: { exec: { command: [sh, -c, "pg_isready -U apim -d shared_db -h 127.0.0.1"] }, periodSeconds: 3 }
+          resources: { requests: { cpu: 50m, memory: 128Mi } }
+          volumeMounts:
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+            - { name: scripts, mountPath: /apim-dbscripts }
+      volumes:
+        - { name: init, configMap: { name: pg-apim-init } }
+        - { name: scripts, configMap: { name: apim-dbscripts } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: pg-apim, namespace: mx-z3-core }
+spec: { selector: { app: pg-apim }, ports: [ { port: 5432 } ] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: rabbitmq, namespace: mx-z3-core }
+spec:
+  selector: { matchLabels: { app: rabbitmq } }
+  template:
+    metadata: { labels: { app: rabbitmq } }
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4-management-alpine
+          ports: [ { containerPort: 5671 } ]
+          readinessProbe: { exec: { command: [rabbitmq-diagnostics, -q, check_port_connectivity] }, periodSeconds: 10, timeoutSeconds: 10 }
+          resources: { requests: { cpu: 50m, memory: 192Mi } }
+          volumeMounts:
+            - { name: conf, mountPath: /etc/rabbitmq/rabbitmq.conf, subPath: rabbitmq.conf }
+            - { name: conf, mountPath: /etc/rabbitmq/definitions.json, subPath: definitions.json }
+      volumes: [ { name: conf, configMap: { name: rabbitmq-conf } } ]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: rabbitmq, namespace: mx-z3-core }
+spec: { selector: { app: rabbitmq }, ports: [ { port: 5671 } ] }

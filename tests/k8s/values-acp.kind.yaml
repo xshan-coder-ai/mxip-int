@@ -1,0 +1,19 @@
+# KIND LAB overlay on deploy/helm/apim/values-acp.yaml: one node, small JVM, locally built image with the
+# PostgreSQL driver, GA-image keystores (dev-only passwords below).
+wso2:
+  apim:
+    configurations:
+      security:
+        keystores:
+          tls: { password: "wso2carbon", keyPassword: "wso2carbon" }   # dev-only (GA image default)
+        truststore: { password: "wso2carbon" }                          # dev-only
+  deployment:
+    image: { registry: "docker.io", repository: "mxip/wso2am-acp", tag: "4.7.0-pg", imagePullPolicy: IfNotPresent }
+    highAvailability: false
+    resources:
+      requests: { cpu: "200m", memory: "1200Mi" }
+      limits: { cpu: "2000m", memory: "1800Mi" }
+      jvm: { memory: { xms: "512m", xmx: "1024m" } }
+    startupProbe: { initialDelaySeconds: 30, periodSeconds: 10, failureThreshold: 90 }
+    readinessProbe: { initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 3 }
+    livenessProbe: { initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 30 }

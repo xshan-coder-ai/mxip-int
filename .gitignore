@@ -7,3 +7,4 @@ build/
 deploy/compose/mi/gateway-jwt.pem
 .env
 deploy/compose/.e2e/
+.k8s-e2e/

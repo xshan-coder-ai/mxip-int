@@ -1,5 +1,6 @@
 {{- if .Values.webhookSigner.enabled }}
 {{- $v := .Values.webhookSigner }}
+{{- if .Values.global.externalSecrets }}
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata: { name: webhook-keys }
@@ -8,6 +9,7 @@ spec:
   secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
   target: { name: webhook-keys }
   dataFrom: [ { extract: { key: {{ $v.externalSecret.path }} } } ]
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -18,8 +20,8 @@ spec:
   template:
     metadata: { labels: { app: webhook-signer, mx.zone: z3 } }
     spec:
-      {{- include "mxip.podSecurity" . | nindent 6 }}
-      imagePullSecrets: {{ toYaml .Values.global.imagePullSecrets | nindent 8 }}
+      {{- include "mxip.podSecurity" (dict "runAsUser" 10002) | nindent 6 }}
+      {{- include "mxip.pullSecrets" . | nindent 6 }}
       containers:
         - name: signer
           image: {{ include "mxip.image" (dict "root" . "img" $v.image) }}

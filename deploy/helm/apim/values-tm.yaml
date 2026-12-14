@@ -1,0 +1,26 @@
+# APIM 4.7.0 Traffic Manager, Pattern 3, Z2 (mx-z2-int). Chart wso2am-tm 4.7.0-5.
+wso2:
+  apim:
+    configurations:
+      adminUsername: "admin"
+      existingSecret:
+        secretName: apim-secrets
+        adminPasswordKey: adminPassword
+        encryptionKeyKey: encryptionKey
+      security:
+        jksSecretName: "apim-keystore-secret"
+      km:
+        serviceUrl: "apim-acp-wso2am-acp-service.mx-z3-core.svc"
+        servicePort: 9443
+      eventhub:
+        serviceUrl: "apim-acp-wso2am-acp-service.mx-z3-core.svc"
+        urls:
+          - "apim-acp-wso2am-acp-1-service.mx-z3-core.svc"
+          - "apim-acp-wso2am-acp-2-service.mx-z3-core.svc"
+  deployment:
+    image:
+      registry: "docker.wso2.com"
+      repository: "wso2am-tm"
+      tag: "4.7.0"
+      imagePullPolicy: IfNotPresent
+    highAvailability: true

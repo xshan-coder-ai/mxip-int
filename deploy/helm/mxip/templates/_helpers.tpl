@@ -1,11 +1,23 @@
 {{- define "mxip.image" -}}
 {{- $r := .root.Values.global.imageRegistry -}}
-{{- if .img.digest -}}{{ $r }}/{{ .img.repository }}@{{ .img.digest }}{{- else -}}{{ $r }}/{{ .img.repository }}:{{ .img.tag }}{{- end -}}
+{{- $repo := ternary .img.repository (printf "%s/%s" $r .img.repository) (empty $r) -}}
+{{- if .img.digest -}}{{ $repo }}@{{ .img.digest }}{{- else -}}{{ $repo }}:{{ .img.tag }}{{- end -}}
+{{- end -}}
+
+{{- define "mxip.pullSecrets" -}}
+{{- with .Values.global.imagePullSecrets }}
+imagePullSecrets: {{ toYaml . | nindent 2 }}
+{{- end }}
 {{- end -}}
 
 {{- define "mxip.podSecurity" -}}
 securityContext:
   runAsNonRoot: true
+  {{- with .runAsUser }}
+  runAsUser: {{ . }}
+  runAsGroup: {{ . }}
+  fsGroup: {{ . }}
+  {{- end }}
   seccompProfile: { type: RuntimeDefault }
 {{- end -}}
 

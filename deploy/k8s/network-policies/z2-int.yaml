@@ -15,7 +15,7 @@ spec:
   ingress:
     - from:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z1-dmz } }
-          podSelector: { matchLabels: { app.kubernetes.io/component: universal-gateway } }
+          podSelector: { matchLabels: { product: apim } }      # wso2am-universal-gw pods (only APIM pods in Z1)
       ports: [ { protocol: TCP, port: 8253 } ]
     - from: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
       ports: [ { protocol: TCP, port: 9201 } ]
@@ -45,5 +45,34 @@ spec:
       ports: [ { protocol: TCP, port: 443 } ]
     - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
       ports: [ { protocol: TCP, port: 4317 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
+---
+# Traffic Manager (wso2am-tm): throttle decisions to gateways, policies/events from the control plane.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: tm-ingress, namespace: mx-z2-int }
+spec:
+  podSelector: { matchLabels: { product: apim } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z1-dmz } }
+          podSelector: { matchLabels: { product: apim } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 }, { protocol: TCP, port: 9611 }, { protocol: TCP, port: 9711 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: tm-egress, namespace: mx-z2-int }
+spec:
+  podSelector: { matchLabels: { product: apim } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 } ]
     - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
       ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]

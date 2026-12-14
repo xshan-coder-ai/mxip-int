@@ -1,0 +1,67 @@
+# Z1 partner edge (LAB stand-in for the production edge / ingress controller): TLS, partner mTLS against the
+# partner CA bundle, and the x-wso2-client-certificate header ALWAYS overwritten from the verified TLS
+# session (empty, so removed, when no certificate was presented). Partner-supplied copies never pass.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: mx-edge-conf, namespace: mx-z1-dmz }
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    events { worker_connections 1024; }
+    http {
+      client_body_temp_path /tmp/client_body; proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi; uwsgi_temp_path /tmp/uwsgi; scgi_temp_path /tmp/scgi;
+      access_log /dev/stdout; error_log /dev/stderr warn;
+      server {
+        listen 8443 ssl;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_certificate     /etc/edge/tls/tls.crt;
+        ssl_certificate_key /etc/edge/tls/tls.key;
+        ssl_client_certificate /etc/edge/partners/ca.pem;   # partner CA bundle
+        ssl_verify_client optional;                         # no cert -> forwarded without one -> APIM 401
+        ssl_verify_depth 2;
+        proxy_ssl_verify off;                               # LAB: APIM default self-signed certs
+        proxy_set_header x-wso2-client-certificate $ssl_client_escaped_cert;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        location = /oauth2/token {
+          proxy_pass https://apim-acp-wso2am-acp-service.mx-z3-core.svc:9443;
+        }
+        location / {
+          proxy_pass https://apim-gw-wso2am-universal-gw-service.mx-z1-dmz.svc:8243;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mx-edge, namespace: mx-z1-dmz }
+spec:
+  selector: { matchLabels: { app: mx-edge } }
+  template:
+    metadata: { labels: { app: mx-edge } }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 101, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.29-alpine
+          ports: [ { containerPort: 8443 } ]
+          readinessProbe: { tcpSocket: { port: 8443 }, periodSeconds: 3 }
+          resources: { requests: { cpu: 20m, memory: 32Mi } }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf }
+            - { name: tls, mountPath: /etc/edge/tls, readOnly: true }
+            - { name: partners, mountPath: /etc/edge/partners, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: conf, configMap: { name: mx-edge-conf } }
+        - { name: tls, secret: { secretName: mx-edge-tls } }
+        - { name: partners, secret: { secretName: mx-partner-ca } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mx-edge, namespace: mx-z1-dmz }
+spec: { selector: { app: mx-edge }, ports: [ { port: 8443 } ] }

@@ -1,0 +1,19 @@
+wso2:
+  apim:
+    configurations:
+      security:
+        keystores:
+          tls: { password: "wso2carbon", keyPassword: "wso2carbon" }   # dev-only
+        truststore: { password: "wso2carbon" }
+      eventhub:
+        urls: [ "apim-acp-wso2am-acp-1-service.mx-z3-core.svc" ]
+  deployment:
+    image: { registry: "docker.io", repository: "wso2/wso2am-tm", tag: "4.7.0", imagePullPolicy: IfNotPresent }
+    highAvailability: false
+    resources:
+      requests: { cpu: "100m", memory: "700Mi" }
+      limits: { cpu: "2000m", memory: "1Gi" }
+      jvm: { memory: { xms: "256m", xmx: "512m" } }
+    startupProbe: { initialDelaySeconds: 20, periodSeconds: 10, failureThreshold: 60 }
+    readinessProbe: { initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 3 }
+    livenessProbe: { initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 30 }

@@ -17,7 +17,8 @@ data:
   policies: [Gold, Silver]              # subscription tiers (see apim/throttling)
   apiThrottlingPolicy: MxPartnerBurst
   authorizationHeader: Authorization
-  securityScheme: [oauth2, mutualssl, oauth_basic_auth_api_key_mandatory]
+  # Both mandatory: a partner call needs a valid token AND the registered client certificate (CH-18 §4).
+  securityScheme: [oauth2, mutualssl, oauth_basic_auth_api_key_mandatory, mutualssl_mandatory]
   keyManagers: [all]
   visibility: RESTRICTED
   visibleRoles: [mx-partner]

@@ -5,7 +5,11 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
 
+// Partner mTLS (k8s-e2e): CLIENT_CERT / CLIENT_KEY are PEM paths inside the k6 container.
+const tlsAuth = __ENV.CLIENT_CERT ? [{ cert: open(__ENV.CLIENT_CERT), key: open(__ENV.CLIENT_KEY) }] : undefined;
+
 export const options = {
+  ...(tlsAuth ? { tlsAuth } : {}),
   vus: 5,
   iterations: 50,
   thresholds: {

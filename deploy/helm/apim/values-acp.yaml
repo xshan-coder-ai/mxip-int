@@ -1,0 +1,55 @@
+# APIM 4.7.0 API Control Plane, Pattern 3, Z3 (mx-z3-core). Chart wso2am-acp 4.7.0-5.
+kubernetes:
+  ingress: { controlPlane: { enabled: false } }    # DevPortal / token host via the Z1 edge (CH-31)
+  gatewayAPI: { enabled: false }
+wso2:
+  apim:
+    configurations:
+      adminUsername: "admin"
+      existingSecret:
+        secretName: apim-secrets
+        adminPasswordKey: adminPassword
+        apimDBPasswordKey: apimDBPassword
+        sharedDBPasswordKey: sharedDBPassword
+        encryptionKeyKey: encryptionKey
+      gatewayType: "Regular"
+      databases:
+        type: "postgre"
+        jdbc: { driver: "org.postgresql.Driver" }
+        apim_db:
+          url: "jdbc:postgresql://pg-apim.mx-z3-core.svc:5432/apim_db"
+          username: "apim"
+        shared_db:
+          url: "jdbc:postgresql://pg-apim.mx-z3-core.svc:5432/shared_db"
+          username: "apim"
+      security:
+        jksSecretName: "apim-keystore-secret"
+      gateway:
+        environments:
+          - name: "Default"
+            type: "hybrid"
+            gatewayType: "Regular"
+            provider: "wso2"
+            displayInApiConsole: true
+            description: "MX Universal Gateway (Z1)"
+            showAsTokenEndpointUrl: true
+            serviceName: "apim-gw-wso2am-universal-gw-service.mx-z1-dmz.svc"
+            servicePort: 9443
+            httpHostname: "api.mx.example"
+            wsHostname: "ws.api.mx.example"
+            websubHostname: "websub.api.mx.example"
+      km: { enabled: false }          # resident Key Manager in the control plane (Pattern 3)
+      mcp: { enabled: false }
+      # The token endpoint is reached through the Z1 edge, which forwards the verified partner certificate;
+      # the resident Key Manager then puts its thumbprint in the JWT's cnf claim (RFC 8705).
+      extraConfigs: |
+        [oauth.mutualtls]
+        client_certificate_header = "x-wso2-client-certificate"
+  deployment:
+    image:
+      registry: "docker.wso2.com"     # subscription registry (WSO2 Updates); GA images only for labs
+      repository: "wso2am-acp"
+      tag: "4.7.0"
+      imagePullPolicy: IfNotPresent
+    replicas: 1
+    highAvailability: true            # instance-1 + instance-2 (active-active)

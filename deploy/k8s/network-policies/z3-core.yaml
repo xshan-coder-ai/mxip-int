@@ -38,6 +38,19 @@ spec:
     - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
       ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
 ---
+# Flyway migration Job (Helm pre-install/pre-upgrade hook): without this, default-deny blocks its egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mxtl-migrate-egress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: mxtl-migrate } }
+  policyTypes: [Egress]
+  egress:
+    - to: [ { podSelector: { matchLabels: { app: pg-ledger } } } ]
+      ports: [ { protocol: TCP, port: 5432 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
+---
 # Ledger database: only MXTL (and the migration Job). MI has NO path (D-CH28-1, T30-03).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -77,3 +90,53 @@ spec:
   ingress:
     - from: [ { podSelector: { matchLabels: { app: mxtl } } } ]
       ports: [ { protocol: TCP, port: 8091 } ]
+---
+# API Control Plane (wso2am-acp): Publisher, DevPortal, resident Key Manager, event hub.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: acp-ingress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { product: apim } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:                                                    # partner token + DevPortal via the edge
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z1-dmz } }
+          podSelector: { matchLabels: { app: mx-edge } }
+      ports: [ { protocol: TCP, port: 9443 } ]
+    - from:                                                    # gateways, traffic managers, peer ACP node
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z1-dmz } }
+          podSelector: { matchLabels: { product: apim } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
+          podSelector: { matchLabels: { product: apim } }
+        - podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 }, { protocol: TCP, port: 9611 }, { protocol: TCP, port: 9711 } ]
+    - from: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-ops } } } ]   # apictl from CI runners
+      ports: [ { protocol: TCP, port: 9443 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: acp-egress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { product: apim } }
+  policyTypes: [Egress]
+  egress:
+    - to: [ { podSelector: { matchLabels: { app: pg-apim } } } ]
+      ports: [ { protocol: TCP, port: 5432 } ]
+    - to: [ { podSelector: { matchLabels: { product: apim } } } ]
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 }, { protocol: TCP, port: 9611 }, { protocol: TCP, port: 9711 } ]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 }, { protocol: TCP, port: 9611 }, { protocol: TCP, port: 9711 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: pg-apim-ingress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: pg-apim } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [ { podSelector: { matchLabels: { product: apim } } } ]
+      ports: [ { protocol: TCP, port: 5432 } ]

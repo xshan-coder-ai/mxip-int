@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Namespace
+metadata: { name: mx-z1-dmz, labels: { mx.zone: z1 } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: mx-z2-int, labels: { mx.zone: z2 } }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: mx-z3-core, labels: { mx.zone: z3 } }
+---
+# Lab only: stand-ins for NGB (core banking) and Orbit Pay's webhook receiver.
+apiVersion: v1
+kind: Namespace
+metadata: { name: mx-partners, labels: { mx.zone: external } }

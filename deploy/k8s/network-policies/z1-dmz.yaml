@@ -1,0 +1,71 @@
+# Z1 (DMZ): the partner edge and the APIM Universal Gateway (D-CH31-1, CH-31).
+# The gateway trusts the x-wso2-client-certificate header (enable_client_validation = false), which is safe
+# only because nothing but the edge can reach its pass-through listener: keep gw-ingress this narrow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: mx-z1-dmz }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Edge: TLS + partner mTLS termination; always overwrites x-wso2-client-certificate.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: edge-ingress, namespace: mx-z1-dmz }
+spec:
+  podSelector: { matchLabels: { app: mx-edge } }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [ { protocol: TCP, port: 8443 } ]      # partners (behind the cloud load balancer)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: edge-egress, namespace: mx-z1-dmz }
+spec:
+  podSelector: { matchLabels: { app: mx-edge } }
+  policyTypes: [Egress]
+  egress:
+    - to: [ { podSelector: { matchLabels: { product: apim } } } ]          # gateway pass-through HTTPS
+      ports: [ { protocol: TCP, port: 8243 } ]
+    - to:                                                                  # /oauth2/token -> resident Key Manager
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: gw-ingress, namespace: mx-z1-dmz }
+spec:
+  podSelector: { matchLabels: { product: apim } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [ { podSelector: { matchLabels: { app: mx-edge } } } ]
+      ports: [ { protocol: TCP, port: 8243 } ]
+    - from: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
+      ports: [ { protocol: TCP, port: 9763 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: gw-egress, namespace: mx-z1-dmz }
+spec:
+  podSelector: { matchLabels: { product: apim } }
+  policyTypes: [Egress]
+  egress:
+    - to:                                                                  # backend: MI (mTLS + backend JWT)
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
+          podSelector: { matchLabels: { app: mi } }
+      ports: [ { protocol: TCP, port: 8253 } ]
+    - to:                                                                  # Traffic Manager: decisions + events
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 }, { protocol: TCP, port: 9611 }, { protocol: TCP, port: 9711 } ]
+    - to:                                                                  # Control plane: KM, event hub, artifacts
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 }, { protocol: TCP, port: 5672 } ]
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
+      ports: [ { protocol: TCP, port: 4317 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]

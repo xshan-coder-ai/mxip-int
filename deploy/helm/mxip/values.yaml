@@ -4,6 +4,8 @@
 global:
   imageRegistry: registry.mx.example
   imagePullSecrets: [ { name: mx-registry } ]
+  # true: ExternalSecrets from Vault (production). false: the Secrets are created beforehand (labs, CI).
+  externalSecrets: true
   otlpEndpoint: http://otel-collector.mx-observability.svc:4318   # base URL; /v1/traces and /v1/metrics are appended
 
 mxtl:
@@ -16,7 +18,7 @@ mxtl:
   db:
     url: jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full
     pool: 20
-  rabbit: { host: rabbitmq.mx-z3-core.svc, port: 5671 }
+  rabbit: { host: rabbitmq.mx-z3-core.svc, port: 5671, tls: true }
   externalSecret:
     storeRef: vault-mxip            # ClusterSecretStore backed by HashiCorp Vault
     appPath: mxip/mxtl/app          # keys: db_password, rabbit_password
@@ -24,6 +26,7 @@ mxtl:
   hpa: { enabled: true, minReplicas: 3, maxReplicas: 8, cpu: 65 }
   webhookSignerUrl: http://webhook-signer.mx-z3-core.svc:8091
   webhookTargets: {}             # client_id -> registered HTTPS URL (SSRF guard); no default target in production
+  webhookDefaultTarget: ""       # labs only
 
 webhookSigner:
   enabled: false                 # install in Z3 with mxtl
@@ -51,3 +54,5 @@ mi:
     path: mxip/mi                    # keys: rabbit_password, keystore_password, truststore_password, coord_db_password
   gatewayJwtCertSecret: mi-gateway-jwt-cert
   webhookMaxRetries: "12"
+  runAsUser: 802                 # wso2carbon in the MI image (named USER; runAsNonRoot needs the uid)
+  deploymentTomlConfigMap: ""    # optional ConfigMap (key deployment.toml) replacing the image's toml (labs)

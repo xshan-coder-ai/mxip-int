@@ -1,0 +1,26 @@
+# KIND LAB values for deploy/helm/mxip: images built by CI and loaded into kind; Secrets pre-created by
+# scripts/k8s-e2e/run.sh (production: ExternalSecrets from Vault).
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+  externalSecrets: false
+mxtl:
+  image: { repository: mxip/mxtl-ledger, tag: dev, digest: "" }
+  replicas: 1
+  resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 768Mi } }
+  db: { url: "jdbc:postgresql://pg-ledger.mx-z3-core.svc:5432/mxtl", pool: 10 }
+  rabbit: { host: rabbitmq.mx-z3-core.svc, port: 5671, tls: false }
+  hpa: { enabled: false }
+  webhookDefaultTarget: http://orbitpay-mock.mx-partners.svc:8080/orbit-pay/webhooks
+webhookSigner:
+  image: { repository: mxip/webhook-signer, tag: dev, digest: "" }
+  replicas: 1
+mi:
+  image: { repository: mxip/mi, tag: dev, digest: "" }
+  replicas: 1
+  resources: { requests: { cpu: 200m, memory: 1Gi }, limits: { memory: 1536Mi } }
+  ngbCoreBankUrl: http://ngb-mock.mx-partners.svc:8080/CoreBank/TransferService
+  ngbCoreBankInquiryUrl: http://ngb-mock.mx-partners.svc:8080/CoreBank/TransferService
+  rabbit: { host: rabbitmq.mx-z3-core.svc, port: "5671", tls: "false" }
+  webhookMaxRetries: "3"
+  deploymentTomlConfigMap: mi-toml

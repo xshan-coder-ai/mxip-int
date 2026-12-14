@@ -1,0 +1,32 @@
+# KIND LAB ONLY: GA-image dev keystores, no coordination DB, OTel off (production: integration/mi/deployment/deployment.toml).
+[server]
+hostname = "localhost"
+
+[keystore.primary]
+file_name = "repository/resources/security/wso2carbon.jks"
+password = "wso2carbon"
+alias = "wso2carbon"
+key_password = "wso2carbon"
+
+[truststore]
+file_name = "repository/resources/security/client-truststore.jks"
+password = "wso2carbon"
+
+[mediation]
+flow.statistics.enable = true
+flow.statistics.capture_all = true
+flow.statistics.collect_payloads = false
+
+[opentelemetry]
+enable = false   # no collector in the kind lab
+type = "otlp"
+url = "http://otel-collector.mx-observability.svc:4317"
+
+# RFC 9457 problem bodies: format/build application/problem+json as JSON, not XML.
+[[custom_message_formatters]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamFormatter"
+
+[[custom_message_builders]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamBuilder"
