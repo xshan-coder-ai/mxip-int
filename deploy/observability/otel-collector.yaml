@@ -21,3 +21,7 @@ service:
       receivers: [otlp]
       processors: [memory_limiter, attributes/redact, batch]
       exporters: [otlp/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug]          # Prometheus scrapes services directly; OTLP metrics are accepted, not stored

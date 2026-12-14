@@ -4,7 +4,7 @@
 name: mxip
 
 x-otel: &otel
-  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318   # base URL (OTel convention)
 
 services:
   postgres:

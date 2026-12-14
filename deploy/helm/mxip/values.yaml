@@ -4,7 +4,7 @@
 global:
   imageRegistry: registry.mx.example
   imagePullSecrets: [ { name: mx-registry } ]
-  otlpEndpoint: http://otel-collector.mx-observability.svc:4318/v1/traces
+  otlpEndpoint: http://otel-collector.mx-observability.svc:4318   # base URL; /v1/traces and /v1/metrics are appended
 
 mxtl:
   enabled: false

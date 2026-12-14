@@ -57,7 +57,7 @@ wait_for apim "curl -skf $APIM/services/Version" 600 apim
 
 log "4. Import the local Payments API variant"
 VARIANT="$OUT/payments-api"; rm -rf "$VARIANT"; cp -r "$ROOT/apim/payments-api" "$VARIANT"
-python3 - "$VARIANT/api.yaml" <<'PY'
+python3 - "$VARIANT/api.yaml" "$VARIANT/Definitions/swagger.yaml" <<'PY'
 import sys, yaml
 p = sys.argv[1]; d = yaml.safe_load(open(p))
 a = d["data"]
@@ -68,6 +68,14 @@ a["policies"] = ["Unlimited"]; a.pop("apiThrottlingPolicy", None)
 for op in a["operations"]: op["scopes"] = []
 a["scopes"] = []
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+# The OpenAPI definition also carries scopes (global and per operation, e.g. GET payments:read);
+# APIM enforces them from there, so strip them in the local variant as well.
+o = sys.argv[2]; spec = yaml.safe_load(open(o))
+spec.pop("security", None)
+for path in spec.get("paths", {}).values():
+    for op in path.values():
+        if isinstance(op, dict): op.pop("security", None)
+yaml.safe_dump(spec, open(o, "w"), sort_keys=False)
 PY
 apictl add env e2e --apim "$APIM" >/dev/null 2>&1 || true
 apictl login e2e -u admin -p admin -k
