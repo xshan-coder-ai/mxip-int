@@ -191,19 +191,19 @@ fi
 
 log "8. Import the Payments API: real scopes (payments:write/read -> mx-partner), mutualssl_mandatory, Gold cert"
 WORK="$OUT/payments-api"; cp -r "$ROOT/apim/payments-api" "$WORK"
-cp "$OUT/certs/orbit-pay-client.pem" "$OUT/orbit-pay-client.pem"
-python3 - "$ROOT/apim/payments-api/Params/api_params.yaml" "$OUT/api_params.k8s.yaml" "$OUT/orbit-pay-client.pem" <<'PY'
+# apictl ships client certificates only with a params DIRECTORY: params.yaml + certificates/<path>.
+PARAMS_DIR="$OUT/deploy-params"; mkdir -p "$PARAMS_DIR/certificates"
+cp "$OUT/certs/orbit-pay-client.pem" "$PARAMS_DIR/certificates/orbit-pay-client.pem"
+python3 - "$ROOT/apim/payments-api/Params/api_params.yaml" "$PARAMS_DIR/params.yaml" <<'PY'
 import sys, yaml
-src, dst, cert = sys.argv[1:4]
+src, dst = sys.argv[1:3]
 d = yaml.safe_load(open(src))
-envs = [e for e in d["environments"] if e["name"] == "k8s"]
-for c in envs[0]["configs"]["mutualSslCerts"]: c["path"] = cert      # absolute path for apictl
-yaml.safe_dump({"environments": envs}, open(dst, "w"), sort_keys=False)
+yaml.safe_dump({"environments": [e for e in d["environments"] if e["name"] == "k8s"]}, open(dst, "w"), sort_keys=False)
 PY
 apictl add env k8s --apim "$APIM" >/dev/null 2>&1 || true
 apictl login k8s -u admin -p admin -k
-apictl import api -f "$WORK" -e k8s --params "$OUT/api_params.k8s.yaml" --update --rotate-revision -k \
-  || apictl import api -f "$WORK" -e k8s --params "$OUT/api_params.k8s.yaml" -k
+apictl import api -f "$WORK" -e k8s --params "$PARAMS_DIR" --update --rotate-revision -k \
+  || apictl import api -f "$WORK" -e k8s --params "$PARAMS_DIR" -k
 apictl change-status api -a Publish -n PaymentsAPI -v v1 -e k8s -k || true
 apictl get apis -e k8s -k | tee "$OUT/apis.txt" | grep -q 'PaymentsAPI.*PUBLISHED'
 PUB_TOKEN=$(utoken admin admin "apim:api_view apim:client_certificates_view")
