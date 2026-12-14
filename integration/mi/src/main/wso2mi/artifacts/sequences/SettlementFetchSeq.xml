@@ -20,6 +20,7 @@
     <sortingAttribute>Name</sortingAttribute>
     <sortingOrder>Ascending</sortingOrder>
     <appendFileAttributes>true</appendFileAttributes>
+    <responseVariable>stl_listing</responseVariable>
     <overwriteBody>true</overwriteBody>
   </file.listFiles>
 
@@ -46,6 +47,7 @@
     <encoding>UTF-8</encoding>
     <enableStreaming>false</enableStreaming>
     <enableLock>false</enableLock>
+    <responseVariable>stl_marker_read</responseVariable>
     <overwriteBody>true</overwriteBody>
   </file.read>
   <property name="stl_marker" expression="//ax:text" xmlns:ax="http://ws.apache.org/commons/ns/payload"/>
@@ -58,6 +60,7 @@
     <encoding>UTF-8</encoding>
     <enableStreaming>false</enableStreaming>
     <enableLock>false</enableLock>
+    <responseVariable>stl_data_read</responseVariable>
     <overwriteBody>true</overwriteBody>
   </file.read>
 

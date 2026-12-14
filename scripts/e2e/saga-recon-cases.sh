@@ -30,7 +30,7 @@ dump() {
   echo "cpr calls: $(curl -s "$CPR/__admin/calls" | jq -c '[.calls[] | {op, permit_id, business_ref}]' | tail -c 1500)"
   echo "settlement files: $(curl -s "$MXTL/v1/settlement-files" | head -c 1500)"
   echo "--- mi (last 5 min, fee/settlement lines)"
-  (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mi) \
+  (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mi) | grep -v 'has been deployed\|Initializing' \
     | grep -iE 'permit|cpr|saga|settlement|sftp|file|connector|error|exception|caused' | grep -v non-existent | tail -80 || true
   echo "--- mxtl (last 5 min, warn/error)"
   (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mxtl) | grep -iE 'warn|error|exception' | tail -40 || true
@@ -79,6 +79,16 @@ op() {  # method path json -> status (body in /tmp/op.body)
 }
 
 # ------------------------------------------------------------------------------------------------ saga
+log "Layer probes (status + body): MXTL quote endpoints direct, then the fee API through the gateway"
+probe() { echo "--- $1"; shift; curl -sk -o /tmp/probe.body -w 'HTTP %{http_code}\n' "$@" || true; head -c 400 /tmp/probe.body; echo; }
+probe "MXTL GET live quote, none yet (expect 404)" "$MXTL/v1/quotes/live?permit_id=PROBE-$RUN" -H 'X-MX-Client-Id: probe-client'
+probe "MXTL POST quote (expect 201)" -X POST "$MXTL/v1/quotes" -H 'X-MX-Client-Id: probe-client' -H 'Content-Type: application/json' \
+  -d "{\"permit_id\":\"PROBE-$RUN\",\"cpr_quote_ref\":\"CPRQ-PROBE-$RUN\",\"amount\":\"25000.000\",\"currency\":\"IQD\",\"expires_at\":\"$(date -u -d '+20 min' +%Y-%m-%dT%H:%M:%SZ)\",\"cpr_response\":\"probe\"}"
+probe "CPR mock QuoteFee direct (expect 200)" -X POST "$CPR/cpr/fees" -H 'Content-Type: text/xml' \
+  -d '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><cpr:QuoteFee xmlns:cpr="urn:example:cpr:fees:v1"><cpr:PermitId>PROBE-X</cpr:PermitId></cpr:QuoteFee></soapenv:Body></soapenv:Envelope>'
+probe "gateway GET fee (expect 200)" "$GW/permits/v1/PROBE2-$RUN/fee" -H "Authorization: Bearer $TOKEN"
+(cd "$COMPOSE_DIR" && docker compose logs --no-color --since 2m mi) | grep -E 'permit-fee|PermitFees' | tail -5 || true
+
 log "F1: quote reused, PERMIT_FEE paid, RegisterFeePaid once -> REGISTERED"
 P="PMT-$RUN-OK"
 quote "$P"; B1="$QB"; [[ "$QS" == 200 ]] || fail "first quote $QS: $B1"
