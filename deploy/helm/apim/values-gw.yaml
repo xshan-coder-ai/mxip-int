@@ -52,6 +52,11 @@ wso2:
         # Certificate-bound access tokens (RFC 8705): the token's cnf.x5t#S256 must match the presented cert.
         [apim.oauth_config]
         enable_certificate_bound_access_token = true
+
+        # Reload the listener trust store (partner client certificates registered on APIs) every 60 s
+        # instead of the 10 min default: a new partner certificate is accepted within a minute.
+        [transport.passthru_https.listener.ssl_profile]
+        interval = 60000
   deployment:
     image:
       registry: "docker.wso2.com"

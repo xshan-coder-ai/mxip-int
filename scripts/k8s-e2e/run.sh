@@ -267,8 +267,13 @@ call() {  # expected-status, description, curl args...
   [[ "$code" == "$exp" ]]
 }
 FAILED=0
-call 202 "POST with cert + scoped bound token" "${CERT[@]}" -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$BODY" || FAILED=1
+# The gateway loads newly registered client certificates on its listener-profile reload (interval 60 s).
+for i in $(seq 1 24); do
+  call 202 "POST with cert + scoped bound token (attempt $i)" "${CERT[@]}" -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$BODY" && { FAILED=0; break; } || FAILED=1
+  grep -q '900901' "$OUT/last.body" || break      # only wait out the certificate reload, nothing else
+  sleep 10
+done
 PROBE_ID=$(jq -r .mx_txn_id "$OUT/last.body" 2>/dev/null || true)
 sleep 3
 call 200 "GET the probe payment" "${CERT[@]}" "$EDGE/payments/v1/$PROBE_ID" -H "Authorization: Bearer $TOKEN" || FAILED=1
