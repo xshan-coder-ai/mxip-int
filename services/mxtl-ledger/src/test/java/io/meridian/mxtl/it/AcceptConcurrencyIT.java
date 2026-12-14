@@ -131,8 +131,8 @@ class AcceptConcurrencyIT {
     void staleClaimCannotOverwriteAndTimeoutBecomesUnknown() {
         UUID key = UUID.randomUUID();
         String id = accept.accept("client-a", key, req("OP-D-" + key, "100"), null).mxTxnId();
-        LedgerRepository.Claim c = dispatch.claim(id, null).orElseThrow();
-        assertTrue(dispatch.claim(id, null).isEmpty(), "second consumer must not claim");
+        LedgerRepository.Claim c = dispatch.claim(id, null).claim().orElseThrow();
+        assertTrue(dispatch.claim(id, null).claim().isEmpty(), "second consumer must not claim");
         assertEquals(DispatchService.Result.APPLIED,
                 dispatch.recordOutcome(id, c.claimVersion(), DispatchOutcome.AMBIGUOUS, null, null, null));
         assertEquals(DispatchService.Result.STALE,
@@ -145,7 +145,7 @@ class AcceptConcurrencyIT {
     void notSentReturnsToReceivedAndSchedulesOneRetry() {
         UUID key = UUID.randomUUID();
         String id = accept.accept("client-a", key, req("OP-N-" + key, "100"), null).mxTxnId();
-        LedgerRepository.Claim c = dispatch.claim(id, null).orElseThrow();
+        LedgerRepository.Claim c = dispatch.claim(id, null).claim().orElseThrow();
         assertEquals(DispatchService.Result.APPLIED,
                 dispatch.recordOutcome(id, c.claimVersion(), DispatchOutcome.NOT_SENT, null, null, null));
         assertEquals("RECEIVED", jdbc.sql("SELECT state FROM mx_transaction WHERE mx_txn_id = :id")
@@ -153,7 +153,7 @@ class AcceptConcurrencyIT {
         assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'")
                 .param("id", id).query(Integer.class).single());
         // The same e2e_id is reused on the next claim (D-025): no new identity for a retry.
-        assertEquals(c.e2eId(), dispatch.claim(id, null).orElseThrow().e2eId());
+        assertEquals(c.e2eId(), dispatch.claim(id, null).claim().orElseThrow().e2eId());
     }
 
     @Test
@@ -161,7 +161,7 @@ class AcceptConcurrencyIT {
         UUID key = UUID.randomUUID();
         String id = accept.accept("client-a", key, req("OP-W-" + key, "100"), null).mxTxnId();
         assertTrue(webhooks.render(id) instanceof WebhookService.NotFound, "no webhook before a final state");
-        LedgerRepository.Claim c = dispatch.claim(id, null).orElseThrow();
+        LedgerRepository.Claim c = dispatch.claim(id, null).claim().orElseThrow();
         dispatch.recordOutcome(id, c.claimVersion(), DispatchOutcome.COMPLETED, "NGB-77", null, null);
         // Delivery row written in the same transaction as the final state, with the event's outbox id.
         String eventId = jdbc.sql("SELECT event_id FROM mx_webhook_delivery WHERE mx_txn_id = :id AND sequence = 1 AND status = 'PENDING'")

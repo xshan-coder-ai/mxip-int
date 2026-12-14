@@ -25,7 +25,8 @@ class DomainRulesTest {
     @Test
     void timeoutNeverBecomesFailureDirectly() {
         assertTrue(TxnState.SUBMITTING.canTransitionTo(TxnState.UNKNOWN));
-        assertFalse(TxnState.RECEIVED.canTransitionTo(TxnState.FAILED));
+        assertTrue(TxnState.RECEIVED.canTransitionTo(TxnState.FAILED), "CANCELLED_BEFORE_DISPATCH (CH-45 §4.3)");
+        assertFalse(TxnState.RECEIVED.canTransitionTo(TxnState.COMPLETED));
         assertTrue(TxnState.UNKNOWN.canTransitionTo(TxnState.COMPLETED));
         assertFalse(TxnState.UNKNOWN.canTransitionTo(TxnState.RECEIVED), "UNKNOWN must never be re-dispatched");
     }
@@ -33,9 +34,13 @@ class DomainRulesTest {
     @Test
     void finalStatesHaveNoExit() {
         for (TxnState s : TxnState.values()) {
-            if (s == TxnState.REJECTED || s == TxnState.FAILED || s == TxnState.REVERSED) {
+            if (s == TxnState.REJECTED || s == TxnState.REVERSED) {
                 for (TxnState t : TxnState.values()) assertFalse(s.canTransitionTo(t), s + "->" + t);
             }
+        }
+        // FAILED leaves only by a settlement break (CH-40 BREAK_FOUND_AFTER_FAILED), never to a success state.
+        for (TxnState t : TxnState.values()) {
+            assertEquals(t == TxnState.RECON_EXCEPTION, TxnState.FAILED.canTransitionTo(t), "FAILED->" + t);
         }
     }
 

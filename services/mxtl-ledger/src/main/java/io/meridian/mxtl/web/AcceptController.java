@@ -34,7 +34,9 @@ public class AcceptController {
             @NotBlank String amount,
             @NotBlank @Pattern(regexp = "^[A-Z]{3}$") String currency,
             @NotNull @Valid Creditor creditor,
-            @NotBlank @Pattern(regexp = "^(TRANSFER|PERMIT_FEE)$") String purpose) {}
+            @NotBlank @Pattern(regexp = "^(TRANSFER|PERMIT_FEE)$") String purpose,
+            // D-026: optional CS-PAY v1 field naming quote Q; present iff PERMIT_FEE (checked and stored at accept)
+            @Pattern(regexp = "^[0-9A-HJKMNP-TV-Z]{26}$") String quoteId) {}
 
     private final AcceptService accept;
     private final LedgerRepository repo;
@@ -57,7 +59,7 @@ public class AcceptController {
             return Problems.of(400, "invalid-idempotency-key", "Idempotency-Key must be a UUID", null);
         }
         PaymentRequest req = new PaymentRequest(body.opPaymentRef(), body.amount(), body.currency(),
-                body.creditor().ngbAccount(), body.purpose());
+                body.creditor().ngbAccount(), body.purpose(), body.quoteId());
         try {
             AcceptOutcome out = accept.accept(clientId, key, req, correlationId);
             ResponseEntity.BodyBuilder b = ResponseEntity.status(out.status())

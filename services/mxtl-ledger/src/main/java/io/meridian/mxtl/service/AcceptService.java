@@ -30,10 +30,12 @@ public class AcceptService {
 
     private final LedgerRepository repo;
     private final MxtlProperties props;
+    private final SagaService sagas;
 
-    public AcceptService(LedgerRepository repo, MxtlProperties props) {
+    public AcceptService(LedgerRepository repo, MxtlProperties props, SagaService sagas) {
         this.repo = repo;
         this.props = props;
+        this.sagas = sagas;
     }
 
     /** Thrown inside the transaction so it rolls back; carries nothing that is stored. */
@@ -45,17 +47,27 @@ public class AcceptService {
     public AcceptOutcome accept(String clientId, UUID key, PaymentRequest req, String correlationId) {
         repo.setLocalTimeouts(props.accept().lockTimeout(), props.accept().statementTimeout());
 
-        byte[] fp = Fingerprint.v1(API, req);
+        short fpVersion = Fingerprint.versionFor(req);
+        byte[] fp = Fingerprint.of(API, req);
         String mxTxnId = Ulid.next();
         Optional<MoneyRules.Violation> violation = MoneyRules.check(req.amount(), req.currency(), repo.currencyDecimals());
+        // Quote Q checks (D-026, TBL-CH45-03); locks the quote's saga so a concurrent accept waits, then fails.
+        Optional<String[]> quoteViolation = violation.isPresent() ? Optional.empty() : sagas.checkAccept(clientId, req);
 
         int status;
         String mediaType;
         byte[] body;
+        String problemType = null;
         if (violation.isPresent()) {
             status = 422;
             mediaType = AcceptOutcome.PROBLEM;
-            body = Json.problem(422, violation.get().problemType(), "Payment rejected", violation.get().detail(), mxTxnId);
+            problemType = violation.get().problemType();
+            body = Json.problem(422, problemType, "Payment rejected", violation.get().detail(), mxTxnId);
+        } else if (quoteViolation.isPresent()) {
+            status = 422;
+            mediaType = AcceptOutcome.PROBLEM;
+            problemType = quoteViolation.get()[0];
+            body = Json.problem(422, problemType, "Payment rejected", quoteViolation.get()[1], mxTxnId);
         } else {
             status = 202;
             mediaType = AcceptOutcome.JSON;
@@ -66,11 +78,11 @@ public class AcceptService {
             body = Json.object(m);
         }
 
-        if (!repo.insertIdempotency(clientId, key, Fingerprint.VERSION, fp, mxTxnId, status, mediaType, body)) {
+        if (!repo.insertIdempotency(clientId, key, fpVersion, fp, mxTxnId, status, mediaType, body)) {
             // The key exists and its first request committed: replay or refuse, store nothing new.
             LedgerRepository.StoredResponse stored = repo.findIdempotency(clientId, key)
                     .orElseThrow(() -> new IllegalStateException("conflict without a committed row"));
-            return switch (AcceptOutcome.onExisting(stored.fingerprint(), stored.fpVersion(), fp)) {
+            return switch (AcceptOutcome.onExisting(stored.fingerprint(), stored.fpVersion(), fp, fpVersion)) {
                 case REPLAY -> new AcceptOutcome(stored.status(), stored.mediaType(), stored.body(), stored.mxTxnId(), true);
                 case MISMATCH -> new AcceptOutcome(422, AcceptOutcome.PROBLEM,
                         Json.problem(422, "idempotency-key-reused", "Idempotency-Key reused",
@@ -80,8 +92,10 @@ public class AcceptService {
 
         if (status == 422) {
             repo.insertTransaction(mxTxnId, clientId, req, TxnState.REJECTED);
-            repo.journal(mxTxnId, "REJECTED_AT_ACCEPT", null, TxnState.REJECTED, 0,
-                    Json.objectString(Map.of("problem", violation.get().problemType())), correlationId);
+            Map<String, Object> ev = new LinkedHashMap<>();
+            ev.put("problem", problemType);
+            ev.put("quote_id", req.quoteId());            // raw, as sent; the REJECTED row never holds the quote
+            repo.journal(mxTxnId, "REJECTED_AT_ACCEPT", null, TxnState.REJECTED, 0, Json.objectString(ev), correlationId);
             return new AcceptOutcome(status, mediaType, body, mxTxnId, false);
         }
 
@@ -90,6 +104,7 @@ public class AcceptService {
         } catch (DuplicateKeyException e) {
             throw new DuplicateReferenceException();
         }
+        if (req.quoteId() != null) sagas.attachPayment(req.quoteId(), mxTxnId);   // FEE_QUOTED -> PAYMENT_PENDING, same tx
         repo.journal(mxTxnId, "ACCEPTED", null, TxnState.RECEIVED, 0, "{}", correlationId);
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("mx_txn_id", mxTxnId);

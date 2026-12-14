@@ -9,5 +9,10 @@ public record PaymentRequest(
         String amount,
         String currency,
         String creditorNgbAccount,
-        String purpose) {
+        String purpose,
+        String quoteId) {          // D-026: present if and only if purpose = PERMIT_FEE (checked at accept)
+
+    public PaymentRequest(String opPaymentRef, String amount, String currency, String creditorNgbAccount, String purpose) {
+        this(opPaymentRef, amount, currency, creditorNgbAccount, purpose, null);
+    }
 }

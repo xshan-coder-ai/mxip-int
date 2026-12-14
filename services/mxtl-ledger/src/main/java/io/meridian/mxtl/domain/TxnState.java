@@ -13,11 +13,15 @@ public enum TxnState {
     REVERSAL_PENDING, REVERSED, SETTLED, RECON_EXCEPTION;
 
     private static final Map<TxnState, Set<TxnState>> ALLOWED = Map.of(
-            RECEIVED, EnumSet.of(SUBMITTING),
+            // RECEIVED -> FAILED only as CANCELLED_BEFORE_DISPATCH of a provably unsent row (CH-13 §3, CH-45 §4.3).
+            RECEIVED, EnumSet.of(SUBMITTING, FAILED),
             // NOT_SENT (connect failure before any byte reached NGB) returns the claim to RECEIVED.
             SUBMITTING, EnumSet.of(COMPLETED, FAILED, UNKNOWN, RECEIVED),
             UNKNOWN, EnumSet.of(COMPLETED, FAILED, RECON_EXCEPTION),
             COMPLETED, EnumSet.of(SETTLED, RECON_EXCEPTION, REVERSAL_PENDING),
+            // SETTLEMENT_BREAK on a resolved row (CH-40 TBL-CH40-04): the one automatic move off it.
+            SETTLED, EnumSet.of(RECON_EXCEPTION),
+            FAILED, EnumSet.of(RECON_EXCEPTION),
             REVERSAL_PENDING, EnumSet.of(REVERSED, RECON_EXCEPTION),
             RECON_EXCEPTION, EnumSet.of(COMPLETED, FAILED, SETTLED, REVERSED));
 

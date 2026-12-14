@@ -67,12 +67,25 @@ public class LedgerRepository {
     public void insertTransaction(String mxTxnId, String clientId, PaymentRequest r, TxnState state) {
         jdbc.sql("""
                 INSERT INTO mx_transaction (mx_txn_id, e2e_id, client_id, op_payment_ref, amount, amount_text,
-                                            currency, creditor_ngb_account, purpose, state)
-                VALUES (:id, 'MXE' || :id, :c, :ref, CAST(:amt AS numeric), :amt, :cur, :acct, :p, :s)""")
+                                            currency, creditor_ngb_account, purpose, state, quote_id)
+                VALUES (:id, 'MXE' || :id, :c, :ref, CAST(:amt AS numeric), :amt, :cur, :acct, :p, :s, :q)""")
                 .param("id", mxTxnId).param("c", clientId).param("ref", r.opPaymentRef())
                 .param("amt", r.amount()).param("cur", r.currency()).param("acct", r.creditorNgbAccount())
                 .param("p", r.purpose()).param("s", state.name())
+                // A REJECTED row never holds the quote (its raw quote_id stays in the evidence, CH-45 §4.2).
+                .param("q", state == TxnState.REJECTED ? null : r.quoteId())
                 .update();
+    }
+
+    /** A fee-saga refund (D-CH45-2): a new transaction linked by refund_of, created before dispatch. */
+    public void insertRefund(String mxTxnId, String clientId, String opPaymentRef, String amountText, String currency,
+                             String creditor, String refundOf) {
+        jdbc.sql("""
+                INSERT INTO mx_transaction (mx_txn_id, e2e_id, client_id, op_payment_ref, amount, amount_text,
+                                            currency, creditor_ngb_account, purpose, state, refund_of)
+                VALUES (:id, 'MXE' || :id, :c, :ref, CAST(:amt AS numeric), :amt, :cur, :acct, 'REFUND', 'RECEIVED', :of)""")
+                .param("id", mxTxnId).param("c", clientId).param("ref", opPaymentRef).param("amt", amountText)
+                .param("cur", currency).param("acct", creditor).param("of", refundOf).update();
     }
 
     public Optional<String> findActiveByReference(String clientId, String opPaymentRef) {
@@ -168,18 +181,25 @@ public class LedgerRepository {
     }
 
     public record TxnView(String mxTxnId, String clientId, String opPaymentRef, String amount, String currency,
-                          String purpose, TxnState state, String ngbRef, String createdAt, String updatedAt) {}
+                          String purpose, TxnState state, String ngbRef, String createdAt, String updatedAt,
+                          String statusBeforeException) {
+        /** Partner status; RECON_EXCEPTION keeps the status the partner already had (CH-06 §7C). */
+        public String partnerStatus() {
+            return state == TxnState.RECON_EXCEPTION && statusBeforeException != null
+                    ? statusBeforeException : state.partnerStatus();
+        }
+    }
 
     public Optional<TxnView> find(String mxTxnId) {
         return jdbc.sql("""
                 SELECT mx_txn_id, client_id, op_payment_ref, amount_text, currency, purpose, state, ngb_ref,
                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), status_before_exception
                   FROM mx_transaction WHERE mx_txn_id = :id""")
                 .param("id", mxTxnId)
                 .query((rs, i) -> new TxnView(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getString(5), rs.getString(6), TxnState.valueOf(rs.getString(7)), rs.getString(8),
-                        rs.getString(9), rs.getString(10)))
+                        rs.getString(9), rs.getString(10), rs.getString(11)))
                 .optional();
     }
 
@@ -190,7 +210,10 @@ public class LedgerRepository {
     public Optional<Claim> claim(String mxTxnId) {
         return jdbc.sql("""
                 UPDATE mx_transaction SET state = 'SUBMITTING', claim_version = claim_version + 1, updated_at = now()
-                 WHERE mx_txn_id = :id AND state = 'RECEIVED'
+                 WHERE mx_txn_id = :id AND state = 'RECEIVED' AND flagged IS NULL
+                   -- S5 (CH-13 §4 rule 7): a fee payment is never dispatched with an expired quote
+                   AND (quote_id IS NULL OR EXISTS (SELECT 1 FROM mx_quote q
+                                                     WHERE q.quote_id = mx_transaction.quote_id AND q.expires_at > now()))
                 RETURNING mx_txn_id, claim_version, e2e_id, amount_text, currency, creditor_ngb_account""")
                 .param("id", mxTxnId)
                 .query((rs, i) -> new Claim(rs.getString(1), rs.getInt(2), rs.getString(3), rs.getString(4),
@@ -204,6 +227,11 @@ public class LedgerRepository {
         return jdbc.sql("""
                 UPDATE mx_transaction
                    SET state = :to, ngb_ref = COALESCE(:ref, ngb_ref), updated_at = now(),
+                       completed_at = CASE WHEN :to = 'COMPLETED' THEN now() ELSE completed_at END,
+                       status_before_exception = CASE WHEN :to = 'RECON_EXCEPTION' THEN
+                           CASE state WHEN 'COMPLETED' THEN 'COMPLETED' WHEN 'SETTLED' THEN 'COMPLETED'
+                                      WHEN 'FAILED' THEN 'FAILED' ELSE 'PENDING' END
+                           ELSE status_before_exception END,
                        unknown_since   = CASE WHEN :to = 'UNKNOWN' THEN COALESCE(unknown_since, now()) ELSE unknown_since END,
                        next_inquiry_at = CASE WHEN :to = 'UNKNOWN' THEN now() + CAST(:nxt AS interval) ELSE NULL END,
                        inquiry_lease_until = NULL
@@ -312,5 +340,72 @@ public class LedgerRepository {
                   SELECT ctid FROM mx_idempotency WHERE created_at < now() - CAST(:r AS interval) LIMIT :n)""")
                 .param("r", retention.toMillis() + " milliseconds").param("n", batch)
                 .update();
+    }
+
+    // ---- shared by dispatch, inquiry, saga and reconciliation ----
+
+    /** Partner-visible COMPLETED/FAILED: payment.final event and webhook delivery in the caller's transaction. */
+    public void emitPaymentFinal(String mxTxnId, TxnState target) {
+        if (target != TxnState.COMPLETED && target != TxnState.FAILED) return;
+        long outboxId = outbox(mxTxnId, "payment.final",
+                io.meridian.mxtl.domain.Json.objectString(java.util.Map.of("mx_txn_id", mxTxnId, "state", target.name())));
+        upsertWebhookDelivery(mxTxnId, "evt-" + outboxId);
+    }
+
+    public record TxnRow(String mxTxnId, String e2eId, String clientId, TxnState state, int claimVersion, String ngbRef,
+                         java.math.BigDecimal amount, String amountText, String currency, String creditor,
+                         String purpose, String flagged, String quoteId, String refundOf) {}
+
+    private static final String TXN_COLS = """
+            mx_txn_id, e2e_id, client_id, state, claim_version, ngb_ref, amount, amount_text, currency,
+            creditor_ngb_account, purpose, flagged, quote_id, refund_of""";
+
+    private static TxnRow txn(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new TxnRow(rs.getString(1), rs.getString(2), rs.getString(3), TxnState.valueOf(rs.getString(4)),
+                rs.getInt(5), rs.getString(6), rs.getBigDecimal(7), rs.getString(8), rs.getString(9), rs.getString(10),
+                rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14));
+    }
+
+    public Optional<TxnRow> lockTxn(String mxTxnId) {
+        return jdbc.sql("SELECT " + TXN_COLS + " FROM mx_transaction WHERE mx_txn_id = :id FOR UPDATE")
+                .param("id", mxTxnId).query((rs, i) -> txn(rs)).optional();
+    }
+
+    public Optional<TxnRow> lockTxnByE2e(String e2eId) {
+        return jdbc.sql("SELECT " + TXN_COLS + " FROM mx_transaction WHERE e2e_id = :e FOR UPDATE")
+                .param("e", e2eId).query((rs, i) -> txn(rs)).optional();
+    }
+
+    /** CANCELLED_BEFORE_DISPATCH (CH-13 §3 step 2): lawful under I1 only for a provably unsent, unflagged row. */
+    public boolean cancelReceived(String mxTxnId) {
+        return jdbc.sql("""
+                UPDATE mx_transaction SET state = 'FAILED', updated_at = now()
+                 WHERE mx_txn_id = :id AND state = 'RECEIVED' AND flagged IS NULL AND posted_hint_at IS NULL""")
+                .param("id", mxTxnId).update() == 1;
+    }
+
+    public void flag(String mxTxnId, String flag) {
+        jdbc.sql("UPDATE mx_transaction SET flagged = coalesce(flagged, :f), posted_hint_at = coalesce(posted_hint_at, now()), updated_at = now() WHERE mx_txn_id = :id")
+                .param("f", flag).param("id", mxTxnId).update();
+    }
+
+    public void setPostedHint(String mxTxnId) {
+        jdbc.sql("UPDATE mx_transaction SET posted_hint_at = coalesce(posted_hint_at, now()) WHERE mx_txn_id = :id")
+                .param("id", mxTxnId).update();
+    }
+
+    public boolean hasLiveRefund(String mxTxnId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM mx_transaction WHERE refund_of = :id AND state <> 'FAILED')")
+                .param("id", mxTxnId).query(Boolean.class).single();
+    }
+
+    public int countFailedRefunds(String mxTxnId) {
+        return jdbc.sql("SELECT count(*) FROM mx_transaction WHERE refund_of = :id AND state = 'FAILED'")
+                .param("id", mxTxnId).query(Integer.class).single();
+    }
+
+    public int currencyExponent(String currency) {
+        return jdbc.sql("SELECT iso_minor_units FROM mx_currency WHERE code = :c").param("c", currency)
+                .query(Integer.class).optional().orElse(-1);
     }
 }

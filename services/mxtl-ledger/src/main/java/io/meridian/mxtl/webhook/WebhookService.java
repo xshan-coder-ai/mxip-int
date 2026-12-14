@@ -55,10 +55,10 @@ public class WebhookService {
         m.put("type", "payment.status");
         m.put("mx_txn_id", t.mxTxnId());
         m.put("op_payment_ref", t.opPaymentRef());
-        m.put("status", t.state().partnerStatus());
+        m.put("status", t.partnerStatus());
         m.put("amount", t.amount());
         m.put("currency", t.currency());
-        m.put("ngb_ref", "COMPLETED".equals(t.state().partnerStatus()) ? t.ngbRef() : null);
+        m.put("ngb_ref", "COMPLETED".equals(t.partnerStatus()) ? t.ngbRef() : null);
         m.put("occurred_at", t.updatedAt());
         byte[] body = Json.object(m);
         long ts = Instant.now().getEpochSecond();

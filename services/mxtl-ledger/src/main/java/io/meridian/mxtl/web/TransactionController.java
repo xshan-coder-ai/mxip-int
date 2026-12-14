@@ -45,11 +45,11 @@ public class TransactionController {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("mx_txn_id", t.mxTxnId());
                     m.put("op_payment_ref", t.opPaymentRef());
-                    m.put("status", t.state().partnerStatus());
+                    m.put("status", t.partnerStatus());
                     m.put("amount", t.amount());
                     m.put("currency", t.currency());
                     m.put("purpose", t.purpose());
-                    m.put("ngb_ref", t.state().partnerStatus().equals("COMPLETED") ? t.ngbRef() : null);
+                    m.put("ngb_ref", t.partnerStatus().equals("COMPLETED") ? t.ngbRef() : null);
                     m.put("created_at", t.createdAt());
                     m.put("updated_at", t.updatedAt());
                     return json(200, Json.object(m));
@@ -60,7 +60,12 @@ public class TransactionController {
     @PostMapping("/transactions/{id}/claim")
     public ResponseEntity<byte[]> claim(@PathVariable String id,
                                         @RequestHeader(name = "X-Correlation-ID", required = false) String corr) {
-        return dispatch.claim(id, corr)
+        DispatchService.ClaimResult result = dispatch.claim(id, corr);
+        if (result.quoteExpired()) {
+            // Cancelled in the claim's transaction (CANCELLED_BEFORE_DISPATCH, QUOTE_EXPIRED); MI acks, no send.
+            return Problems.of(409, "quote-expired", "the fee quote expired before dispatch", id);
+        }
+        return result.claim()
                 .map(c -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("mx_txn_id", c.mxTxnId());

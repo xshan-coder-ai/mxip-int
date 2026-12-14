@@ -24,11 +24,13 @@ public class InquiryService {
     private final LedgerRepository repo;
     private final DispatchService dispatch;
     private final MxtlProperties props;
+    private final SagaService sagas;
 
-    public InquiryService(LedgerRepository repo, DispatchService dispatch, MxtlProperties props) {
+    public InquiryService(LedgerRepository repo, DispatchService dispatch, MxtlProperties props, SagaService sagas) {
         this.repo = repo;
         this.dispatch = dispatch;
         this.props = props;
+        this.sagas = sagas;
     }
 
     @Transactional
@@ -69,6 +71,7 @@ public class InquiryService {
         String evidence = Json.objectString(ev);
         repo.journal(mxTxnId, "INQUIRY_RESOLVED", TxnState.UNKNOWN, target, claimVersion, evidence, correlationId);
         dispatch.emitIfPartnerVisible(mxTxnId, target);
+        sagas.onPaymentState(mxTxnId, target);
         return target;
     }
 

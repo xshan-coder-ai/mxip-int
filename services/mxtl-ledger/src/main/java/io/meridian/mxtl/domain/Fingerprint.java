@@ -11,12 +11,31 @@ import java.security.NoSuchAlgorithmException;
  */
 public final class Fingerprint {
     public static final short VERSION = 1;
+    /** fp2 (D-026): fp1's fields plus quote_id after purpose; used for requests that carry a quote_id. */
+    public static final short VERSION_QUOTE = 2;
 
     private Fingerprint() {}
 
+    /** The version a request is fingerprinted with: fp2 only when it names a quote, so fp1 rows stay comparable. */
+    public static short versionFor(PaymentRequest r) {
+        return r.quoteId() == null ? VERSION : VERSION_QUOTE;
+    }
+
+    public static byte[] of(String api, PaymentRequest r) {
+        return versionFor(r) == VERSION ? v1(api, r) : v2(api, r);
+    }
+
+    public static byte[] v2(String api, PaymentRequest r) {
+        return digest(new String[] {"fp2", api, r.opPaymentRef(), r.amount(), r.currency(),
+                r.creditorNgbAccount(), r.purpose(), r.quoteId()});
+    }
+
     public static byte[] v1(String api, PaymentRequest r) {
-        String[] fields = {"fp1", api, r.opPaymentRef(), r.amount(), r.currency(),
-                r.creditorNgbAccount(), r.purpose()};
+        return digest(new String[] {"fp1", api, r.opPaymentRef(), r.amount(), r.currency(),
+                r.creditorNgbAccount(), r.purpose()});
+    }
+
+    private static byte[] digest(String[] fields) {
         StringBuilder sb = new StringBuilder();
         for (String v : fields) {
             if (v == null) {

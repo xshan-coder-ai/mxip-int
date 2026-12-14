@@ -21,18 +21,26 @@ public class DispatchService {
 
     private final LedgerRepository repo;
     private final MxtlProperties props;
+    private final SagaService sagas;
 
-    public DispatchService(LedgerRepository repo, MxtlProperties props) {
+    public DispatchService(LedgerRepository repo, MxtlProperties props, SagaService sagas) {
         this.repo = repo;
         this.props = props;
+        this.sagas = sagas;
     }
 
+    /** claim is empty when refused; quoteExpired then says whether the refusal was an expired quote (409 quote-expired). */
+    public record ClaimResult(Optional<LedgerRepository.Claim> claim, boolean quoteExpired) {}
+
     @Transactional
-    public Optional<LedgerRepository.Claim> claim(String mxTxnId, String correlationId) {
+    public ClaimResult claim(String mxTxnId, String correlationId) {
         Optional<LedgerRepository.Claim> claim = repo.claim(mxTxnId);
         claim.ifPresent(c -> repo.journal(mxTxnId, "ATTEMPT_STARTED", TxnState.RECEIVED, TxnState.SUBMITTING,
                 c.claimVersion(), Json.objectString(Map.of("e2e_id", c.e2eId())), correlationId));
-        return claim;
+        if (claim.isPresent()) return new ClaimResult(claim, false);
+        // The claim's compare-and-set refuses an expired quote (S5); the same transaction cancels a provably
+        // unsent row (CH-45 §4.3). Other payments are untouched (D-021 fence and re-drive as before).
+        return new ClaimResult(claim, sagas.expireBeforeDispatch(mxTxnId));
     }
 
     public enum Result { APPLIED, STALE, EVIDENCE_REQUIRED }
@@ -60,6 +68,7 @@ public class DispatchService {
             scheduleRetry(mxTxnId, correlationId);
         }
         emitIfPartnerVisible(mxTxnId, target);
+        sagas.onPaymentState(mxTxnId, target);          // S7: the saga moves in the payment's transaction
         return Result.APPLIED;
     }
 
@@ -83,12 +92,6 @@ public class DispatchService {
     }
 
     void emitIfPartnerVisible(String mxTxnId, TxnState target) {
-        if (target == TxnState.COMPLETED || target == TxnState.FAILED) {
-            Map<String, Object> event = new LinkedHashMap<>();
-            event.put("mx_txn_id", mxTxnId);
-            event.put("state", target.name());
-            long outboxId = repo.outbox(mxTxnId, "payment.final", Json.objectString(event));
-            repo.upsertWebhookDelivery(mxTxnId, "evt-" + outboxId);   // same transaction as the state change
-        }
+        repo.emitPaymentFinal(mxTxnId, target);          // payment.final + webhook delivery, same transaction
     }
 }

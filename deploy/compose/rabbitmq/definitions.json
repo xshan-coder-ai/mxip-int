@@ -39,7 +39,7 @@
       "vhost": "mx",
       "configure": "^$",
       "write": "^mx\\.(retry|error|webhook-error)$",
-      "read": "^(ngb-dispatch|webhook-dispatch|webhook-error)$"
+      "read": "^(ngb-dispatch|webhook-dispatch|webhook-error|cpr-step)$"
     },
     {
       "user": "mx-admin",
@@ -160,6 +160,16 @@
       "arguments": {
         "x-queue-type": "quorum"
       }
+    },
+    {
+      "name": "cpr-step",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "mx.error"
+      }
     }
   ],
   "bindings": [
@@ -225,6 +235,14 @@
       "destination": "webhook-error",
       "destination_type": "queue",
       "routing_key": "webhook-error",
+      "arguments": {}
+    },
+    {
+      "source": "mx.payment",
+      "vhost": "mx",
+      "destination": "cpr-step",
+      "destination_type": "queue",
+      "routing_key": "saga.cpr_step",
       "arguments": {}
     }
   ],

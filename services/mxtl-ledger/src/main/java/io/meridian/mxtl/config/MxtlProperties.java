@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "mxtl")
 public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outbox, Inquiry inquiry, Redrive redrive,
-                             Dispatch dispatch, Webhooks webhooks) {
+                             Dispatch dispatch, Webhooks webhooks, Saga saga, Recon recon) {
 
     public record Accept(Duration lockTimeout, Duration statementTimeout) {}
 
@@ -25,4 +25,23 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
                            java.util.Map<String, String> targets) {}
 
     public record Redrive(Duration receivedOlderThan, Duration submittingDeadline) {}
+
+    /**
+     * Fee saga (CH-45). quoteValidity: CPR's expiry when absent; quoteSkew subtracted from it (60 s).
+     * stepEventDeadline: a DUE step without an attempt is re-driven after it; attemptDeadline: an OPEN attempt
+     * becomes CPR_UNKNOWN after it (60 s); reviewAfter: MANUAL_REVIEW at this step clock (60 min).
+     * lateRegistration: CPR offers the late-registration operation (Q-066 (6)); else MANUAL_REVIEW.
+     * listedRefusalCodes: CPR refusals that are definitive (Q-069): empty in production until CPR writes them.
+     * refundCreditorAccount: test profiles only (the debited account is Q-050); empty = guard fails.
+     */
+    public record Saga(Duration quoteValidity, Duration quoteSkew, Duration stepEventDeadline, Duration attemptDeadline,
+                       Duration reviewAfter, Duration timerInterval, boolean lateRegistration,
+                       java.util.List<String> listedRefusalCodes, String refundCreditorAccount) {}
+
+    /**
+     * Reconciliation (CH-40). missingToleranceDays: business days a COMPLETED row may be missing before it opens
+     * RECON_EXCEPTION (2); debitAccount: the account NGB debits (Q-050), empty = not compared (test profiles).
+     */
+    public record Recon(Duration interval, int missingToleranceDays, String debitAccount, String sender,
+                        java.util.List<String> versions) {}
 }

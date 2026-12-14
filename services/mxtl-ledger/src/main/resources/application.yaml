@@ -55,6 +55,22 @@ mxtl:
     targets: {}
   dispatch:
     max-not-sent-retries: 120 # ~10 min at the 5 s retry TTL; then the D-021 re-drive takes over
+  saga:
+    quote-validity: 30m          # CPR's expiry when it gives none (fictional, CH-45 TBL-CH45-02)
+    quote-skew: 60s
+    step-event-deadline: 2m      # DUE step not attempted by then: re-driven at its current step_version
+    attempt-deadline: 60s        # OPEN attempt past it: CPR_UNKNOWN (TBL-CH38-13; 20 + 20 + 20 s)
+    review-after: 60m            # step clock since PAID -> MANUAL_REVIEW (CH-13 §7)
+    timer-interval: 15s
+    late-registration: ${MXTL_SAGA_LATE_REGISTRATION:false}      # Q-066 (6): off until CPR confirms the operation
+    listed-refusal-codes: ${MXTL_SAGA_LISTED_REFUSALS:}          # Q-069: none listed until CPR writes them
+    refund-creditor-account: ${MXTL_SAGA_REFUND_CREDITOR:}       # test profiles only; Q-050 blocks go-live
+  recon:
+    interval: 30s
+    missing-tolerance-days: ${MXTL_RECON_MISSING_TOLERANCE_DAYS:2}
+    debit-account: ${MXTL_RECON_DEBIT_ACCOUNT:}                  # Q-050; empty only in test profiles
+    sender: NGB
+    versions: ["1.0"]
   redrive:
     received-older-than: 15m  # D-021 re-drive of RECEIVED payments whose trigger was lost
     submitting-deadline: 2m   # > NGB endpoint timeout + outcome call; past it SUBMITTING -> UNKNOWN
