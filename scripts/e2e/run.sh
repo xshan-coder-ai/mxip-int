@@ -81,7 +81,13 @@ apictl add env e2e --apim "$APIM" >/dev/null 2>&1 || true
 apictl login e2e -u admin -p admin -k
 apictl import api -f "$VARIANT" -e e2e --params "$ROOT/apim/payments-api/Params/api_params.yaml" --update --rotate-revision -k \
   || apictl import api -f "$VARIANT" -e e2e --params "$ROOT/apim/payments-api/Params/api_params.yaml" -k
-apictl change-status api -a Publish -n PaymentsAPI -v v1 -e e2e -k || true   # already PUBLISHED is fine
+# The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
+for _ in $(seq 1 24); do
+  out=$(apictl change-status api -a Publish -n PaymentsAPI -v v1 -e e2e -k 2>&1) && break
+  grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
+  sleep 5
+done
+echo "$out" | tail -2   # already PUBLISHED is fine
 
 log "5. DevPortal app, subscription, token"
 DCR=$(curl -sk -u "$ADMIN" -H 'Content-Type: application/json' -X POST "$APIM/client-registration/v0.17/register" \

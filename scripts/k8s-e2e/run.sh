@@ -204,7 +204,13 @@ apictl add env k8s --apim "$APIM" >/dev/null 2>&1 || true
 apictl login k8s -u admin -p admin -k
 apictl import api -f "$WORK" -e k8s --params "$PARAMS_DIR" --update --rotate-revision -k \
   || apictl import api -f "$WORK" -e k8s --params "$PARAMS_DIR" -k
-apictl change-status api -a Publish -n PaymentsAPI -v v1 -e k8s -k || true
+# The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
+for _ in $(seq 1 24); do
+  out=$(apictl change-status api -a Publish -n PaymentsAPI -v v1 -e k8s -k 2>&1) && break
+  grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
+  sleep 5
+done
+echo "$out" | tail -2
 apictl get apis -e k8s -k | tee "$OUT/apis.txt" | grep -q 'PaymentsAPI.*PUBLISHED'
 PUB_TOKEN=$(utoken admin admin "apim:api_view apim:client_certificates_view")
 PUB="$APIM/api/am/publisher/v4"
