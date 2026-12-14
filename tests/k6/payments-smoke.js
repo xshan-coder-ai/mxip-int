@@ -63,6 +63,9 @@ export default function () {
   for (let i = 0; i < 20 && status === 'PENDING'; i++) {
     sleep(1);
     const g = http.get(`${BASE}/${id}`, { headers: { Authorization: `Bearer ${__ENV.TOKEN}` } });
+    if (g.status !== 200 && i === 0 && __ITER === 0 && __VU === 1) {
+      console.error(`first status read failed: HTTP ${g.status} ${String(g.body).slice(0, 400)}`);
+    }
     status = g.status === 200 ? g.json('status') : status;
   }
   check(status, { 'payment reaches COMPLETED': (s) => s === 'COMPLETED' });

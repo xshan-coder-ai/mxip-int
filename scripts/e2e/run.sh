@@ -111,6 +111,9 @@ probe "MI direct, no JWT (expect 401, empty body)" -X POST http://localhost:8290
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$BODY"
 probe "gateway POST (expect 202)" -X POST "$GW/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "${BODY/PROBE-REF-1/PROBE-REF-2}"
+PROBE_ID=$(jq -r .mx_txn_id /tmp/probe.body 2>/dev/null || true)
+sleep 3
+probe "gateway GET of the probe payment (expect 200)" "$GW/payments/v1/$PROBE_ID" -H "Authorization: Bearer $TOKEN"
 probe "gateway POST without trailing slash" -X POST "$GW/payments/v1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "${BODY/PROBE-REF-1/PROBE-REF-3}"
 
