@@ -40,12 +40,9 @@ if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
 fi
 kubectl cluster-info >/dev/null
 
-log "1. Images (APIM GA + PostgreSQL driver for the ACP), load into kind"
-for img in wso2/wso2am-acp:4.7.0 wso2/wso2am-tm:4.7.0 wso2/wso2am-universal-gw:4.7.0 \
-           postgres:18-alpine rabbitmq:4-management-alpine python:3.13-alpine \
-           nginxinc/nginx-unprivileged:1.29-alpine curlimages/curl:8.17.0; do
-  docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null
-done
+log "1. Images: ACP = GA + PostgreSQL driver; locally built images imported into the kind node"
+# Public images (TM, gateway, postgres, rabbitmq, python, nginx, curl) are pulled by the node itself.
+docker image inspect "$ACP_BASE" >/dev/null 2>&1 || docker pull -q "$ACP_BASE" >/dev/null
 ACP_HOME="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$ACP_BASE" | sed -n 's/^WSO2_SERVER_HOME=//p')"
 [[ -n "$ACP_HOME" ]] || { echo "WSO2_SERVER_HOME not set in $ACP_BASE" >&2; exit 1; }
 JAR="$ROOT/integration/build/lib/postgresql-$PG_JAR_VERSION.jar"
@@ -54,11 +51,16 @@ JAR="$ROOT/integration/build/lib/postgresql-$PG_JAR_VERSION.jar"
 mkdir -p "$OUT/acp-image"; cp "$JAR" "$OUT/acp-image/postgresql.jar"
 docker build -q -t mxip/wso2am-acp:4.7.0-pg -f "$K8S/apim-acp.Dockerfile" \
   --build-arg BASE="$ACP_BASE" --build-arg APIM_HOME="$ACP_HOME" "$OUT/acp-image" >/dev/null
-kind load docker-image --name "$CLUSTER" \
-  mxip/wso2am-acp:4.7.0-pg wso2/wso2am-tm:4.7.0 wso2/wso2am-universal-gw:4.7.0 \
-  mxip/mxtl-ledger:dev mxip/mxtl-migrations:dev mxip/mi:dev mxip/webhook-signer:dev \
-  postgres:18-alpine rabbitmq:4-management-alpine python:3.13-alpine \
-  nginxinc/nginx-unprivileged:1.29-alpine curlimages/curl:8.17.0
+# Not `kind load docker-image`: it imports --all-platforms, which fails for images whose other-platform
+# content is absent locally (containerd image store). Import the host platform only.
+kload() {
+  local i; for i in "$@"; do
+    docker save "$i" | docker exec -i "$CLUSTER-control-plane" ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs - >/dev/null \
+      || { echo "image import failed: $i" >&2; return 1; }
+    echo "imported $i"
+  done
+}
+kload mxip/wso2am-acp:4.7.0-pg mxip/mxtl-ledger:dev mxip/mxtl-migrations:dev mxip/mi:dev mxip/webhook-signer:dev
 
 log "2. Namespaces, NetworkPolicies first (everything below starts under default-deny)"
 kubectl apply -f "$K8S/namespaces.yaml"
