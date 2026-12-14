@@ -50,3 +50,12 @@ path (`deploy/compose/toxiproxy`, API on :8474); see `scripts/e2e/fault-cases.sh
 - Logs and spans carry `mx_txn_id`, `e2e_id`, `correlation_id`, never request or response bodies.
 - Migrations are expand-only (add, backfill, then remove in a later release).
 - A new partner-facing error needs a problem type, a row in ARCHITECTURE §4.1 and a stored/not-stored decision.
+
+## Kubernetes e2e (M4)
+
+`scripts/k8s-e2e/run.sh` creates a kind cluster (`tests/k8s/kind-config.yaml`), applies the zone
+NetworkPolicies first, installs the official APIM Pattern 3 charts with `deploy/helm/apim/values-*.yaml` plus
+the `tests/k8s/values-*.kind.yaml` overlays, the mxip chart, and the Z1 edge, then imports the Payments API
+(params env `k8s`), creates the `orbitpay` partner (role `mx-partner`), and runs the probes, negative tests and
+k6. Needs docker, kind, kubectl, helm, apictl, jq, openssl, PyYAML, about 7 GB RAM, and the images from
+`docker compose build mxtl mi webhook-signer` plus `mxip/mxtl-migrations:dev`. Output and dev-only certs go to `.k8s-e2e/`.
