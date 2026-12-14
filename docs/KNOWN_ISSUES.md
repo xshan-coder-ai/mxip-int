@@ -38,49 +38,54 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
-## M4 APIM on Kubernetes (2026-12-14, in progress)
+## M4 APIM on Kubernetes (2026-12-14, done)
 
-Built: Pattern 3 values for the official `wso2/helm-apim` charts (`deploy/helm/apim/`, tags `*-4.7.0-5`:
-ACP on PostgreSQL in Z3, TM in Z2, Universal Gateway in Z1), backend JWT (base64url), header-based partner
-mTLS behind a Z1 edge (`x-wso2-client-certificate`, always overwritten), certificate-bound tokens (ACP
-`[oauth.mutualtls]`, gateway `enable_certificate_bound_access_token`), Z1 NetworkPolicies and APIM rules in
-Z2/Z3, `mutualssl_mandatory` on the Payments API, params env `k8s`, kind lab (`tests/k8s/`), and
-`scripts/k8s-e2e/run.sh` + the `k8s-e2e` CI job (smoke over mTLS, NEG-1 no cert 401, NEG-1b forged header 401,
-NEG-2 no scope 403, NEG-2b foreign CA rejected at the edge, NEG-3 Z1 -> ledger blocked with a Z2 positive control).
+Pattern 3 on the official `wso2/helm-apim` charts (`deploy/helm/apim/`, tags `*-4.7.0-5`: ACP on PostgreSQL in
+Z3, TM in Z2, Universal Gateway in Z1), backend JWT (base64url), header-based partner mTLS behind a Z1 edge,
+certificate-bound tokens, zone NetworkPolicies, the Payments API with its real scopes and `mutualssl_mandatory`,
+and the `k8s-e2e` job (`tests/k8s/`, `scripts/k8s-e2e/run.sh`).
 
-**Verified in CI (runs 49288525341, 49294859844, before the stop below):** kind 0.30 (kindnet) cluster; images
-imported; the production NetworkPolicies plus `tests/k8s/network-policies-lab.yaml` applied before any
-workload; secrets/config generated; pg-ledger, pg-apim (APIM schemas loaded), RabbitMQ and the partner mocks
-ready; `mxip-core` installed under default-deny: Flyway migration Job completed, MXTL and the signer ready.
-
-**Not verified yet:** MI start with the chart fix (e30658b), the APIM chart installs, API import with real
-scopes and the client certificate, the cnf-bound token, k6 over mTLS and the negative tests. **Blocker:**
-GitHub Actions stopped starting jobs on this private repo at run 49298442206 ("recent account payments have
-failed or your spending limit needs to be increased"). Docker Hub is not reachable from the agent workspace,
-so the lab cannot run there either.
+**Verified: run 49338829776 (7728af6), all 7 jobs green** (ledger, MI, contracts, Helm, compose e2e, k8s-e2e, images):
+- All workloads start under the production NetworkPolicies (applied first); the only lab rule is MI -> partner mocks.
+- Partner `orbitpay` (role `mx-partner`) gets a token through the edge with its certificate: scopes
+  `payments:write payments:read`, `cnf.x5t#S256` equal to the certificate thumbprint.
+- POST 202 -> GET 200 `COMPLETED` through edge -> gateway -> MI (HTTPS 8253, hostname-verified lab-CA certificate;
+  8290 is admitted by no policy) -> MXTL -> NGB mock.
+- Negatives: NEG-1 no client cert 401; NEG-1b forged `x-wso2-client-certificate` header 401 (edge overwrites it);
+  NEG-2 POST without `payments:write` 403; NEG-2c GET without `payments:read` 403; NEG-2b foreign-CA cert 400 at the
+  edge; NEG-3/3b/3c Z1 pods (gateway, edge, unlabelled identity) -> ledger blocked, Z2 `app=mi` control 200.
+- k6 over mTLS with the bound token: 350/350 checks, p99 260 ms; 51 signed webhooks verified at the partner mock.
 
 ### Defects found in M4
-18. `kind load docker-image` imports `--all-platforms` and fails on the runner's containerd image store; the
-    script imports the host platform with `ctr` and lets the node pull public images.
-19. Keystore Secret too large for `kubectl apply`'s last-applied annotation: server-side apply.
-20. Keystore/dbscript extraction ran as the image user (cannot write the host dir): run as root.
-21. **Production policy defect:** default-deny in Z3 blocked the Flyway migration Job's egress (no policy for
-    `app: mxtl-migrate`); added `mxtl-migrate-egress`. Verified: the Job now completes under policy.
-22. **Production chart defect:** `containerSecurity` rendered `readOnlyRootFilesystem: true` even for
-    `readOnly: false` (Helm `default` treats false as empty), so MI crashed at start (`ConfigParserException:
-    Error while creating new directory .../backup/conf`). Fixed with `hasKey`/`ternary`.
-23. MI runs as uid 10802 in `wso2/wso2mi:4.6.0`, not 802; `mi.runAsUser` default corrected, lab reads it from the image.
-24. **Production policy defect:** Z2 `mi-ingress` admitted gateway pods by `app.kubernetes.io/component:
-    universal-gateway`, a label the official chart does not set (it sets `product: apim`, `deployment: …`); the
-    gateway would have been blocked from MI. Now `product: apim` from `mx-z1-dmz`.
-25. The chart required External Secrets CRDs; `global.externalSecrets=false` lets labs pre-create Secrets.
+18. `kind load docker-image` imports `--all-platforms` and fails on the runner's containerd store: host-platform `ctr` import.
+19. Keystore Secret exceeds the last-applied annotation: server-side apply.
+20. Keystore/dbscript extraction ran as the image user: run as root.
+21. **Production policy:** Z3 default-deny blocked the Flyway migration Job: `mxtl-migrate-egress` added.
+22. **Production chart:** `readOnly: false` rendered `readOnlyRootFilesystem: true` (Helm `default` on false): MI crashed.
+23. MI runs as uid 10802 (`wso2/wso2mi:4.6.0`); chart default corrected, group left to the image.
+24. **Production policy:** Z2 `mi-ingress` selected gateways by a label the official chart does not set: now `product: apim`.
+25. The chart required External Secrets CRDs: `global.externalSecrets=false` for labs.
+26. **Production params:** `mutualSslCerts` entries need `keyType` (APIM 4.7 import NPE), and apictl ships certificates only
+    with a params *directory* (`params.yaml` + `certificates/<keyType>/<file>`); `path` is the file name.
+27. APIM 4.7 import writes `Client-certificates/{PRODUCTION,SANDBOX}/client_certificates.json` and fails if the SANDBOX
+    folder is absent: the import ships both folders.
+28. The Key Manager reads the token-request certificate header as bare Base64 (no URL-decoding), the gateway as
+    URL-encoded PEM: the edge sends each its format (njs on `/oauth2/token`).
+29. **Production values:** the gateway reloads registered partner certificates every 10 min by default; set to 60 s.
+30. Gateways validate Resident-KM JWTs via a JWKS URL built from the control plane's public hostname (unresolvable
+    in-cluster): lab sets the Resident KM to `PEM` validation (URL-encoded value, the KM listener URL-decodes it).
+31. **Production API definition:** POST's `payments:write` was only in the OpenAPI global `security`; APIM derives
+    resource scopes from operation-level security, so POST had **no scope** (NEG-2 caught it). Now operation-level;
+    k8s-e2e asserts the resource scopes after import.
+32. Maven Central 429s on CI: `mvn_retry` in the provided-jar installer; Publisher indexing lag: Publish retried.
 
 ### Lab-only differences (kind)
-- Gateway -> MI over HTTP 8290 (`tests/k8s/network-policies-lab.yaml`): MI's 8253 listener certificates are
-  not provisioned in kind. Production admits 8253 only; mTLS gateway -> MI is still unverified on Kubernetes.
-- nginx stands in for the Z1 edge; RabbitMQ plaintext AMQP on 5671 so the production policies apply
-  unchanged; single replicas; GA images (production: subscription images with WSO2 Updates).
-- The partner certificate is self-signed and is its own CA in the edge's partner bundle.
+- nginx stands in for the Z1 edge; RabbitMQ is plaintext AMQP on 5671 so the production policies apply unchanged;
+  single replicas; GA images; per-run lab CA, partner certificate (its own CA) and dev-only keystore passwords.
+- Gateway -> MI is HTTPS with server verification only; MI does not yet **require** a gateway client certificate
+  (production design: mTLS + backend JWT, CH-18 §7). The backend JWT is enforced.
+- Resident KM `PEM` validation is set through the Admin API at test time; production needs the same decision
+  (internal JWKS URL or PEM) as a deployment step (see the next milestone).
 
 ## M3 Webhooks (2026-12-14)
 
@@ -140,7 +145,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 - Flyway: Boot 4.2 manages Flyway 12.11; the migration images still use `flyway/flyway:11-alpine`. Plain SQL works on both; align after confirming the 12.x image tag.
 - `deploy/compose/mi/deployment.local.toml` mounts at `/home/wso2carbon/wso2mi-4.6.0/conf` (layout per the product's Docker distribution; confirm on the image).
-- Compose e2e uses a **local API variant** (no partner mTLS, scopes stripped). Real scopes, partner mTLS and cert-bound tokens are covered by `k8s-e2e` (M4) once it runs green.
+- Compose e2e uses a **local API variant** (no partner mTLS, scopes stripped). Real scopes, partner mTLS and cert-bound tokens are covered by `k8s-e2e` (M4).
 - Two WSO2 build inputs are taken from the MI image rather than a Maven repository (Synapse/Axis2 provided jars, the CAR plugin's axiom dependency). Replace with WSO2's subscription Nexus once available.
 - The images job (build, Trivy, cosign) runs only on `main`; `deploy-dev` stays off until a self-hosted `mx-dev` runner exists and `DEV_DEPLOY_ENABLED=true`.
 
@@ -150,7 +155,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 2. CPR permit-fee saga.
 3. Settlement and reconciliation (SFTP file, SETTLED / RECON_EXCEPTION).
 4. Reversals.
-5. ~~APIM Kubernetes values (Pattern 3)~~ written in M4 (`deploy/helm/apim/`); verification pending (see M4).
+5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4; remaining: MI requires the gateway client certificate, KM validation as a deploy step.
 6. DR (D-CH33-1/2/3).
 7. Payment-invariant oracle job (TBL-CH57-05).
 8. Outbox relay confirms one message at a time.
@@ -163,5 +168,5 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M1 Build green | CI green on GitHub; compose stack up; API imported; smoke passes | **Done 2026-12-14** (images job: see run status) |
 | M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | **Cases A–D and oracle green 2026-12-14**; 1,000-run soak still to do (nightly) |
 | M3 Webhooks | Signing service, MI webhook flow | **Done 2026-12-14** (W1–W4, O9) |
-| M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Built; k8s-e2e partly verified, blocked on Actions billing** |
+| M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Done 2026-12-14** (k8s-e2e, run 49338829776) |
 | M5 CPR + reconciliation | Saga, settlement import | LAB-4/LAB-5 |

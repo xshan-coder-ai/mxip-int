@@ -12,4 +12,4 @@
 | Decisions | `docs/DECISIONS.md` (P-005 amends D-CH29-1 and needs approval) |
 | Build / run | `docs/DEVELOPMENT.md` |
 | Known issues / roadmap | `docs/KNOWN_ISSUES.md` |
-| Current milestone | M4 APIM on Kubernetes: built, k8s-e2e partly verified; CI blocked on Actions billing (M1–M3 done; M2 soak pending) |
+| Current milestone | M5 CPR saga + reconciliation (M1–M4 done; M2 soak pending) |
