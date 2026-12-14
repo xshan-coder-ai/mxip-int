@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The CAR plugin packages ONLY registry resources listed here (vscode-car-plugin CAppHandler#processRegistryResources).
+     /_system/governance/X maps to resources/registry/gov/X and is referenced as gov:/X. -->
+<artifacts>
+  <artifact name="payment_request_v1_schema" groupId="io.meridian.mx.resource" version="1.0.0" type="registry/resource" serverRole="EnterpriseIntegrator">
+    <item>
+      <file>payment-request-v1.json</file>
+      <path>/_system/governance/schemas</path>
+      <mediaType>application/json</mediaType>
+      <properties/>
+    </item>
+  </artifact>
+</artifacts>

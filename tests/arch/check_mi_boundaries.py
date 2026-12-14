@@ -52,6 +52,25 @@ def check(path: pathlib.Path) -> list[str]:
     return problems
 
 
+def check_registry_refs(base: pathlib.Path, files) -> list[str]:
+    """Every gov:/conf: key used by an artifact must be listed in resources/registry/artifact.xml,
+    otherwise the CAR plugin leaves it out and the mediator fails at runtime."""
+    reg = base.parent / "resources" / "registry" / "artifact.xml"
+    listed = set()
+    if reg.exists():
+        for item in ET.parse(reg).getroot().iter("item"):
+            path, name = item.findtext("path", ""), item.findtext("file", "")
+            for prefix, short in (("/_system/governance", "gov:"), ("/_system/config", "conf:")):
+                if path.startswith(prefix):
+                    listed.add(f"{short}{path[len(prefix):]}/{name}")
+    problems = []
+    for f in files:
+        for key in re.findall(r'key="((?:gov|conf):[^"]+)"', f.read_text(encoding="utf-8")):
+            if key not in listed:
+                problems.append(f"{f}: registry key {key} is not listed in {reg}")
+    return problems
+
+
 def main() -> int:
     base = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "integration/mi/src/main/wso2mi/artifacts")
     files = sorted(base.rglob("*.xml"))
@@ -59,6 +78,7 @@ def main() -> int:
         print(f"no artifacts under {base}", file=sys.stderr)
         return 2
     problems = [p for f in files for p in check(f)]
+    problems += check_registry_refs(base, files)
     for p in problems:
         print("FAIL", p)
     print(f"{len(files)} artifacts checked, {len(problems)} problems")

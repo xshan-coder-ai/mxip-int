@@ -54,3 +54,12 @@ class = "org.wso2.micro.integrator.observability.metric.handler.MetricHandler"
 
 [management_api]
 enable = true
+
+# RFC 9457 problem bodies: format/build application/problem+json as JSON, not XML.
+[[custom_message_formatters]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamFormatter"
+
+[[custom_message_builders]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamBuilder"

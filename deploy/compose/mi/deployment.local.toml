@@ -21,3 +21,12 @@ flow.statistics.collect_payloads = false
 enable = true
 type = "otlp"
 url = "http://otel-collector:4317"
+
+# RFC 9457 problem bodies: format/build application/problem+json as JSON, not XML.
+[[custom_message_formatters]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamFormatter"
+
+[[custom_message_builders]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamBuilder"
