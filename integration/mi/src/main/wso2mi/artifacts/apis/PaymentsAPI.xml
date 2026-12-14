@@ -5,9 +5,10 @@
   ledger's answer unchanged. No payment state lives here (D-CH28-1).
   Illustrative: build and unit-test with WSO2 Integrator: MI for VS Code against MI 4.6.0.
 -->
-<api xmlns="http://ws.apache.org/ns/synapse" name="PaymentsAPI" context="/payments" version="v1" version-type="context">
-  <!-- url-mapping "/*": the gateway forwards to /payments/v1 with or without a trailing slash;
-       uri-template "/" matched only the latter (MI 404 seen in e2e). POST is the only method here. -->
+<api xmlns="http://ws.apache.org/ns/synapse" name="PaymentsAPI" context="/payments/{version}" version="v1" version-type="context">
+  <!-- version-type="context" only substitutes {version} in the context (Synapse ContextVersionStrategy);
+       without the placeholder the context stayed /payments and every resource saw /v1/... (e2e 404s).
+       url-mapping "/*" accepts /payments/v1 with or without a trailing slash; POST is the only method. -->
   <resource methods="POST" url-mapping="/*">
     <inSequence>
       <log category="INFO">

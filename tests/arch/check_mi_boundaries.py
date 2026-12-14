@@ -36,6 +36,8 @@ def check(path: pathlib.Path) -> list[str]:
             problems.append(f"{path}: forbidden mediator <{tag}>")
         if tag == "messageStore" and "jdbc" in (el.get("class") or "").lower():
             problems.append(f"{path}: JDBC message store")
+        if tag == "api" and el.get("version-type") == "context" and "{version}" not in (el.get("context") or ""):
+            problems.append(f"{path}: version-type=context needs {{version}} in the context")
         if tag == "filter":
             kids = [c.tag.replace(NS, "") for c in el]
             if "else" in kids and (not kids or kids[0] != "then"):
