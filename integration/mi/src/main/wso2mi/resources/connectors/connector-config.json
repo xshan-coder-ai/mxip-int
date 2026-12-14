@@ -1,0 +1,10 @@
+{
+  "version": "1.0",
+  "connectors": {
+    "mi-connector-file": {
+      "dependencies": [
+        { "groupId": "com.hierynomus.wso2", "artifactId": "smbj", "omit": true }
+      ]
+    }
+  }
+}

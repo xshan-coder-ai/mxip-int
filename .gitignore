@@ -8,5 +8,5 @@ deploy/compose/mi/gateway-jwt.pem
 .env
 deploy/compose/.e2e/
 .k8s-e2e/
-integration/mi/src/main/wso2mi/resources/connectors/
+integration/mi/src/main/wso2mi/resources/connectors/*.zip
 __pycache__/
