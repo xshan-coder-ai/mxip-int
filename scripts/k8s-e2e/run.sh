@@ -173,6 +173,8 @@ docker run --rm --entrypoint sh mxip/mi:dev -c 'id; ls -ld "$WSO2_SERVER_HOME" "
 echo "MI image uid:gid $MI_UID:$MI_GID"
 helm upgrade --install mxip-int "$ROOT/deploy/helm/mxip" -n $Z2 -f "$K8S/values-mxip.kind.yaml" \
   --set mi.enabled=true --set mi.runAsUser="$MI_UID" --set mi.runAsGroup="$MI_GID" --wait --timeout 8m
+echo "--- MI rendered HTTPS listener (keystore/truststore/client auth)"
+kubectl -n $Z2 exec deploy/mi -- sh -c 'grep -n "transportReceiver name=\"https\"" -A30 "$WSO2_SERVER_HOME/conf/axis2/axis2.xml" | grep -E "Location|Type>|SSLVerifyClient|transportReceiver"' || true
 
 log "5. APIM Pattern 3 (official charts, $HELM_APIM_REF)"
 HAPIM="$OUT/helm-apim"
@@ -358,8 +360,8 @@ for r in "$R_GW" "$R_EDGE" "$R_ANY"; do [[ "$r" == blocked ]] || NEG=1; done
 # certificate must fail the TLS handshake at MI: curl exit 35/56 (handshake/recv), not 28 (timeout = policy).
 MI_IP=$(kubectl -n $Z2 get svc mi -o jsonpath='{.spec.clusterIP}')
 R_MTLS=$(kubectl -n $Z1 run "probe-$RANDOM" --image=curlimages/curl:8.17.0 --restart=Never --labels=product=apim --quiet --rm -i --command -- \
-  sh -c "curl -sk -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x; echo; echo result=\$?" \
-  2>/dev/null | sed -n 's/^result=//p' | tail -1)
+  sh -c "curl -skv -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x 2>&1 | grep -E 'subject:|issuer:|SSL connection|< HTTP|alert|error' >&2; curl -sk -o /dev/null --connect-timeout 5 --max-time 8 https://$MI_IP:8253/payments/v1/x; echo; echo result=\$?" \
+  2>"$OUT/neg4.err" | sed -n 's/^result=//p' | tail -1); cat "$OUT/neg4.err"
 printf '%-62s curl exit %s (expect 35 or 56: handshake refused)\n' "NEG-4 Z1 pod, gateway labels, no client cert -> MI :8253" "${R_MTLS:-none}"
 [[ "$R_MTLS" == 35 || "$R_MTLS" == 56 ]] || NEG=1
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
