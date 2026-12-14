@@ -1,0 +1,248 @@
+package io.meridian.mxtl.repo;
+
+import io.meridian.mxtl.domain.PaymentRequest;
+import io.meridian.mxtl.domain.TxnState;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** All SQL for the ledger. Explicit SQL keeps locking behaviour reviewable (CH-37 §6). */
+@Repository
+public class LedgerRepository {
+
+    private final JdbcClient jdbc;
+
+    public LedgerRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public void setLocalTimeouts(Duration lock, Duration statement) {
+        // SET LOCAL cannot be parameterised; values come from typed config, not input.
+        jdbc.sql("SET LOCAL lock_timeout = '" + lock.toMillis() + "ms'").update();
+        jdbc.sql("SET LOCAL statement_timeout = '" + statement.toMillis() + "ms'").update();
+    }
+
+    public boolean tryXactLock(long key) {
+        return Boolean.TRUE.equals(jdbc.sql("SELECT pg_try_advisory_xact_lock(:k)").param("k", key)
+                .query(Boolean.class).single());
+    }
+
+    public Map<String, Integer> currencyDecimals() {
+        return jdbc.sql("SELECT code, max_accept_decimals FROM mx_currency")
+                .query((rs, i) -> Map.entry(rs.getString(1), rs.getInt(2)))
+                .list().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    /** Waits on a concurrent uncommitted insert of the same key, then returns false if it committed. */
+    public boolean insertIdempotency(String clientId, UUID key, short fpVersion, byte[] fp, String mxTxnId,
+                                     int status, String mediaType, byte[] body) {
+        return jdbc.sql("""
+                INSERT INTO mx_idempotency (client_id, idem_key, fp_version, fingerprint, mx_txn_id,
+                                            stored_status, stored_media_type, stored_body)
+                VALUES (:c, :k, :v, :fp, :id, :s, :mt, :b)
+                ON CONFLICT (client_id, idem_key) DO NOTHING""")
+                .param("c", clientId).param("k", key).param("v", fpVersion).param("fp", fp)
+                .param("id", mxTxnId).param("s", status).param("mt", mediaType).param("b", body)
+                .update() == 1;
+    }
+
+    public record StoredResponse(short fpVersion, byte[] fingerprint, String mxTxnId, int status,
+                                 String mediaType, byte[] body) {}
+
+    public Optional<StoredResponse> findIdempotency(String clientId, UUID key) {
+        return jdbc.sql("""
+                SELECT fp_version, fingerprint, mx_txn_id, stored_status, stored_media_type, stored_body
+                  FROM mx_idempotency WHERE client_id = :c AND idem_key = :k""")
+                .param("c", clientId).param("k", key)
+                .query((rs, i) -> new StoredResponse(rs.getShort(1), rs.getBytes(2), rs.getString(3),
+                        rs.getInt(4), rs.getString(5), rs.getBytes(6)))
+                .optional();
+    }
+
+    public void insertTransaction(String mxTxnId, String clientId, PaymentRequest r, TxnState state) {
+        jdbc.sql("""
+                INSERT INTO mx_transaction (mx_txn_id, e2e_id, client_id, op_payment_ref, amount, amount_text,
+                                            currency, creditor_ngb_account, purpose, state)
+                VALUES (:id, 'MXE' || :id, :c, :ref, CAST(:amt AS numeric), :amt, :cur, :acct, :p, :s)""")
+                .param("id", mxTxnId).param("c", clientId).param("ref", r.opPaymentRef())
+                .param("amt", r.amount()).param("cur", r.currency()).param("acct", r.creditorNgbAccount())
+                .param("p", r.purpose()).param("s", state.name())
+                .update();
+    }
+
+    public Optional<String> findActiveByReference(String clientId, String opPaymentRef) {
+        return jdbc.sql("""
+                SELECT mx_txn_id FROM mx_transaction
+                 WHERE client_id = :c AND op_payment_ref = :r AND state <> 'REJECTED'""")
+                .param("c", clientId).param("r", opPaymentRef).query(String.class).optional();
+    }
+
+    public void journal(String mxTxnId, String type, TxnState from, TxnState to, Integer claimVersion,
+                        String evidenceJson, String correlationId) {
+        jdbc.sql("""
+                INSERT INTO mx_journal (mx_txn_id, entry_type, from_state, to_state, claim_version, evidence, correlation_id)
+                VALUES (:id, :t, :f, :to, :cv, CAST(:e AS jsonb), :corr)""")
+                .param("id", mxTxnId).param("t", type)
+                .param("f", from == null ? null : from.name()).param("to", to == null ? null : to.name())
+                .param("cv", claimVersion).param("e", evidenceJson == null ? "{}" : evidenceJson)
+                .param("corr", correlationId)
+                .update();
+    }
+
+    public void outbox(String mxTxnId, String routingKey, String payloadJson) {
+        jdbc.sql("INSERT INTO mx_outbox (aggregate_id, routing_key, payload) VALUES (:id, :rk, CAST(:p AS jsonb))")
+                .param("id", mxTxnId).param("rk", routingKey).param("p", payloadJson).update();
+    }
+
+    public record TxnView(String mxTxnId, String clientId, String opPaymentRef, String amount, String currency,
+                          String purpose, TxnState state, String ngbRef, String createdAt, String updatedAt) {}
+
+    public Optional<TxnView> find(String mxTxnId) {
+        return jdbc.sql("""
+                SELECT mx_txn_id, client_id, op_payment_ref, amount_text, currency, purpose, state, ngb_ref,
+                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                  FROM mx_transaction WHERE mx_txn_id = :id""")
+                .param("id", mxTxnId)
+                .query((rs, i) -> new TxnView(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6), TxnState.valueOf(rs.getString(7)), rs.getString(8),
+                        rs.getString(9), rs.getString(10)))
+                .optional();
+    }
+
+    public record Claim(String mxTxnId, int claimVersion, String e2eId, String amount, String currency,
+                        String creditorNgbAccount) {}
+
+    /** RECEIVED -> SUBMITTING with a version fence. Empty when another consumer already claimed it. */
+    public Optional<Claim> claim(String mxTxnId) {
+        return jdbc.sql("""
+                UPDATE mx_transaction SET state = 'SUBMITTING', claim_version = claim_version + 1, updated_at = now()
+                 WHERE mx_txn_id = :id AND state = 'RECEIVED'
+                RETURNING mx_txn_id, claim_version, e2e_id, amount_text, currency, creditor_ngb_account""")
+                .param("id", mxTxnId)
+                .query((rs, i) -> new Claim(rs.getString(1), rs.getInt(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6)))
+                .optional();
+    }
+
+    /** Compare-and-set transition; returns false on a stale claim_version or unexpected state (L1, L2). */
+    public boolean transition(String mxTxnId, int claimVersion, TxnState from, TxnState to, String ngbRef,
+                              Duration nextInquiryIn) {
+        return jdbc.sql("""
+                UPDATE mx_transaction
+                   SET state = :to, ngb_ref = COALESCE(:ref, ngb_ref), updated_at = now(),
+                       unknown_since   = CASE WHEN :to = 'UNKNOWN' THEN COALESCE(unknown_since, now()) ELSE unknown_since END,
+                       next_inquiry_at = CASE WHEN :to = 'UNKNOWN' THEN now() + CAST(:nxt AS interval) ELSE NULL END,
+                       inquiry_lease_until = NULL
+                 WHERE mx_txn_id = :id AND claim_version = :cv AND state = :from""")
+                .param("to", to.name()).param("ref", ngbRef)
+                .param("nxt", (nextInquiryIn == null ? 0 : nextInquiryIn.toMillis()) + " milliseconds")
+                .param("id", mxTxnId).param("cv", claimVersion).param("from", from.name())
+                .update() == 1;
+    }
+
+    public record InquiryItem(String mxTxnId, String e2eId, int claimVersion, int attempts, long unknownForSeconds) {}
+
+    /** Leases due UNKNOWN payments to one inquiry worker (D-017); SKIP LOCKED keeps workers apart. */
+    public List<InquiryItem> leaseInquiries(int limit, Duration lease) {
+        return jdbc.sql("""
+                UPDATE mx_transaction t SET inquiry_lease_until = now() + CAST(:lease AS interval)
+                  FROM (SELECT mx_txn_id FROM mx_transaction
+                         WHERE state = 'UNKNOWN' AND next_inquiry_at <= now()
+                           AND (inquiry_lease_until IS NULL OR inquiry_lease_until < now())
+                         ORDER BY next_inquiry_at LIMIT :lim FOR UPDATE SKIP LOCKED) due
+                 WHERE t.mx_txn_id = due.mx_txn_id
+                RETURNING t.mx_txn_id, t.e2e_id, t.claim_version, t.inquiry_attempts,
+                          CAST(EXTRACT(EPOCH FROM now() - t.unknown_since) AS bigint)""")
+                .param("lease", lease.toMillis() + " milliseconds").param("lim", limit)
+                .query((rs, i) -> new InquiryItem(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getInt(4),
+                        rs.getLong(5)))
+                .list();
+    }
+
+    public Optional<InquiryItem> inquiryContext(String mxTxnId, int claimVersion) {
+        return jdbc.sql("""
+                SELECT mx_txn_id, e2e_id, claim_version, inquiry_attempts,
+                       CAST(EXTRACT(EPOCH FROM now() - unknown_since) AS bigint)
+                  FROM mx_transaction
+                 WHERE mx_txn_id = :id AND claim_version = :cv AND state = 'UNKNOWN' FOR UPDATE""")
+                .param("id", mxTxnId).param("cv", claimVersion)
+                .query((rs, i) -> new InquiryItem(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getInt(4),
+                        rs.getLong(5)))
+                .optional();
+    }
+
+    public void rescheduleInquiry(String mxTxnId, int claimVersion, Duration delay) {
+        jdbc.sql("""
+                UPDATE mx_transaction
+                   SET inquiry_attempts = inquiry_attempts + 1, inquiry_lease_until = NULL,
+                       next_inquiry_at = now() + CAST(:d AS interval), updated_at = now()
+                 WHERE mx_txn_id = :id AND claim_version = :cv AND state = 'UNKNOWN'""")
+                .param("d", delay.toMillis() + " milliseconds").param("id", mxTxnId).param("cv", claimVersion)
+                .update();
+    }
+
+    public record OutboxRow(long id, String routingKey, String payload) {}
+
+    public List<OutboxRow> lockUnpublished(int batch) {
+        return jdbc.sql("""
+                SELECT id, routing_key, payload::text FROM mx_outbox
+                 WHERE published_at IS NULL ORDER BY id LIMIT :n FOR UPDATE SKIP LOCKED""")
+                .param("n", batch)
+                .query((rs, i) -> new OutboxRow(rs.getLong(1), rs.getString(2), rs.getString(3)))
+                .list();
+    }
+
+    public void markPublished(List<Long> ids) {
+        if (ids.isEmpty()) return;
+        jdbc.sql("UPDATE mx_outbox SET published_at = now() WHERE id IN (:ids)").param("ids", ids).update();
+    }
+
+    /** D-021 re-drive: RECEIVED payments whose dispatch trigger was lost get a fresh event. */
+    public int redriveStaleReceived(Duration olderThan) {
+        return jdbc.sql("""
+                INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
+                SELECT mx_txn_id, 'payment.received',
+                       jsonb_build_object('mx_txn_id', mx_txn_id, 'redrive', true)
+                  FROM mx_transaction
+                 WHERE state = 'RECEIVED' AND updated_at < now() - CAST(:d AS interval)
+                   AND NOT EXISTS (SELECT 1 FROM mx_outbox o
+                                    WHERE o.aggregate_id = mx_transaction.mx_txn_id AND o.published_at IS NULL)""")
+                .param("d", olderThan.toMillis() + " milliseconds")
+                .update();
+    }
+
+    /**
+     * Dispatch deadline (D-021): a claim whose outcome never arrived may have reached NGB, so it
+     * goes to UNKNOWN for inquiry, never back to RECEIVED.
+     */
+    public int sweepStaleSubmitting(Duration deadline, Duration firstInquiry) {
+        return jdbc.sql("""
+                WITH stale AS (
+                  UPDATE mx_transaction
+                     SET state = 'UNKNOWN', unknown_since = now(), next_inquiry_at = now() + CAST(:fi AS interval),
+                         updated_at = now()
+                   WHERE state = 'SUBMITTING' AND updated_at < now() - CAST(:d AS interval)
+                  RETURNING mx_txn_id, claim_version)
+                INSERT INTO mx_journal (mx_txn_id, entry_type, from_state, to_state, claim_version, evidence)
+                SELECT mx_txn_id, 'DISPATCH_DEADLINE', 'SUBMITTING', 'UNKNOWN', claim_version,
+                       '{"evidence_type":"NO_OUTCOME_BEFORE_DEADLINE"}'::jsonb
+                  FROM stale""")
+                .param("d", deadline.toMillis() + " milliseconds")
+                .param("fi", firstInquiry.toMillis() + " milliseconds")
+                .update();
+    }
+
+    public int deleteExpiredIdempotency(Duration retention, int batch) {
+        return jdbc.sql("""
+                DELETE FROM mx_idempotency WHERE ctid IN (
+                  SELECT ctid FROM mx_idempotency WHERE created_at < now() - CAST(:r AS interval) LIMIT :n)""")
+                .param("r", retention.toMillis() + " milliseconds").param("n", batch)
+                .update();
+    }
+}

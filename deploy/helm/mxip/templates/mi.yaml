@@ -1,0 +1,74 @@
+{{- if .Values.mi.enabled }}
+{{- $v := .Values.mi }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: { name: mi-secrets }
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
+  target: { name: mi-secrets }
+  dataFrom: [ { extract: { key: {{ $v.externalSecret.path }} } } ]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mi, labels: { app: mi, mx.zone: z2 } }
+spec:
+  replicas: {{ $v.replicas }}
+  # Zero-downtime roll; inbound consumers drain on SIGTERM, unacked messages are redelivered.
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: mi } }
+  template:
+    metadata: { labels: { app: mi, mx.zone: z2 } }
+    spec:
+      {{- include "mxip.podSecurity" . | nindent 6 }}
+      imagePullSecrets: {{ toYaml .Values.global.imagePullSecrets | nindent 8 }}
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: { matchLabels: { app: mi } } }
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: mi
+          image: {{ include "mxip.image" (dict "root" . "img" $v.image) }}
+          ports:
+            - { name: https, containerPort: 8253 }
+            - { name: mgmt, containerPort: 9164 }
+            - { name: metrics, containerPort: 9201 }
+          env:
+            - { name: JAVA_OPTS, value: "-Dmx.ledger.base.url={{ $v.ledgerBaseUrl }} -XX:MaxRAMPercentage=70" }
+            - { name: NGB_COREBANK_URL, value: {{ $v.ngbCoreBankUrl | quote }} }
+            - { name: RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
+            - { name: RABBIT_PORT, value: {{ $v.rabbit.port | quote }} }
+            - { name: RABBIT_TLS, value: {{ $v.rabbit.tls | quote }} }
+            - name: RABBIT_MI_PASSWORD
+              valueFrom: { secretKeyRef: { name: mi-secrets, key: rabbit_password } }
+            - name: MI_KEYSTORE_PASSWORD
+              valueFrom: { secretKeyRef: { name: mi-secrets, key: keystore_password } }
+            - name: MI_TRUSTSTORE_PASSWORD
+              valueFrom: { secretKeyRef: { name: mi-secrets, key: truststore_password } }
+            - name: MI_COORD_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: mi-secrets, key: coord_db_password } }
+          readinessProbe: { httpGet: { path: /healthz, port: 9201 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /liveness, port: 9201 }, periodSeconds: 15, failureThreshold: 6 }
+          startupProbe: { httpGet: { path: /liveness, port: 9201 }, periodSeconds: 10, failureThreshold: 30 }
+          resources: {{ toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: gateway-jwt, mountPath: /home/wso2carbon/secrets, readOnly: true }
+          {{- include "mxip.containerSecurity" (dict "readOnly" false) | nindent 10 }}
+      volumes:
+        - name: gateway-jwt
+          secret: { secretName: {{ $v.gatewayJwtCertSecret }}, items: [ { key: tls.crt, path: gateway-jwt.pem } ] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mi, labels: { app: mi } }
+spec:
+  selector: { app: mi }
+  ports:
+    - { name: https, port: 8253, targetPort: https }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: mi }
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: mi } }
+{{- end }}

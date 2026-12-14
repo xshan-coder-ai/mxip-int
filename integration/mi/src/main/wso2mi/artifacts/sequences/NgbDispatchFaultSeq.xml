@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Transport-level failures. The rule is asymmetric on purpose:
+    - claim stage failed            -> nothing sent: nack (retry later)
+    - NGB: 101503 connect failed or 303001 endpoint suspended -> NOT_SENT (claim returns to RECEIVED)
+    - NGB: anything else (read timeout 101504, closed 101505, timeout 101508, ...) -> AMBIGUOUS -> UNKNOWN
+  A timeout is never reported as a failure (CASE_STUDY I2).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbDispatchFaultSeq">
+  <log category="WARN">
+    <property name="event" value="dispatch-fault"/>
+    <property name="stage" expression="$ctx:dispatch_stage"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+  </log>
+  <filter source="$ctx:dispatch_stage" regex="ngb">
+    <then>
+      <filter source="$ctx:ERROR_CODE" regex="^(101503|303001)$">
+        <then><property name="outcome" value="NOT_SENT"/></then>
+        <else><property name="outcome" value="AMBIGUOUS"/></else>
+      </filter>
+      <property name="fault_code" expression="fn:concat('transport-', $ctx:ERROR_CODE)"/>
+      <sequence key="ReportOutcomeSeq"/>
+    </then>
+    <else>
+      <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
+      <drop/>
+    </else>
+  </filter>
+</sequence>

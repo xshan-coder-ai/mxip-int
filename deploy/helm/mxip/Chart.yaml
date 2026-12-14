@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mxip
+description: MXIP platform workloads (MXTL ledger in Z3, WSO2 MI in Z2). APIM uses the official wso2/helm-apim charts.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

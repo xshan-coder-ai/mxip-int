@@ -1,0 +1,32 @@
+# Per-environment overrides for `apictl import api --params`. Certificates and secrets are
+# injected by CI from the secret store; nothing sensitive is committed.
+environments:
+  - name: dev
+    configs:
+      endpoints:
+        production: { url: "https://mi.mx-z2-int.svc:8253/payments/v1" }
+        sandbox: { url: "https://mi.mx-z2-int.svc:8253/payments/v1" }
+      policies: [Unlimited]
+      deploymentEnvironments:
+        - displayOnDevportal: true
+          deploymentEnvironment: Default
+  - name: staging
+    configs:
+      endpoints:
+        production: { url: "https://mi.mx-z2-int.svc:8253/payments/v1" }
+      policies: [Gold, Silver]
+      deploymentEnvironments:
+        - displayOnDevportal: true
+          deploymentEnvironment: Default
+  - name: prod
+    configs:
+      endpoints:
+        production: { url: "https://mi.mx-z2-int.svc:8253/payments/v1" }
+      policies: [Gold, Silver]
+      mutualSslCerts:
+        - tierName: Gold
+          alias: orbit-pay-client
+          path: ./certs/orbit-pay-client.pem   # placed by CI from Vault at import time
+      deploymentEnvironments:
+        - displayOnDevportal: true
+          deploymentEnvironment: Default

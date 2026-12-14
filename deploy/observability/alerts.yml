@@ -1,0 +1,29 @@
+# Payment-invariant and SLO alerts (CH-50). Ledger gauges come from the SQL exporter queries in
+# deploy/observability/sql-exporter.yaml (mx_* metrics).
+groups:
+  - name: mxip-payments
+    rules:
+      - alert: UnknownAgeP99Breach
+        expr: mx_unknown_oldest_age_seconds > 900
+        for: 2m
+        labels: { severity: page }
+        annotations: { summary: "UNKNOWN payment older than 15 min (NFR p99 < 15 min)" }
+      - alert: ReceivedNotDispatched
+        expr: mx_received_oldest_age_seconds > 300
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "Accepted payments not dispatched: broker, relay or MI consumers" }
+      - alert: OutboxBacklog
+        expr: mx_outbox_unpublished_oldest_age_seconds > 60
+        for: 2m
+        labels: { severity: page }
+        annotations: { summary: "Outbox relay stalled (F30-02)" }
+      - alert: ParkedMessages
+        expr: rabbitmq_queue_messages_ready{queue="mx-parked"} > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Messages parked after retries; investigate before re-drive" }
+      - alert: LedgerErrorRate
+        expr: sum(rate(http_server_requests_seconds_count{job="mxtl",status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count{job="mxtl"}[5m])) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "MXTL 5xx above 1%" }

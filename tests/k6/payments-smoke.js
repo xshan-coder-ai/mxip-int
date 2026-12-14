@@ -1,0 +1,66 @@
+// Smoke + idempotency invariants through the gateway (k6). Not a load test: see CH-52 for the
+// open-model load profile. Uses the NGB mock; every accepted request is a payment.
+//   k6 run tests/k6/payments-smoke.js -e BASE_URL=https://localhost:8243/payments/v1 -e TOKEN=...
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
+
+export const options = {
+  vus: 5,
+  iterations: 50,
+  thresholds: {
+    checks: ['rate==1.0'],               // one broken invariant fails the run (D-CH52-1)
+    http_req_duration: ['p(99)<1500'],
+  },
+  insecureSkipTLSVerify: __ENV.INSECURE === '1',
+};
+
+const BASE = __ENV.BASE_URL;
+const headers = (key) => ({
+  'Content-Type': 'application/json',
+  Authorization: `Bearer ${__ENV.TOKEN}`,
+  'Idempotency-Key': key,
+  'X-Correlation-ID': `k6-${__VU}-${__ITER}`,
+});
+
+export default function () {
+  const key = uuidv4();
+  const body = JSON.stringify({
+    op_payment_ref: `K6-${__VU}-${__ITER}-${Date.now()}`,
+    amount: '250000',
+    currency: 'IQD',
+    creditor: { ngb_account: 'NGB0012345678' },
+    purpose: 'TRANSFER',
+  });
+
+  const first = http.post(`${BASE}/`, body, { headers: headers(key) });
+  check(first, {
+    'accept is 202 (never a synchronous success)': (r) => r.status === 202,
+    'accept says PENDING': (r) => r.json('status') === 'PENDING',
+  });
+
+  // Same key, same body: byte-identical replay with the same mx_txn_id.
+  const replay = http.post(`${BASE}/`, body, { headers: headers(key) });
+  check(replay, {
+    'replay is 202': (r) => r.status === 202,
+    'replay is byte-identical': (r) => r.body === first.body,
+  });
+
+  // Same key, different body: 422, not stored.
+  const reused = http.post(`${BASE}/`, body.replace('250000', '250001'), { headers: headers(key) });
+  check(reused, { 'key reuse is 422': (r) => r.status === 422 });
+
+  // Missing key: 400.
+  const noKey = http.post(`${BASE}/`, body, { headers: { ...headers(key), 'Idempotency-Key': '' } });
+  check(noKey, { 'missing key is 400': (r) => r.status === 400 });
+
+  // Outcome converges by GET (default NGB mock posts).
+  const id = first.json('mx_txn_id');
+  let status = 'PENDING';
+  for (let i = 0; i < 20 && status === 'PENDING'; i++) {
+    sleep(1);
+    const g = http.get(`${BASE}/${id}`, { headers: { Authorization: `Bearer ${__ENV.TOKEN}` } });
+    status = g.status === 200 ? g.json('status') : status;
+  }
+  check(status, { 'payment reaches COMPLETED': (s) => s === 'COMPLETED' });
+}

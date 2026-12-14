@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Competing consumers on one shared, non-exclusive quorum queue (D-021, D-023): coordination=false so
+  every MI node consumes; manual ack; prefetch 1 = one message, one NGB call per consumer thread.
+  SET_ROLLBACK_ONLY nacks the message to the DLX retry path (D-CH27-2).
+-->
+<inboundEndpoint xmlns="http://ws.apache.org/ns/synapse" name="NgbDispatchInbound"
+                 protocol="rabbitmq" sequence="NgbDispatchSeq" onError="NgbDispatchErrorSeq"
+                 suspend="false">
+  <parameters>
+    <parameter name="sequential">true</parameter>
+    <parameter name="coordination">false</parameter>
+    <parameter name="rabbitmq.server.host.name">$SYSTEM:RABBIT_HOST</parameter>
+    <parameter name="rabbitmq.server.port">$SYSTEM:RABBIT_PORT</parameter>
+    <parameter name="rabbitmq.connection.ssl.enabled">$SYSTEM:RABBIT_TLS</parameter>
+    <parameter name="rabbitmq.server.user.name">mi-dispatch</parameter>
+    <parameter name="rabbitmq.server.password">$SYSTEM:RABBIT_MI_PASSWORD</parameter>
+    <parameter name="rabbitmq.server.virtual.host">mx</parameter>
+    <parameter name="rabbitmq.queue.name">ngb-dispatch</parameter>
+    <parameter name="rabbitmq.queue.autodeclare">false</parameter>
+    <parameter name="rabbitmq.exchange.autodeclare">false</parameter>
+    <parameter name="rabbitmq.queue.auto.ack">false</parameter>
+    <parameter name="rabbitmq.channel.consumer.qos">1</parameter>
+    <parameter name="rabbitmq.message.content.type">application/json</parameter>
+    <!-- Bounds the DLX retry loop. Per MI 4.6.0 RabbitMQConsumer: once x-death count exceeds this,
+         MI publishes to the error exchange and acks; WITHOUT an error exchange it discards the message.
+         mx.error (fanout) -> mx-parked, which is alerted. The ledger's re-drive still covers RECEIVED. -->
+    <parameter name="rabbitmq.message.max.dead.lettered.count">50</parameter>
+    <parameter name="rabbitmq.message.error.exchange.name">mx.error</parameter>
+    <parameter name="rabbitmq.message.error.queue.routing.key">ngb-dispatch</parameter>
+  </parameters>
+</inboundEndpoint>

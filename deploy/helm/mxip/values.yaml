@@ -1,0 +1,41 @@
+# Install once per zone namespace (D-CH31-1):
+#   helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core --set mxtl.enabled=true
+#   helm upgrade --install mxip-int  deploy/helm/mxip -n mx-z2-int  --set mi.enabled=true
+global:
+  imageRegistry: registry.mx.example
+  imagePullSecrets: [ { name: mx-registry } ]
+  otlpEndpoint: http://otel-collector.mx-observability.svc:4318/v1/traces
+
+mxtl:
+  enabled: false
+  image: { repository: mxip/mxtl-ledger, tag: "0.1.0", digest: "" }   # CI sets the signed digest
+  replicas: 3
+  resources:
+    requests: { cpu: 500m, memory: 768Mi }
+    limits: { memory: 1Gi }
+  db:
+    url: jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full
+    pool: 20
+  rabbit: { host: rabbitmq.mx-z3-core.svc, port: 5671 }
+  externalSecret:
+    storeRef: vault-mxip            # ClusterSecretStore backed by HashiCorp Vault
+    appPath: mxip/mxtl/app          # keys: db_password, rabbit_password
+    ownerPath: mxip/mxtl/owner      # keys: db_owner_password (migration Job only)
+  hpa: { enabled: true, minReplicas: 3, maxReplicas: 8, cpu: 65 }
+
+mi:
+  enabled: false
+  image: { repository: mxip/mi, tag: "0.1.0", digest: "" }
+  # Two nodes compete on ngb-dispatch (D-021); HPA is off on purpose: consumer count bounds
+  # concurrent NGB calls (limit L, oracle O6). Change replicas only with the NGB limit.
+  replicas: 2
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { memory: 2Gi }
+  ledgerBaseUrl: http://mxtl.mx-z3-core.svc:8080
+  ngbCoreBankUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
+  rabbit: { host: rabbitmq.mx-z3-core.svc, port: "5671", tls: "true" }
+  externalSecret:
+    storeRef: vault-mxip
+    path: mxip/mi                    # keys: rabbit_password, keystore_password, truststore_password, coord_db_password
+  gatewayJwtCertSecret: mi-gateway-jwt-cert

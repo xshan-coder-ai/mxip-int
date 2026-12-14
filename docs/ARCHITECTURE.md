@@ -1,0 +1,201 @@
+# MXIP — Architecture
+
+> **Fictional case study.** Meridian Exchange (MX), Orbit Pay, Northgate Bank (NGB) and Civic Permits Registry are invented (handbook `CASE_STUDY_SPEC`). Nothing here describes Arcella or any real institution.
+
+MXIP is an integration platform built on **WSO2 API Manager 4.7.0** and **WSO2 Integrator: MI 4.6.0** (D-001). The platform's first tenant flow is partner payments: Orbit Pay → MXIP → Northgate Bank. That flow is where correctness is hardest, so it is the reference for every later integration.
+
+## 1. Design goals
+
+| Goal | How the design meets it |
+|---|---|
+| **No duplicate debits** (BO2) | Scoped idempotency keys checked in one DB transaction; one `e2e_id` per payment, fixed at acceptance; version-fenced claim before every bank call |
+| **Every payment reaches a provable final state** | Timeouts become `UNKNOWN`, never `FAILED`; resolved only by inquiry, a late response or reconciliation; append-only journal |
+| **Partner never waits for the bank** | `POST /payments` returns 202 once persisted (D-015); dispatch is asynchronous through the outbox and the broker |
+| **Onboard partners in weeks** (BO3) | Contracts first (OpenAPI/WSDL); reusable MI sequences and endpoints; APIOps with `apictl`; the same Helm chart for every environment |
+| **Audit-ready** (BO4) | Journal rows are immutable (DB trigger); traces and logs carry IDs, never payloads |
+| **Scale out, fail safe** | Stateless gateway/MI/MXTL replicas; competing consumers; PostgreSQL and RabbitMQ quorum replication; breakers on partner endpoints |
+
+## 2. Context and zones
+
+```mermaid
+flowchart LR
+  OP[Orbit Pay<br/>PSP]
+  subgraph Z1["Z1 DMZ"]
+    WAF[WAF / LB]
+    GW["APIM Universal Gateway ×2<br/>OAuth2 + mTLS, quota, schema"]
+  end
+  subgraph Z2["Z2 Integration"]
+    TM["APIM Traffic Manager ×2"]
+    MI["WSO2 MI ×2<br/>accept relay · dispatch · inquiry"]
+  end
+  subgraph Z3["Z3 Core (admin only)"]
+    ACP["APIM Control Plane ×2<br/>Publisher · DevPortal · Key Manager"]
+    TL["MXTL ledger ×3<br/>idempotency · state machine · outbox"]
+    PG[("PostgreSQL 18<br/>ledger")]
+    MQ[["RabbitMQ 4<br/>quorum queues"]]
+    V[("Vault → ESO")]
+  end
+  subgraph Z4["Z4 Partner networks"]
+    NGB[Northgate Bank<br/>SOAP 1.2 / mTLS]
+  end
+  OP -->|HTTPS + mTLS + token| WAF --> GW
+  GW -->|mTLS + backend JWT| MI
+  GW -. throttling events .-> TM
+  MI -->|Ledger API| TL --- PG
+  TL -. outbox relay: payment.* .-> MQ
+  MQ -. ngb-dispatch .-> MI
+  MI -->|SubmitTransfer / GetTransferStatus| NGB
+  MI -.-x|"no path (D-CH28-1)"| PG
+```
+
+Every arrow is an allowed network path; everything else is denied by the zone NetworkPolicies (`deploy/k8s/network-policies`). MI has **no route to the ledger database**: it changes payment state only through the Ledger API, and the CI lint (`tests/arch`) fails any MI artifact that touches a database.
+
+## 3. Responsibilities (D-CH30-1)
+
+| Layer | Owns | Must not |
+|---|---|---|
+| APIM Gateway | AuthN (OAuth2 client credentials + mTLS), subscription tiers, burst throttling, request schema, backend JWT | Mediate, retry POSTs, hold state |
+| MI | Idempotency-Key form check, client-id resolution from the backend JWT, protocol mediation (REST↔SOAP), outcome *classification*, inquiry calls | Store payment state, decide final states, retry bank calls on its own, log payloads |
+| MXTL | Idempotency records, state machine, `claim_version` fence, journal, outbox, re-drive, dispatch deadline, inquiry scheduling | Call partners directly |
+| RabbitMQ | Durable delivery of triggers, delayed retry (DLX/TTL), parking | Be the system of record (replay comes from the outbox) |
+
+## 4. Payment flow
+
+### 4.1 Accept (synchronous, ≤ 3 s)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant OP as Orbit Pay
+  participant GW as APIM Gateway
+  participant MI as MI PaymentsAPI
+  participant TL as MXTL
+  participant DB as PostgreSQL
+  OP->>GW: POST /payments/v1 (Idempotency-Key, token, mTLS)
+  GW->>GW: auth, quota, schema (429/401 here: key not consumed)
+  GW->>MI: + backend JWT
+  MI->>MI: verify JWT → client_id · key is UUID · schema
+  MI->>TL: POST /v1/accept (X-MX-Client-Id)
+  TL->>DB: BEGIN · SET LOCAL lock_timeout=2s
+  TL->>DB: INSERT mx_idempotency ON CONFLICT DO NOTHING
+  alt key already committed
+    TL-->>MI: stored 202/422 replayed byte-identically (or 422 key-reused)
+  else new key
+    TL->>DB: money checks → (422 stored, REJECTED row) or RECEIVED row
+    TL->>DB: journal ACCEPTED + outbox payment.received · COMMIT
+    TL-->>MI: 202 {mx_txn_id, status: PENDING}
+  end
+  MI-->>OP: ledger answer relayed unchanged
+```
+
+| Situation | Answer | Stored? | Partner action |
+|---|---|---|---|
+| Accepted | 202 PENDING | yes | Poll GET or wait for webhook |
+| Same key, same body | stored answer, byte-identical | — | — |
+| Same key, other body | 422 `idempotency-key-reused` | no | Fix the client |
+| Same key still uncommitted after 2 s | 409 `in-flight` + `Retry-After` | no | Retry same key |
+| Same `op_payment_ref`, new key | 409 `duplicate-reference` + existing `mx_txn_id` | no | Use the existing payment |
+| Money rule broken (e.g. IQD with decimals) | 422 problem | yes | Fix the request, new key |
+| Missing/invalid key, schema failure (MI) | 400 | no | Fix, new key |
+| Ledger unreachable / timeout | 503 `ledger-unavailable` | no | Retry same key |
+
+### 4.2 Dispatch and unknown outcomes
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant MQ as RabbitMQ ngb-dispatch
+  participant MI as MI (consumer, prefetch 1)
+  participant TL as MXTL
+  participant NGB as NGB CoreBank
+  MQ->>MI: payment.received {mx_txn_id}
+  MI->>TL: POST /claim
+  TL-->>MI: 200 {claim_version, e2e_id, amount} (journal ATTEMPT_STARTED committed)
+  Note over MI,TL: 409 not-claimable → duplicate delivery → ack and stop
+  MI->>NGB: SubmitTransfer(e2e_id)
+  alt NgbRef returned
+    MI->>TL: outcome COMPLETED
+  else documented business fault
+    MI->>TL: outcome REJECTED_BY_BANK (fault_code) → FAILED
+  else connect refused / breaker open (nothing sent)
+    MI->>TL: outcome NOT_SENT → RECEIVED; nack → DLX 5 s → redelivered
+  else read timeout, reset, 5xx, garbage
+    MI->>TL: outcome AMBIGUOUS → UNKNOWN
+  end
+  loop every 30 s (MI task, MXTL lease)
+    MI->>TL: POST /inquiry/lease
+    MI->>NGB: GetTransferStatus(e2e_id)
+    MI->>TL: inquiry-result → COMPLETED / FAILED after finality window / backoff
+  end
+```
+
+Safety nets inside MXTL: **re-drive** re-emits `payment.received` for RECEIVED payments older than 15 min (lost trigger); the **dispatch deadline** moves SUBMITTING older than 2 min to UNKNOWN (MI crashed after claiming), because the bank may already have the request.
+
+### 4.3 State machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> RECEIVED: accept
+  [*] --> REJECTED: accept (422)
+  RECEIVED --> SUBMITTING: claim (claim_version+1)
+  SUBMITTING --> COMPLETED: NgbRef
+  SUBMITTING --> FAILED: business fault
+  SUBMITTING --> RECEIVED: NOT_SENT
+  SUBMITTING --> UNKNOWN: ambiguous / deadline
+  UNKNOWN --> COMPLETED: inquiry POSTED
+  UNKNOWN --> FAILED: NOT_FOUND after finality window
+  UNKNOWN --> RECON_EXCEPTION
+  COMPLETED --> SETTLED: reconciliation
+  COMPLETED --> REVERSAL_PENDING
+  REVERSAL_PENDING --> REVERSED
+```
+
+Encoded in `TxnState` and enforced in SQL by compare-and-set on `(state, claim_version)`.
+
+## 5. Deployment view
+
+| Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |
+|---|---|---|---|---|
+| APIM Universal Gateway | Z1 `mx-z1-dmz` | ≥2 | HPA on CPU/RPS | Stateless; official `wso2/helm-apim` charts, Pattern 3 |
+| APIM Traffic Manager | Z2 | 2 | fixed | Active-active |
+| APIM Control Plane | Z3 | 2 | fixed | Active-active, shared APIM DBs |
+| MI | Z2 `mx-z2-int` | 2 | **fixed on purpose**: consumers × prefetch bounds concurrent NGB calls (limit L) | Competing consumers; coordination DB for the task |
+| MXTL | Z3 `mx-z3-core` | 3–8 | HPA on CPU | Stateless; PDB minAvailable 2; spread across AZs |
+| PostgreSQL 18 | Z3 | 1 primary + sync standby | vertical | Synchronous replication (D-CH32-2) |
+| RabbitMQ 4 | Z3 | 3 | — | Quorum queues (Raft), one member per failure domain (D-023) |
+
+Rollouts are `maxUnavailable: 0`; migrations are expand-only and run as a pre-upgrade Job with the owner role, so old and new pods share one schema during the roll.
+
+## 6. Security
+
+- **Edge:** OAuth2 client credentials + partner mTLS at the gateway; per-tier throttling; schema validation before any backend call.
+- **Gateway → MI:** mTLS (`verify_client = require`) plus the backend JWT, verified in MI by `BackendJwtHandler` (RS256 only, issuer, expiry, top-level claim). A caller that reaches MI directly cannot forge `client_id`.
+- **Data ownership:** MI cannot reach the ledger DB (NetworkPolicy + CI lint). The app role has no DDL; journal is append-only by trigger.
+- **Secrets:** HashiCorp Vault → External Secrets Operator → Kubernetes Secrets → env vars. Nothing secret in images, Git or Helm values.
+- **Supply chain:** pinned base images (Renovate digests), SBOM + provenance, Trivy gate, keyless cosign signatures; WSO2 production images come from the subscription registry with WSO2 Updates.
+- **Telemetry:** IDs only; the collector strips payload-like attributes as a second line.
+
+## 7. Observability
+
+| Signal | Source | Key items |
+|---|---|---|
+| Traces | MXTL (Micrometer → OTLP), MI (`[opentelemetry]`), gateway | Correlation ID from the edge through MI and MXTL |
+| Metrics | Actuator/Prometheus, MI metric handler, RabbitMQ, SQL exporter | `mx_unknown_oldest_age_seconds` (NFR p99 < 15 min), RECEIVED age, outbox lag, parked messages, ledger 5xx |
+| Logs | ECS JSON (MXTL), MI logs | Event names, `mx_txn_id`, `correlation_id`; never bodies |
+
+Alert rules: `deploy/observability/alerts.yml`.
+
+## 8. Repository map
+
+```
+apim/payments-api/          apictl project: OpenAPI contract, api.yaml, per-env params
+integration/mi/             WSO2 MI 4.6 project (APIs, sequences, endpoints, inbound, task, schema)
+integration/mi-extensions/  Java API handler (backend JWT verification) + tests
+services/mxtl-ledger/       Java 21 / Spring Boot ledger: domain, SQL, outbox relay, tests
+deploy/compose/             local stack (APIM, MI, MXTL, PostgreSQL, RabbitMQ, NGB mock, OTel)
+deploy/helm/mxip/           Kubernetes workloads per zone, ExternalSecrets, PDB, HPA, migration Job
+deploy/k8s/network-policies zone default-deny + allowed crossings
+deploy/observability/       collector, Prometheus, alerts, SQL exporter queries
+mocks/ngb/                  WireMock NGB: success, business fault, post-then-timeout (Case B)
+tests/                      architecture lint, k6 smoke with idempotency invariants
+```

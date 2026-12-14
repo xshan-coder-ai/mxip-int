@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Claim, outcome, inquiry lease and inquiry result. uri.var.ledger_path is set by the caller.
+     {+...} = RFC 6570 reserved expansion: "/" and "?" in the path are not percent-encoded.
+     Synapse adds "+" only to a template's first variable, so the second needs it explicitly. -->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="MxtlLedgerCommandEP">
+  <http method="post" uri-template="{+uri.var.ledger_base}{+uri.var.ledger_path}">
+    <timeout><duration>3000</duration><responseAction>fault</responseAction></timeout>
+    <suspendOnFailure><errorCodes>-1</errorCodes><initialDuration>0</initialDuration><progressionFactor>1.0</progressionFactor><maximumDuration>0</maximumDuration></suspendOnFailure>
+    <markForSuspension><errorCodes>-1</errorCodes></markForSuspension>
+  </http>
+</endpoint>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An inquiry that errors leaves the payment UNKNOWN; its lease expires and the next run retries it. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbInquiryErrorSeq">
+  <log category="WARN">
+    <property name="event" value="inquiry-error"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+  </log>
+  <drop/>
+</sequence>

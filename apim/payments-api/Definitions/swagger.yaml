@@ -1,0 +1,143 @@
+openapi: 3.0.3
+info:
+  title: MX Payments API
+  version: v1
+  contact: { name: MX Integration team, email: integration@mx.example }
+  description: |
+    Partner payments (fictional MX case study). POST is always asynchronous (D-015): 202 PENDING once
+    the request is persisted; the outcome arrives by GET or signed webhook. Retries after 503, 504 or
+    no response use the SAME Idempotency-Key (D-011, D-016).
+servers:
+  - url: https://api.mx.example/payments/v1
+security:
+  - oauth2: [payments:write]
+tags:
+  - name: payments
+paths:
+  /:
+    post:
+      operationId: createPayment
+      summary: Submit a payment
+      description: Persists the request and returns 202 PENDING; dispatch to the bank is asynchronous.
+      tags: [payments]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: UUID; scope (client_id, key); retained 24 h (D-010)
+          schema: { type: string, format: uuid }
+        - name: X-Correlation-ID
+          in: header
+          required: false
+          schema: { type: string, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRequest' }
+      x-throttling-tier: Unlimited
+      responses:
+        '202':
+          description: Accepted and persisted; outcome pending
+          headers:
+            X-MX-Txn-Id: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Accepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: in-flight (retry after Retry-After with the same key) or duplicate-reference
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /{mx_txn_id}:
+    get:
+      operationId: getPayment
+      summary: Read payment status
+      description: Partner-visible status; internal dispatch states read as PENDING.
+      tags: [payments]
+      security:
+        - oauth2: [payments:read]
+      parameters:
+        - name: mx_txn_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-7][0-9A-HJKMNP-TV-Z]{25}$' }
+      responses:
+        '200':
+          description: Current partner-visible status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.mx.example/oauth2/token
+          scopes:
+            payments:write: Submit payments
+            payments:read: Read payment status
+  responses:
+    Problem:
+      description: RFC 9457 problem
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    PaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [op_payment_ref, amount, currency, creditor, purpose]
+      properties:
+        op_payment_ref: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9._-]+$' }
+        amount:
+          type: string
+          description: Decimal string, never a JSON number (no binary floating point)
+          pattern: '^(0|[1-9][0-9]{0,17})(\.[0-9]{1,6})?$'
+          example: '250000'
+        currency: { type: string, pattern: '^[A-Z]{3}$', example: IQD }
+        creditor:
+          type: object
+          additionalProperties: false
+          required: [ngb_account]
+          properties:
+            ngb_account: { type: string, minLength: 6, maxLength: 34, pattern: '^[A-Z0-9]+$' }
+        purpose: { type: string, enum: [TRANSFER, PERMIT_FEE] }
+    Accepted:
+      type: object
+      required: [mx_txn_id, op_payment_ref, status]
+      properties:
+        mx_txn_id: { type: string }
+        op_payment_ref: { type: string }
+        status: { type: string, enum: [PENDING] }
+    Payment:
+      type: object
+      required: [mx_txn_id, op_payment_ref, status, amount, currency]
+      properties:
+        mx_txn_id: { type: string }
+        op_payment_ref: { type: string }
+        status: { type: string, enum: [PENDING, COMPLETED, FAILED, REVERSED] }
+        amount: { type: string }
+        currency: { type: string }
+        purpose: { type: string }
+        ngb_ref: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        mx_txn_id: { type: string }

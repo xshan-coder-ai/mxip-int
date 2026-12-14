@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Inquiry worker (D-017): MI scheduled task. In a cluster with a coordination DB one node runs it;
+  MXTL's lease (SKIP LOCKED) keeps batches apart even if two run during failover.
+-->
+<task xmlns="http://ws.apache.org/ns/synapse" name="NgbInquiryTask"
+      class="org.apache.synapse.startup.tasks.MessageInjector" group="synapse.simple.quartz">
+  <trigger interval="30"/>
+  <property xmlns:task="http://www.wso2.org/products/wso2commons/tasks" name="injectTo" value="sequence"/>
+  <property xmlns:task="http://www.wso2.org/products/wso2commons/tasks" name="sequenceName" value="NgbInquirySeq"/>
+  <property xmlns:task="http://www.wso2.org/products/wso2commons/tasks" name="message">
+    <inquiry xmlns=""/>
+  </property>
+</task>

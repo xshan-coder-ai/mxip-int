@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Separate endpoint so inquiry has its own breaker and keeps running when dispatch's is open (D-CH11-1). -->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="NgbCoreBankInquiryEP">
+  <address uri="$SYSTEM:NGB_COREBANK_URL" format="soap12">
+    <timeout><duration>5000</duration><responseAction>fault</responseAction></timeout>
+    <suspendOnFailure>
+      <errorCodes>101503,101504,101505,101508</errorCodes>
+      <initialDuration>5000</initialDuration>
+      <progressionFactor>2.0</progressionFactor>
+      <maximumDuration>60000</maximumDuration>
+    </suspendOnFailure>
+  </address>
+</endpoint>

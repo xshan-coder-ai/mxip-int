@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MI-side 400s are not stored (D-016): the partner corrects the request and resends with a new key. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="Respond400Seq">
+  <payloadFactory media-type="json">
+    <format>{"type":"https://api.mx.example/problems/$1","title":"Bad request","status":400,"detail":"$2"}</format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:problem_type"/>
+      <arg evaluator="xml" expression="$ctx:problem_detail"/>
+    </args>
+  </payloadFactory>
+  <property name="HTTP_SC" value="400" scope="axis2"/>
+  <property name="messageType" value="application/problem+json" scope="axis2"/>
+  <property name="ContentType" value="application/problem+json" scope="axis2"/>
+  <respond/>
+</sequence>

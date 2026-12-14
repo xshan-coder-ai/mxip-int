@@ -1,0 +1,120 @@
+# MXIP local stack (LE-S, CH-77): one of everything, GA images, mocks for partners.
+# Not production-patched: GA WSO2 images carry no WSO2 Updates (D-004).
+#   make build && docker compose -f deploy/compose/docker-compose.yml up -d
+name: mxip
+
+x-otel: &otel
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: mxtl
+      POSTGRES_USER: mxtl_owner
+      POSTGRES_PASSWORD: dev-owner-pw          # dev only
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mxtl_owner -d mxtl"]
+      interval: 5s
+      retries: 20
+    ports: ["5432:5432"]
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    volumes:
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      retries: 20
+    ports: ["5672:5672", "15672:15672"]
+
+  mxtl-migrate:
+    image: flyway/flyway:11-alpine        # pin by digest via Renovate
+    depends_on: { postgres: { condition: service_healthy } }
+    command: ["-url=jdbc:postgresql://postgres:5432/mxtl", "-user=mxtl_owner", "-password=dev-owner-pw", "migrate"]
+    volumes: [ "../../services/mxtl-ledger/src/main/resources/db/migration:/flyway/sql:ro" ]
+    restart: "no"
+
+  mxtl:
+    image: mxip/mxtl-ledger:dev
+    build: { context: ../../services/mxtl-ledger }
+    depends_on:
+      mxtl-migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      <<: *otel
+      MXTL_DB_URL: jdbc:postgresql://postgres:5432/mxtl
+      MXTL_DB_USER: mxtl_app
+      MXTL_DB_PASSWORD: dev-app-pw
+      MXTL_RABBIT_HOST: rabbitmq
+      MXTL_RABBIT_USER: mxtl-relay
+      MXTL_RABBIT_PASSWORD: dev-relay-pw
+      SPRING_RABBITMQ_VIRTUAL_HOST: mx
+      MXTL_TRACE_SAMPLING: "1.0"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 10s
+      retries: 30
+    ports: ["8080:8080"]
+
+  ngb-mock:
+    image: wiremock/wiremock:3x
+    command: ["--global-response-templating", "--disable-banner"]
+    volumes:
+      - ../../mocks/ngb/mappings:/home/wiremock/mappings:ro
+      - ../../mocks/ngb/__files:/home/wiremock/__files:ro
+    ports: ["8089:8080"]
+
+  mi:
+    image: mxip/mi:dev
+    build: { context: ../../integration, dockerfile: mi/Dockerfile }
+    depends_on:
+      mxtl: { condition: service_healthy }
+    environment:
+      JAVA_OPTS: "-Dmx.ledger.base.url=http://mxtl:8080"
+      NGB_COREBANK_URL: http://ngb-mock:8080/CoreBank/TransferService
+      RABBIT_HOST: rabbitmq
+      RABBIT_PORT: "5672"
+      RABBIT_TLS: "false"
+      RABBIT_MI_PASSWORD: dev-mi-pw
+    volumes:
+      - ./mi/deployment.local.toml:/home/wso2carbon/wso2mi-4.6.0/conf/deployment.toml:ro
+      - ./mi/gateway-jwt.pem:/home/wso2carbon/secrets/gateway-jwt.pem:ro
+    ports: ["8290:8290", "8253:8253", "9164:9164"]
+
+  apim:
+    image: wso2/wso2am:4.7.0
+    ports: ["9443:9443", "8243:8243"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -skf https://localhost:9443/services/Version || exit 1"]
+      interval: 15s
+      retries: 40
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest   # pin by digest via Renovate
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: [ "../observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro" ]
+    ports: ["4317:4317", "4318:4318"]
+
+  jaeger:
+    image: jaegertracing/jaeger:latest
+    ports: ["16686:16686"]
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ../observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:latest
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata: {}

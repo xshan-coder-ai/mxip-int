@@ -1,0 +1,141 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ledger:
+    name: MXTL ledger (unit + Testcontainers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - run: mvn -B -ntp verify
+        working-directory: services/mxtl-ledger
+
+  mi:
+    name: MI project, extensions, architecture lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - name: Architecture conformance (T30-01)
+        run: python3 tests/arch/check_mi_boundaries.py integration/mi/src/main/wso2mi/artifacts
+      - name: Extensions (JWT handler) build + tests
+        run: mvn -B -ntp verify
+        working-directory: integration/mi-extensions
+      - name: Build CAR
+        run: mvn -B -ntp package
+        working-directory: integration/mi
+      - name: Resolve pinned JDBC driver for the MI image
+        run: |
+          mkdir -p integration/build/lib
+          mvn -B -ntp dependency:copy -Dartifact=org.postgresql:postgresql:42.7.8 -DoutputDirectory=integration/build/lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mi-build
+          path: |
+            integration/mi/target/*.car
+            integration/mi-extensions/target/*.jar
+            integration/build/lib/*.jar
+
+  contracts:
+    name: API contract lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: npx --yes @stoplight/spectral-cli@6 lint apim/payments-api/Definitions/swagger.yaml --ruleset .spectral.yaml
+
+  deploy-lint:
+    name: Helm + manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+      - run: |
+          helm lint deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true
+          helm template t deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true > /tmp/rendered.yaml
+      - name: kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -ignore-missing-schemas -summary /tmp/rendered.yaml deploy/k8s/network-policies/*.yaml
+
+  images:
+    name: Build, scan, sign images
+    if: github.ref == 'refs/heads/main'
+    needs: [ledger, mi, contracts, deploy-lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write          # keyless cosign signing
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: mi-build, path: integration }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: ledger
+        uses: docker/build-push-action@v6
+        with: { context: services/mxtl-ledger, push: true, tags: "ghcr.io/${{ github.repository }}/mxtl-ledger:${{ github.sha }}", provenance: mode=max, sbom: true }
+      - id: migrations
+        uses: docker/build-push-action@v6
+        with: { context: services/mxtl-ledger, file: services/mxtl-ledger/Dockerfile.migrations, push: true, tags: "ghcr.io/${{ github.repository }}/mxtl-migrations:${{ github.sha }}" }
+      - id: mi
+        uses: docker/build-push-action@v6
+        with:
+          context: integration
+          file: integration/mi/Dockerfile
+          push: true
+          tags: "ghcr.io/${{ github.repository }}/mi:${{ github.sha }}"
+          build-args: BASE_IMAGE=${{ vars.MI_BASE_IMAGE || 'wso2/wso2mi:4.6.0' }}
+          provenance: mode=max
+          sbom: true
+      - name: Trivy scan (fail on HIGH/CRITICAL with a fix)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: ghcr.io/${{ github.repository }}/mxtl-ledger:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: sigstore/cosign-installer@v3
+      - run: |
+          cosign sign --yes ghcr.io/${{ github.repository }}/mxtl-ledger@${{ steps.ledger.outputs.digest }}
+          cosign sign --yes ghcr.io/${{ github.repository }}/mxtl-migrations@${{ steps.migrations.outputs.digest }}
+          cosign sign --yes ghcr.io/${{ github.repository }}/mi@${{ steps.mi.outputs.digest }}
+
+  deploy-dev:
+    name: Deploy to dev (APIM via apictl, workloads via Helm)
+    if: github.ref == 'refs/heads/main'
+    needs: [images]
+    runs-on: [self-hosted, mx-dev]     # runner inside the dev network; no cluster creds in GitHub
+    environment: dev
+    steps:
+      - uses: actions/checkout@v5
+      - name: Helm upgrade (Z3 then Z2)
+        run: |
+          helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core --set mxtl.enabled=true \
+            --set mxtl.image.tag=${{ github.sha }} --atomic --timeout 10m
+          helm upgrade --install mxip-int deploy/helm/mxip -n mx-z2-int --set mi.enabled=true \
+            --set mi.image.tag=${{ github.sha }} --atomic --timeout 10m
+      - name: Import API to APIM dev
+        run: |
+          apictl login dev -k --username "$APIM_USER" --password "$APIM_PASSWORD"
+          apictl import api -f apim/payments-api -e dev --params apim/payments-api/Params/api_params.yaml --update --rotate-revision -k
+        env:
+          APIM_USER: ${{ secrets.APIM_DEV_USER }}
+          APIM_PASSWORD: ${{ secrets.APIM_DEV_PASSWORD }}
+      - name: Smoke + invariant check
+        run: k6 run tests/k6/payments-smoke.js -e BASE_URL=${{ vars.DEV_API_URL }} -e TOKEN=${{ secrets.DEV_PARTNER_TOKEN }}

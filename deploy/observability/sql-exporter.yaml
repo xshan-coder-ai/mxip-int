@@ -1,0 +1,25 @@
+# Queries for a SQL exporter (e.g. burningalchemist/sql_exporter) running with a read-only role.
+collectors:
+  - collector_name: mx_ledger
+    metrics:
+      - metric_name: mx_unknown_oldest_age_seconds
+        type: gauge
+        help: Age of the oldest UNKNOWN payment
+        values: [age]
+        query: SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(unknown_since)), 0) AS age FROM mx_transaction WHERE state = 'UNKNOWN'
+      - metric_name: mx_received_oldest_age_seconds
+        type: gauge
+        help: Age of the oldest RECEIVED payment
+        values: [age]
+        query: SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(updated_at)), 0) AS age FROM mx_transaction WHERE state = 'RECEIVED'
+      - metric_name: mx_outbox_unpublished_oldest_age_seconds
+        type: gauge
+        help: Age of the oldest unpublished outbox row
+        values: [age]
+        query: SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0) AS age FROM mx_outbox WHERE published_at IS NULL
+      - metric_name: mx_transactions_by_state
+        type: gauge
+        help: Payments per state
+        key_labels: [state]
+        values: [n]
+        query: SELECT state, count(*) AS n FROM mx_transaction GROUP BY state

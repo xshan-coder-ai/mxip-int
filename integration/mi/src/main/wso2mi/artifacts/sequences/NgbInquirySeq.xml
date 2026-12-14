@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Lease due UNKNOWN payments, ask NGB GetTransferStatus by e2e_id, report each answer. MXTL decides
+  whether the answer is definitive (POSTED, or NOT_FOUND after the finality window).
+  Bounded: at most 10 per run, sequential, so concurrent inquiries stay under R (oracle O6).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbInquirySeq" onError="NgbInquiryErrorSeq">
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="uri.var.ledger_path" value="/v1/inquiry/lease?limit=10"/>
+  <payloadFactory media-type="json"><format>{}</format><args/></payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <call><endpoint key="MxtlLedgerCommandEP"/></call>
+  <filter xpath="count(//items) = 0">
+    <then><drop/></then>
+  </filter>
+  <iterate expression="//jsonObject/items" sequential="true" continueParent="false" id="inquiry">
+    <target>
+      <sequence>
+        <property name="mx_txn_id" expression="//items/mx_txn_id/text()"/>
+        <property name="e2e_id" expression="//items/e2e_id/text()"/>
+        <property name="claim_version" expression="//items/claim_version/text()"/>
+        <payloadFactory media-type="xml">
+          <format>
+            <ngb:GetTransferStatusRequest xmlns:ngb="urn:example:ngb:corebank:v1">
+              <ngb:EndToEndId>$1</ngb:EndToEndId>
+            </ngb:GetTransferStatusRequest>
+          </format>
+          <args><arg evaluator="xml" expression="$ctx:e2e_id"/></args>
+        </payloadFactory>
+        <header name="Action" scope="default" value="urn:example:ngb:corebank:v1:GetTransferStatus"/>
+        <property name="messageType" value="application/soap+xml" scope="axis2"/>
+        <property name="answer" value="ERROR"/>
+        <call><endpoint key="NgbCoreBankInquiryEP"/></call>
+        <switch source="//*[local-name()='GetTransferStatusResponse']/*[local-name()='Status']/text()">
+          <case regex="POSTED">
+            <property name="answer" value="POSTED"/>
+            <property name="ngb_ref" expression="//*[local-name()='GetTransferStatusResponse']/*[local-name()='NgbRef']/text()"/>
+          </case>
+          <case regex="NOT_FOUND"><property name="answer" value="NOT_FOUND"/></case>
+          <case regex="PROCESSING"><property name="answer" value="PROCESSING"/></case>
+          <default><property name="answer" value="ERROR"/></default>
+        </switch>
+        <property name="uri.var.ledger_path" expression="fn:concat('/v1/transactions/', $ctx:mx_txn_id, '/inquiry-result')"/>
+        <payloadFactory media-type="json">
+          <format>{"claim_version":$1,"answer":"$2","ngb_ref":"$3"}</format>
+          <args>
+            <arg evaluator="xml" expression="$ctx:claim_version"/>
+            <arg evaluator="xml" expression="$ctx:answer"/>
+            <arg evaluator="xml" expression="$ctx:ngb_ref"/>
+          </args>
+        </payloadFactory>
+        <property name="messageType" value="application/json" scope="axis2"/>
+        <call><endpoint key="MxtlLedgerCommandEP"/></call>
+        <log category="INFO">
+          <property name="event" value="inquiry-result"/>
+          <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+          <property name="answer" expression="$ctx:answer"/>
+        </log>
+      </sequence>
+    </target>
+  </iterate>
+</sequence>

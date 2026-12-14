@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1.7
+FROM eclipse-temurin:21-jdk-noble AS build
+WORKDIR /src
+COPY pom.xml .
+RUN --mount=type=cache,target=/root/.m2 mvn -q -B dependency:go-offline || true
+COPY src src
+RUN --mount=type=cache,target=/root/.m2 mvn -q -B -DskipTests package \
+ && java -Djarmode=tools -jar target/mxtl-ledger-*.jar extract --layers --launcher --destination /out
+
+FROM eclipse-temurin:21-jre-noble
+RUN groupadd -r -g 10001 mxtl && useradd -r -u 10001 -g mxtl mxtl
+WORKDIR /app
+COPY --from=build /out/dependencies/ ./
+COPY --from=build /out/spring-boot-loader/ ./
+COPY --from=build /out/snapshot-dependencies/ ./
+COPY --from=build /out/application/ ./
+USER 10001
+EXPOSE 8080
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
+ENTRYPOINT ["java", "org.springframework.boot.loader.launch.JarLauncher"]

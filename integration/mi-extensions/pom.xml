@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.meridian.mx</groupId>
+  <artifactId>mi-extensions</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <name>MXIP MI extensions (API handlers)</name>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>  <!-- runs on any JDK MI 4.6 supports -->
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- Pinned to wso2/micro-integrator v4.6.0 root pom (synapse.version, axis2.wso2.version). -->
+    <synapse.version>4.1.0-wso2v48</synapse.version>
+    <axis2.version>1.6.1-wso2v127</axis2.version>
+    <junit.version>5.13.4</junit.version>
+  </properties>
+
+  <repositories>
+    <repository>
+      <id>wso2-public</id>
+      <url>https://maven.wso2.org/nexus/content/groups/wso2-public/</url>
+    </repository>
+  </repositories>
+
+  <dependencies>
+    <dependency><groupId>org.apache.synapse</groupId><artifactId>synapse-core</artifactId><version>${synapse.version}</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.apache.synapse</groupId><artifactId>synapse-commons</artifactId><version>${synapse.version}</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.apache.axis2.wso2</groupId><artifactId>axis2</artifactId><version>${axis2.version}</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>${junit.version}</version><scope>test</scope></dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+    </plugins>
+  </build>
+</project>

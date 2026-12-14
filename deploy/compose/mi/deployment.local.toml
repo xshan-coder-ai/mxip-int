@@ -1,0 +1,23 @@
+# LOCAL DEV ONLY: no mTLS, no cluster, no coordination DB, dev keystores from the GA image.
+[server]
+hostname = "localhost"
+
+[keystore.primary]
+file_name = "repository/resources/security/wso2carbon.jks"
+password = "wso2carbon"
+alias = "wso2carbon"
+key_password = "wso2carbon"
+
+[truststore]
+file_name = "repository/resources/security/client-truststore.jks"
+password = "wso2carbon"
+
+[mediation]
+flow.statistics.enable = true
+flow.statistics.capture_all = true
+flow.statistics.collect_payloads = false
+
+[opentelemetry]
+enable = true
+type = "otlp"
+url = "http://otel-collector:4317"

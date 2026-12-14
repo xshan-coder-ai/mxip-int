@@ -1,0 +1,47 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: mx-z2-int }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Only the APIM gateway (Z1) reaches MI's HTTPS listener (mTLS + backend JWT).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mi-ingress, namespace: mx-z2-int }
+spec:
+  podSelector: { matchLabels: { app: mi } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z1-dmz } }
+          podSelector: { matchLabels: { app.kubernetes.io/component: universal-gateway } }
+      ports: [ { protocol: TCP, port: 8253 } ]
+    - from: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
+      ports: [ { protocol: TCP, port: 9201 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mi-egress, namespace: mx-z2-int }
+spec:
+  podSelector: { matchLabels: { app: mi } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { app: mxtl } }
+      ports: [ { protocol: TCP, port: 8080 } ]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { app: rabbitmq } }
+      ports: [ { protocol: TCP, port: 5671 } ]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { app: pg-int } }       # coordination DB only
+      ports: [ { protocol: TCP, port: 5432 } ]
+    - to: [ { ipBlock: { cidr: 10.250.0.0/24 } } ]            # NGB private link egress (placeholder CIDR, D-CH31-2)
+      ports: [ { protocol: TCP, port: 8443 } ]
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
+      ports: [ { protocol: TCP, port: 4317 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]

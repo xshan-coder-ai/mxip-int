@@ -1,0 +1,66 @@
+# Z3 core (admin access only). Default deny, then the crossings of TBL-CH30-06 / CH-31 only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: mx-z3-core }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# MI (Z2) -> MXTL Ledger API. Nothing else reaches MXTL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mxtl-ingress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: mxtl } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
+          podSelector: { matchLabels: { app: mi } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } }
+      ports: [ { protocol: TCP, port: 8080 } ]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mxtl-egress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: mxtl } }
+  policyTypes: [Egress]
+  egress:
+    - to: [ { podSelector: { matchLabels: { app: pg-ledger } } } ]
+      ports: [ { protocol: TCP, port: 5432 } ]
+    - to: [ { podSelector: { matchLabels: { app: rabbitmq } } } ]
+      ports: [ { protocol: TCP, port: 5671 } ]
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } } } ]
+      ports: [ { protocol: TCP, port: 4318 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
+---
+# Ledger database: only MXTL (and the migration Job). MI has NO path (D-CH28-1, T30-03).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: pg-ledger-ingress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: pg-ledger } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: mxtl } }
+        - podSelector: { matchLabels: { app: mxtl-migrate } }
+      ports: [ { protocol: TCP, port: 5432 } ]
+---
+# Broker: relay publishes from Z3, MI consumes from Z2 (D-023, broker in Z3).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: rabbitmq-ingress, namespace: mx-z3-core }
+spec:
+  podSelector: { matchLabels: { app: rabbitmq } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: mxtl } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z2-int } }
+          podSelector: { matchLabels: { app: mi } }
+      ports: [ { protocol: TCP, port: 5671 } ]
+    - from: [ { podSelector: { matchLabels: { app: rabbitmq } } } ]   # quorum replication
+      ports: [ { protocol: TCP, port: 25672 }, { protocol: TCP, port: 4369 } ]

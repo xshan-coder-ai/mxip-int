@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WSO2 Integrator: MI 4.6.0 project. Mirrors the default profile of the MI for VS Code generated
+  root pom (wso2/mi-vscode packages/mi-migration-core/src/templates.ts, LATEST_CAR_PLUGIN_VERSION
+  5.4.21). The car goal runs in the compile phase; `mvn package` writes target/*.car.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.meridian.mx</groupId>
+  <artifactId>mxip-mi</artifactId>
+  <version>0.1.0</version>
+  <packaging>pom</packaging>
+  <name>mxip-mi</name>
+  <description>MXIP mediation: Payments API, NGB dispatch, inquiry</description>
+
+  <properties>
+    <versionedDeployment>false</versionedDeployment>
+    <project.scm.id>integration-project</project.scm.id>
+    <project.runtime.version>4.6.0</project.runtime.version>
+    <dockerfile.base.image>wso2/wso2mi:${project.runtime.version}</dockerfile.base.image>
+    <car.plugin.version>5.4.21</car.plugin.version>
+    <test.server.type>local</test.server.type>
+    <test.server.host>localhost</test.server.host>
+    <test.server.port>9008</test.server.port>
+    <test.server.path>/</test.server.path>
+    <test.server.version>${project.runtime.version}</test.server.version>
+    <testServerDownloadLink></testServerDownloadLink>
+    <maven.test.skip>false</maven.test.skip>
+  </properties>
+
+  <repositories>
+    <repository>
+      <id>wso2-nexus</id>
+      <url>https://maven.wso2.org/nexus/content/groups/wso2-public/</url>
+      <releases><enabled>true</enabled><updatePolicy>daily</updatePolicy></releases>
+    </repository>
+  </repositories>
+  <pluginRepositories>
+    <pluginRepository>
+      <id>wso2-nexus</id>
+      <url>https://maven.wso2.org/nexus/content/groups/wso2-public/</url>
+      <releases><enabled>true</enabled><updatePolicy>daily</updatePolicy></releases>
+    </pluginRepository>
+  </pluginRepositories>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.wso2.maven</groupId>
+        <artifactId>vscode-car-plugin</artifactId>
+        <version>${car.plugin.version}</version>
+        <extensions>true</extensions>
+        <executions>
+          <execution>
+            <phase>compile</phase>
+            <goals><goal>car</goal></goals>
+            <configuration/>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

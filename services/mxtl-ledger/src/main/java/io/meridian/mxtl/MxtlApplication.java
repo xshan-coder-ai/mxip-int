@@ -1,0 +1,16 @@
+package io.meridian.mxtl;
+
+import io.meridian.mxtl.config.MxtlProperties;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+@SpringBootApplication
+@EnableScheduling
+@EnableConfigurationProperties(MxtlProperties.class)
+public class MxtlApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(MxtlApplication.class, args);
+    }
+}

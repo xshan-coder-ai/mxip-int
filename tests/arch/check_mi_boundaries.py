@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Architecture conformance for MI artifacts (T30-01, T30-06 guard).
+
+Fails the build when an MI artifact:
+  * touches a database (dblookup, dbreport, JDBC message stores, data services) - D-CH28-1
+  * contains a script mediator (logic belongs in MXTL or a tested Java extension)
+  * logs a payload ($body, full message) - D-CH29-3
+  * hardcodes a secret-looking value
+Usage: check_mi_boundaries.py <artifacts-dir>
+"""
+import pathlib
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+NS = "{http://ws.apache.org/ns/synapse}"
+FORBIDDEN_ELEMENTS = {"dblookup", "dbreport", "script", "class"}
+FORBIDDEN_TEXT = [
+    (re.compile(r"jdbc:", re.I), "JDBC URL in an MI artifact"),
+    (re.compile(r'level="full"'), "full-message log"),
+    (re.compile(r"\$body"), "payload in an expression that may be logged"),
+    (re.compile(r'(password|secret|token)"\s*>\s*[^<${\s][^<]*<', re.I), "literal secret value"),
+]
+
+
+def check(path: pathlib.Path) -> list[str]:
+    problems = []
+    text = path.read_text(encoding="utf-8")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as e:
+        return [f"{path}: not well-formed XML: {e}"]
+    for el in root.iter():
+        tag = el.tag.replace(NS, "")
+        if tag in FORBIDDEN_ELEMENTS:
+            problems.append(f"{path}: forbidden mediator <{tag}>")
+        if tag == "messageStore" and "jdbc" in (el.get("class") or "").lower():
+            problems.append(f"{path}: JDBC message store")
+        if tag == "log":
+            for prop in el.iter(f"{NS}property"):
+                if "$body" in (prop.get("expression") or "") or "json-eval($)" in (prop.get("expression") or ""):
+                    problems.append(f"{path}: payload logged in <log>")
+    for rx, why in FORBIDDEN_TEXT:
+        if rx.search(text):
+            problems.append(f"{path}: {why}")
+    return problems
+
+
+def main() -> int:
+    base = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "integration/mi/src/main/wso2mi/artifacts")
+    files = sorted(base.rglob("*.xml"))
+    if not files:
+        print(f"no artifacts under {base}", file=sys.stderr)
+        return 2
+    problems = [p for f in files for p in check(f)]
+    for p in problems:
+        print("FAIL", p)
+    print(f"{len(files)} artifacts checked, {len(problems)} problems")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,11 @@
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:ngb="urn:example:ngb:corebank:v1">
+  <soap:Body>
+    <soap:Fault>
+      <soap:Code>
+        <soap:Value>soap:Sender</soap:Value>
+        <soap:Subcode><soap:Value>ngb:InsufficientFunds</soap:Value></soap:Subcode>
+      </soap:Code>
+      <soap:Reason><soap:Text xml:lang="en">Debtor settlement account has insufficient funds</soap:Text></soap:Reason>
+    </soap:Fault>
+  </soap:Body>
+</soap:Envelope>

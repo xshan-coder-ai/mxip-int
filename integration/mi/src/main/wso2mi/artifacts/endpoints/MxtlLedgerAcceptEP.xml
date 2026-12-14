@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 3 s: above MXTL's accept lock_timeout (2 s) so a same-key wait surfaces as 409, not a timeout (CH-25). -->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="MxtlLedgerAcceptEP">
+  <http method="post" uri-template="{+uri.var.ledger_base}/v1/accept">
+    <timeout>
+      <duration>3000</duration>
+      <responseAction>fault</responseAction>
+    </timeout>
+    <!-- No suspension: every request must reach the ledger or fail visibly. -->
+    <suspendOnFailure><errorCodes>-1</errorCodes><initialDuration>0</initialDuration><progressionFactor>1.0</progressionFactor><maximumDuration>0</maximumDuration></suspendOnFailure>
+    <markForSuspension><errorCodes>-1</errorCodes></markForSuspension>
+  </http>
+</endpoint>

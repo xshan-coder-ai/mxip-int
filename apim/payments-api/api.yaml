@@ -1,0 +1,51 @@
+# apictl project descriptor for APIM 4.7.0 (apictl 4.7.x).
+# Bootstrap/refresh with:  apictl init PaymentsAPI --oas Definitions/swagger.yaml
+# then diff against this file. Field names follow apictl's export format; keep them in sync with
+# a real `apictl export api` from the dev environment before the first release.
+type: api
+version: v4.7.0
+data:
+  name: PaymentsAPI
+  context: /payments
+  version: v1
+  provider: admin
+  lifeCycleStatus: CREATED
+  type: HTTP
+  transport: [https]
+  isDefaultVersion: true
+  enableSchemaValidation: true          # gateway rejects malformed bodies before MI (D-CH20-1)
+  policies: [Gold, Silver]              # subscription tiers (see apim/throttling)
+  apiThrottlingPolicy: MxPartnerBurst
+  authorizationHeader: Authorization
+  securityScheme: [oauth2, mutualssl, oauth_basic_auth_api_key_mandatory]
+  keyManagers: [all]
+  visibility: RESTRICTED
+  visibleRoles: [mx-partner]
+  corsConfiguration:
+    corsConfigurationEnabled: false     # server-to-server API
+  endpointConfig:
+    endpoint_type: http
+    production_endpoints:
+      url: https://mi.mx-z2-int.svc:8253/payments/v1
+      config:
+        actionDuration: "5000"          # > MI's 3 s ledger timeout; MI answers 503 first (D-015)
+        actionSelect: fault
+        retryTimeOut: "0"               # never retry a POST at the gateway
+    sandbox_endpoints:
+      url: https://mi.mx-z2-int.svc:8253/payments/v1
+  operations:
+    - target: /
+      verb: POST
+      authType: Application
+      throttlingPolicy: Unlimited
+      scopes: [payments:write]
+    - target: /{mx_txn_id}
+      verb: GET
+      authType: Application
+      throttlingPolicy: Unlimited
+      scopes: [payments:read]
+  scopes:
+    - scope: { name: payments:write, displayName: payments:write, description: Submit payments, bindings: [mx-partner] }
+      shared: false
+    - scope: { name: payments:read, displayName: payments:read, description: Read payment status, bindings: [mx-partner] }
+      shared: false

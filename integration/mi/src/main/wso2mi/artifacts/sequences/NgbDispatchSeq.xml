@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Dispatch one accepted payment to NGB (FIG-CH30-03):
+    1. claim in MXTL (RECEIVED -> SUBMITTING, ATTEMPT_STARTED journalled before the bank call)
+    2. SubmitTransfer (SOAP 1.2) with the fixed e2e_id
+    3. report the classified outcome; the ledger maps it to a state.
+  Retries and state decisions live in MXTL and the broker, never in this sequence (D-CH30-1).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbDispatchSeq" onError="NgbDispatchFaultSeq">
+  <property name="mx_txn_id" expression="json-eval($.mx_txn_id)"/>
+  <property name="correlation_id" expression="json-eval($.correlation_id)"/>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+
+  <!-- 1. Claim -->
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/transactions/', $ctx:mx_txn_id, '/claim')"/>
+  <header name="X-Correlation-ID" scope="transport" expression="$ctx:correlation_id"/>
+  <payloadFactory media-type="json"><format>{}</format><args/></payloadFactory>
+  <property name="dispatch_stage" value="claim"/>
+  <call>
+    <endpoint key="MxtlLedgerCommandEP"/>
+  </call>
+  <switch source="$axis2:HTTP_SC">
+    <case regex="200">
+      <property name="claim_version" expression="json-eval($.claim_version)"/>
+      <property name="e2e_id" expression="json-eval($.e2e_id)"/>
+      <property name="amount" expression="json-eval($.amount)"/>
+      <property name="currency" expression="json-eval($.currency)"/>
+      <property name="creditor" expression="json-eval($.creditor_ngb_account)"/>
+    </case>
+    <case regex="409">
+      <!-- Duplicate delivery or already dispatched: ack and stop. -->
+      <log category="INFO"><property name="event" value="dispatch-not-claimable"/><property name="mx_txn_id" expression="$ctx:mx_txn_id"/></log>
+      <drop/>
+    </case>
+    <default>
+      <!-- Ledger refused or failed: nothing was sent to NGB, so nack for a delayed retry. -->
+      <property name="SET_ROLLBACK_ONLY" value="true" scope="default"/>
+      <drop/>
+    </default>
+  </switch>
+
+  <!-- 2. SubmitTransfer. Amount string goes through unchanged (O7). -->
+  <payloadFactory media-type="xml">
+    <format>
+      <ngb:SubmitTransferRequest xmlns:ngb="urn:example:ngb:corebank:v1">
+        <ngb:EndToEndId>$1</ngb:EndToEndId>
+        <ngb:Amount currency="$2">$3</ngb:Amount>
+        <ngb:CreditorAccount>$4</ngb:CreditorAccount>
+      </ngb:SubmitTransferRequest>
+    </format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:e2e_id"/>
+      <arg evaluator="xml" expression="$ctx:currency"/>
+      <arg evaluator="xml" expression="$ctx:amount"/>
+      <arg evaluator="xml" expression="$ctx:creditor"/>
+    </args>
+  </payloadFactory>
+  <header name="Action" scope="default" value="urn:example:ngb:corebank:v1:SubmitTransfer"/>
+  <property name="messageType" value="application/soap+xml" scope="axis2"/>
+  <property name="dispatch_stage" value="ngb"/>
+  <call>
+    <endpoint key="NgbCoreBankEP"/>
+  </call>
+
+  <!-- 3. Classify. Only documented business faults are definitive rejections (I1). -->
+  <filter xpath="boolean(//*[local-name()='Fault'])">
+    <then>
+      <property name="fault_code" expression="//*[local-name()='Fault']//*[local-name()='Subcode']/*[local-name()='Value']/text()"/>
+      <filter source="$ctx:fault_code" regex="^(ngb:)?(InsufficientFunds|AccountClosed|InvalidCreditorAccount|AmountLimitExceeded)$">
+        <then><property name="outcome" value="REJECTED_BY_BANK"/></then>
+        <else><property name="outcome" value="AMBIGUOUS"/></else>
+      </filter>
+    </then>
+    <else>
+      <property name="ngb_ref" expression="//*[local-name()='SubmitTransferResponse']/*[local-name()='NgbRef']/text()"/>
+      <filter xpath="string-length($ctx:ngb_ref) &gt; 0">
+        <then><property name="outcome" value="COMPLETED"/></then>
+        <else><property name="outcome" value="AMBIGUOUS"/></else>
+      </filter>
+    </else>
+  </filter>
+  <sequence key="ReportOutcomeSeq"/>
+</sequence>

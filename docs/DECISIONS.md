@@ -1,0 +1,54 @@
+# Platform decisions (ADR index)
+
+Handbook decisions (D-xxx) are inherited unchanged and referenced in code comments. Decisions new to this repository are numbered **P-xxx**. Status follows the handbook's TBL-CH34-01 (Proposed → Final → Superseded).
+
+## Inherited from the handbook
+
+| ID | Decision | Where it lives in code |
+|---|---|---|
+| D-001 | APIM 4.7.0, MI 4.6.0 | images, `pom.xml`, `api.yaml` |
+| D-010 | Key scope (client_id, key), 24 h | `mx_idempotency` PK, `mxtl.idempotency.retention` |
+| D-011 / D-016 | 400 / 409 / 422 rules; only 202 and ledger 422 stored | `AcceptService`, `Problems`, `Respond400Seq` |
+| D-015 | POST always async, 202 after persistence | `AcceptService`, `LedgerUnavailableSeq` |
+| D-017 | Inquiry = MI scheduled task + MXTL lease | `NgbInquiryTask`, `leaseInquiries` (SKIP LOCKED) |
+| D-021 | Outbox → broker → competing MI consumers; claim fence; re-drive | `OutboxRelay`, `claim`, `redriveStaleReceived` |
+| D-023 | RabbitMQ quorum queues in Z3 | `definitions.json`, NetworkPolicies |
+| D-025 | `e2e_id = 'MXE' ‖ mx_txn_id`, fixed at acceptance | `insertTransaction` |
+| D-CH28-1 | MI never touches the ledger DB | NetworkPolicy, `tests/arch` |
+| D-CH30-1 | Layer responsibilities | ARCHITECTURE §3 |
+| D-CH37-1/2/4 | Unique-index wait + lock_timeout; fingerprint fp1; stored bytes | `insertIdempotency`, `Fingerprint`, `Json` |
+
+## New in this repository
+
+### P-001 Custom services in Java 21 + Spring Boot 4 — Proposed
+- **Problem:** MXTL (system of record) is custom code; which language and framework?
+- **Options:** (a) Java 21 + Spring Boot; (b) Ballerina / WSO2 Integrator: BI; (c) .NET 10; (d) Go.
+- **Choice:** (a). One JVM, JDK and patch stream with the WSO2 runtimes; MI extensions (handlers, class mediators) are Java too, so one skill set covers both. Mature PostgreSQL, AMQP, Testcontainers and OpenTelemetry support; virtual threads for blocking JDBC.
+- **Why not (b):** strong for integration services, but the ledger needs explicit control of transactions and lock timeouts, and the hiring pool is smaller. Revisit for lightweight adapters (e.g. a future PSP onboarding) where BI's low-code view helps.
+- **Why not (c):** a capable option, but a second runtime stack to patch, scan and staff.
+- **Revisit trigger:** team composition; a WSO2 roadmap change that makes BI the only supported pro-code path.
+
+### P-002 Mediation stays in MI Synapse artifacts — Final (follows D-001)
+MI 4.6 artifacts built with WSO2 Integrator: MI for VS Code; no script mediators; Java only in tested extensions. Aligns with the MI Developer certification path. WSO2 Integrator 5.0 ships MI 4.6 as a profile, so this choice holds inside the unified product.
+
+### P-003 Explicit SQL (JdbcClient), not JPA — Final
+Idempotency and fencing depend on exact locking (`ON CONFLICT DO NOTHING` waits, `SKIP LOCKED`, compare-and-set). Hand-written SQL keeps that reviewable and is checked by the PostgreSQL parser in CI.
+
+### P-004 Stored responses written by a deterministic JSON writer — Final
+Replays must be byte-identical for 24 h across deployments; a library's serialiser settings must not change stored bytes.
+
+### P-005 Secrets via External Secrets Operator — Proposed (**changes the D-CH29-1 mechanism**)
+- **Handbook:** MI reads flow secrets from HashiCorp through the Vault Java driver.
+- **Here:** Vault stays the source; ESO syncs to Kubernetes Secrets, injected as env vars (`$SYSTEM:` / `$env{}`), the same for MI, MXTL and the migration Job.
+- **Why:** one mechanism for every workload, no Vault driver in the MI image, rotation by ESO refresh plus a rolling restart.
+- **Cost:** secrets exist as Kubernetes Secrets (etcd encryption and RBAC required); rotation needs a restart.
+- **Needs approval** because it amends a handbook decision.
+
+### P-006 MI replicas fixed, MXTL autoscaled — Final
+MI consumer count × prefetch is the concurrency limit toward NGB (oracle O6), so MI does not autoscale. MXTL is stateless and scales on CPU.
+
+### P-007 Dispatch deadline in MXTL — Proposed
+A SUBMITTING payment with no outcome after 2 min moves to UNKNOWN with evidence `NO_OUTCOME_BEFORE_DEADLINE`. Closes the gap where MI crashes, or its outcome report fails, after claiming.
+
+### P-008 APIOps with apictl; workloads with Helm; images signed — Final
+One pipeline: build → test → lint (architecture, contract, manifests) → image + SBOM → scan → sign → deploy (Helm `--atomic`, `apictl import --rotate-revision`) → k6 invariants.

@@ -1,0 +1,166 @@
+{
+  "vhosts": [
+    {
+      "name": "mx"
+    }
+  ],
+  "users": [
+    {
+      "name": "mxtl-relay",
+      "password_hash": "3PpUVq2xgItoJLxPJjwt8M5LYQG+j3dWRF//UUVi9uWQy5MD",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "mi-dispatch",
+      "password_hash": "hJNKsu6+2RhKQV5ZR93/7xPjT+uoDq8oyOPET9GWTRDUHPYi",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "mx-admin",
+      "password_hash": "zbn9JWqwuHnEviibrU+mHDtprwUniBGXhqd0krheJXry32jH",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [
+        "administrator"
+      ]
+    }
+  ],
+  "permissions": [
+    {
+      "user": "mxtl-relay",
+      "vhost": "mx",
+      "configure": "^$",
+      "write": "^mx\\.payment$",
+      "read": "^$"
+    },
+    {
+      "user": "mi-dispatch",
+      "vhost": "mx",
+      "configure": "^$",
+      "write": "^mx\\.(retry|error)$",
+      "read": "^(ngb-dispatch|webhook-dispatch)$"
+    },
+    {
+      "user": "mx-admin",
+      "vhost": "mx",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "mx.payment",
+      "vhost": "mx",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "mx.retry",
+      "vhost": "mx",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "mx.error",
+      "vhost": "mx",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "ngb-dispatch",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "mx.retry",
+        "x-dead-letter-routing-key": "ngb-dispatch",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish",
+        "x-delivery-limit": 20
+      }
+    },
+    {
+      "name": "ngb-dispatch.retry",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "mx.payment",
+        "x-dead-letter-routing-key": "payment.received",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-overflow": "reject-publish"
+      }
+    },
+    {
+      "name": "webhook-dispatch",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "mx.error",
+        "x-delivery-limit": 10
+      }
+    },
+    {
+      "name": "mx-parked",
+      "vhost": "mx",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "mx.payment",
+      "vhost": "mx",
+      "destination": "ngb-dispatch",
+      "destination_type": "queue",
+      "routing_key": "payment.received",
+      "arguments": {}
+    },
+    {
+      "source": "mx.payment",
+      "vhost": "mx",
+      "destination": "webhook-dispatch",
+      "destination_type": "queue",
+      "routing_key": "payment.final",
+      "arguments": {}
+    },
+    {
+      "source": "mx.retry",
+      "vhost": "mx",
+      "destination": "ngb-dispatch.retry",
+      "destination_type": "queue",
+      "routing_key": "ngb-dispatch",
+      "arguments": {}
+    },
+    {
+      "source": "mx.error",
+      "vhost": "mx",
+      "destination": "mx-parked",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    }
+  ],
+  "_comment": "LOCAL DEV ONLY. Passwords: mxtl-relay/dev-relay-pw, mi-dispatch/dev-mi-pw, mx-admin/dev-admin-pw. Production users and passwords come from Vault's RabbitMQ secrets engine; never reuse this file."
+}

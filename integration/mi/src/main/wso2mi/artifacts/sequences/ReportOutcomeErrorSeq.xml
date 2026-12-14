@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="ReportOutcomeErrorSeq">
+  <log category="ERROR">
+    <property name="event" value="outcome-report-failed"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="outcome" expression="$ctx:outcome"/>
+    <property name="note" value="ack; MXTL dispatch deadline will move the payment to UNKNOWN"/>
+  </log>
+  <drop/>
+</sequence>

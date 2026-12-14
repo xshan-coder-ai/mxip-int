@@ -1,0 +1,9 @@
+<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:ngb="urn:example:ngb:corebank:v1">
+  <soap:Body>
+    <ngb:GetTransferStatusResponse>
+      <ngb:EndToEndId>{{xPath request.body '//*[local-name()="EndToEndId"]/text()'}}</ngb:EndToEndId>
+      <ngb:Status>POSTED</ngb:Status>
+      <ngb:NgbRef>NGB-INQ-{{randomValue length=10 type='NUMERIC'}}</ngb:NgbRef>
+    </ngb:GetTransferStatusResponse>
+  </soap:Body>
+</soap:Envelope>

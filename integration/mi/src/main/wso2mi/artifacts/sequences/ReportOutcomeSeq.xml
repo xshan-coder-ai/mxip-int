@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Report the classified NGB outcome to MXTL. If the report itself fails the message is NOT nacked
+  for redelivery (the claim is no longer RECEIVED, a redelivery would only 409): MXTL's dispatch
+  deadline moves the payment to UNKNOWN and inquiry resolves it.
+  NOT_SENT is the exception: after recording it the message is nacked so the DLX retry path
+  re-triggers dispatch with the same e2e_id.
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="ReportOutcomeSeq" onError="ReportOutcomeErrorSeq">
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/transactions/', $ctx:mx_txn_id, '/outcome')"/>
+  <payloadFactory media-type="json">
+    <format>{"claim_version":$1,"outcome":"$2","ngb_ref":"$3","evidence":{"fault_code":"$4","stage":"dispatch"}}</format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:claim_version"/>
+      <arg evaluator="xml" expression="$ctx:outcome"/>
+      <arg evaluator="xml" expression="$ctx:ngb_ref"/>
+      <arg evaluator="xml" expression="$ctx:fault_code"/>
+    </args>
+  </payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="ContentType" value="application/json" scope="axis2"/>
+  <header name="X-Correlation-ID" scope="transport" expression="$ctx:correlation_id"/>
+  <call>
+    <endpoint key="MxtlLedgerCommandEP"/>
+  </call>
+  <log category="INFO">
+    <property name="event" value="dispatch-outcome"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="outcome" expression="$ctx:outcome"/>
+    <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+  </log>
+  <filter source="$ctx:outcome" regex="NOT_SENT">
+    <then><property name="SET_ROLLBACK_ONLY" value="true" scope="default"/></then>
+  </filter>
+  <drop/>
+</sequence>

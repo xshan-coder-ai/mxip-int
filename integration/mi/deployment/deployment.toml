@@ -1,0 +1,56 @@
+# WSO2 Integrator: MI 4.6.0 runtime configuration for MXIP (Z2).
+# Secrets arrive as env vars from Kubernetes Secrets that External Secrets Operator syncs from
+# HashiCorp Vault (D-CH29-1); none are literal here.
+# Verify every block against the MI 4.6.0 docs before first production use.
+
+[server]
+hostname = "localhost"
+offset = 0
+
+[keystore.primary]
+file_name = "repository/resources/security/mi-keystore.jks"
+password = "$env{MI_KEYSTORE_PASSWORD}"
+alias = "mx-mi"
+key_password = "$env{MI_KEYSTORE_PASSWORD}"
+
+[truststore]
+file_name = "repository/resources/security/mi-truststore.jks"
+password = "$env{MI_TRUSTSTORE_PASSWORD}"
+
+# Gateway -> MI is mTLS on the HTTPS passthrough listener (8253).
+[transport.http]
+listener.verify_client = "require"
+
+# Coordination DB: one active node for scheduled tasks (inquiry worker, D-017).
+[[datasource]]
+id = "WSO2_COORDINATION_DB"
+url = "jdbc:postgresql://pg-int.mx-z3-core.svc:5432/mi_coordination?sslmode=verify-full"
+username = "mi_coord"
+password = "$env{MI_COORD_DB_PASSWORD}"
+driver = "org.postgresql.Driver"
+pool_options.maxActive = 10
+pool_options.testOnBorrow = true
+
+[cluster_config]
+enable = true
+domain = "mxip.mi"
+
+# Tracing: spans per mediator, IDs only. Payloads and mediation properties stay out (D-CH29-3).
+[mediation]
+flow.statistics.enable = true
+flow.statistics.capture_all = true
+flow.statistics.collect_payloads = false
+flow.statistics.collect_mediation_properties = false
+
+[opentelemetry]
+enable = true
+type = "otlp"
+url = "http://otel-collector.mx-observability.svc:4317"
+
+# Metrics for Prometheus (scraped from the management port).
+[[synapse_handlers]]
+name = "CustomObservabilityHandler"
+class = "org.wso2.micro.integrator.observability.metric.handler.MetricHandler"
+
+[management_api]
+enable = true

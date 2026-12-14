@@ -1,0 +1,13 @@
+extends: ["spectral:oas"]
+rules:
+  # Money is a string in every schema (no binary floating point).
+  mx-amount-is-string:
+    description: amount fields must be strings
+    given: "$..properties.amount"
+    then: { field: type, function: pattern, functionOptions: { match: "^string$" } }
+    severity: error
+  mx-post-requires-idempotency-key:
+    description: POST operations must declare a required Idempotency-Key header
+    given: "$.paths[*].post.parameters[?(@.name == 'Idempotency-Key')]"
+    then: { field: required, function: truthy }
+    severity: error

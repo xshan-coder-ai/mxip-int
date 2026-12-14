@@ -1,0 +1,9 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
+  "packageRules": [
+    { "matchPackageNames": ["wso2/wso2am", "wso2/wso2mi"], "enabled": false,
+      "description": "WSO2 versions change only through an ADR (D-001)" },
+    { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true }
+  ]
+}

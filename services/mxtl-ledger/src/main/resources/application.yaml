@@ -1,0 +1,75 @@
+spring:
+  application:
+    name: mxtl-ledger
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${MXTL_DB_URL:jdbc:postgresql://localhost:5432/mxtl}
+    username: ${MXTL_DB_USER:mxtl_app}
+    password: ${MXTL_DB_PASSWORD:}          # injected from Vault/K8s secret; never in the image
+    hikari:
+      maximum-pool-size: ${MXTL_DB_POOL:20}
+      connection-timeout: 2000
+  flyway:
+    # Migrations run as the owner role in the Flyway pre-deploy Job (deploy/helm), not by the app.
+    enabled: ${MXTL_FLYWAY_ENABLED:false}
+  rabbitmq:
+    host: ${MXTL_RABBIT_HOST:localhost}
+    port: ${MXTL_RABBIT_PORT:5672}
+    username: ${MXTL_RABBIT_USER:mxtl-relay}
+    password: ${MXTL_RABBIT_PASSWORD:}
+    publisher-confirm-type: correlated      # relay waits for broker confirms per message (D-023)
+    publisher-returns: true
+    template:
+      mandatory: true
+
+server:
+  port: 8080
+  shutdown: graceful
+
+mxtl:
+  accept:
+    lock-timeout: 2s          # must stay below MI's ledger endpoint timeout (3 s, CH-25) -> 409 in-flight
+    statement-timeout: 2500ms
+  idempotency:
+    retention: 24h            # D-010
+    cleanup-batch: 5000
+  outbox:
+    exchange: mx.payment
+    poll-interval: 200ms
+    batch-size: 100
+    confirm-timeout: 5s
+  inquiry:
+    first-delay: 30s
+    backoff-max: 5m
+    lease: 60s
+    finality-window: 10m      # NGB "not found" counts as definitive only after this (I1)
+  redrive:
+    received-older-than: 15m  # D-021 re-drive of RECEIVED payments whose trigger was lost
+    submitting-deadline: 2m   # > NGB endpoint timeout + outcome call; past it SUBMITTING -> UNKNOWN
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: ${MXTL_TRACE_SAMPLING:0.1}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs            # JSON logs; IDs only, never payloads (D-CH29-3)

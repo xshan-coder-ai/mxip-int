@@ -1,0 +1,40 @@
+{
+  "mappings": [
+    {
+      "name": "SubmitTransfer: amount ending 999 -> InsufficientFunds (definitive rejection)",
+      "priority": 1,
+      "request": {
+        "method": "POST", "urlPath": "/CoreBank/TransferService",
+        "bodyPatterns": [
+          { "contains": "SubmitTransferRequest" },
+          { "matchesXPath": "//*[local-name()='Amount'][substring(text(), string-length(text()) - 2) = '999']" }
+        ]
+      },
+      "response": { "status": 500, "headers": { "Content-Type": "application/soap+xml" }, "bodyFileName": "fault-insufficient-funds.xml" }
+    },
+    {
+      "name": "SubmitTransfer: amount ending 777 -> posts, then reply delayed past the MI timeout (Case B: UNKNOWN)",
+      "priority": 2,
+      "request": {
+        "method": "POST", "urlPath": "/CoreBank/TransferService",
+        "bodyPatterns": [
+          { "contains": "SubmitTransferRequest" },
+          { "matchesXPath": "//*[local-name()='Amount'][substring(text(), string-length(text()) - 2) = '777']" }
+        ]
+      },
+      "response": { "status": 200, "fixedDelayMilliseconds": 15000, "headers": { "Content-Type": "application/soap+xml" }, "bodyFileName": "submit-ok.xml", "transformers": ["response-template"] }
+    },
+    {
+      "name": "SubmitTransfer: default success",
+      "priority": 10,
+      "request": { "method": "POST", "urlPath": "/CoreBank/TransferService", "bodyPatterns": [ { "contains": "SubmitTransferRequest" } ] },
+      "response": { "status": 200, "headers": { "Content-Type": "application/soap+xml" }, "bodyFileName": "submit-ok.xml", "transformers": ["response-template"] }
+    },
+    {
+      "name": "GetTransferStatus: always POSTED (resolves Case B by inquiry)",
+      "priority": 10,
+      "request": { "method": "POST", "urlPath": "/CoreBank/TransferService", "bodyPatterns": [ { "contains": "GetTransferStatusRequest" } ] },
+      "response": { "status": 200, "headers": { "Content-Type": "application/soap+xml" }, "bodyFileName": "status-posted.xml", "transformers": ["response-template"] }
+    }
+  ]
+}

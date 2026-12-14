@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Payments API v1, MI side (behind the APIM Universal Gateway, mTLS + backend JWT).
+  Responsibilities (D-CH30-1): validate key and schema, resolve client_id, relay to MXTL, relay the
+  ledger's answer unchanged. No payment state lives here (D-CH28-1).
+  Illustrative: build and unit-test with WSO2 Integrator: MI for VS Code against MI 4.6.0.
+-->
+<api xmlns="http://ws.apache.org/ns/synapse" name="PaymentsAPI" context="/payments" version="v1" version-type="context">
+  <resource methods="POST" uri-template="/">
+    <inSequence>
+      <property name="correlation_id" expression="$trp:X-Correlation-ID" scope="default" type="STRING"/>
+      <property name="idem_key" expression="$trp:Idempotency-Key" scope="default" type="STRING"/>
+
+      <!-- D-011: missing key 400 (not stored, resend with a new key). -->
+      <filter xpath="string-length($ctx:idem_key) = 0">
+        <then>
+          <property name="problem_type" value="missing-idempotency-key"/>
+          <property name="problem_detail" value="Idempotency-Key header is required"/>
+          <sequence key="Respond400Seq"/>
+        </then>
+      </filter>
+      <!-- UUID form (D-010: MI checks the form, not the version). -->
+      <filter source="$ctx:idem_key" regex="^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$">
+        <else>
+          <property name="problem_type" value="invalid-idempotency-key"/>
+          <property name="problem_detail" value="Idempotency-Key must be a UUID"/>
+          <sequence key="Respond400Seq"/>
+        </else>
+      </filter>
+
+      <validate cache-schema="true">
+        <schema key="gov:/schemas/payment-request-v1.json"/>
+        <on-fail>
+          <property name="problem_type" value="schema-validation-failed"/>
+          <property name="problem_detail" expression="$ctx:ERROR_MESSAGE"/>
+          <sequence key="Respond400Seq"/>
+        </on-fail>
+      </validate>
+
+      <!-- mx.client_id is set by the BackendJwtHandler after signature and audience checks. -->
+      <header name="X-MX-Client-Id" scope="transport" expression="$ctx:mx.client_id"/>
+      <header name="X-JWT-Assertion" scope="transport" action="remove"/>
+      <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+      <call>
+        <endpoint key="MxtlLedgerAcceptEP"/>
+      </call>
+      <!-- Relay status, media type, X-MX-* headers and body bytes as the ledger produced them. -->
+      <respond/>
+    </inSequence>
+    <faultSequence>
+      <sequence key="LedgerUnavailableSeq"/>
+    </faultSequence>
+  </resource>
+
+  <resource methods="GET" uri-template="/{mx_txn_id}">
+    <inSequence>
+      <filter source="$ctx:uri.var.mx_txn_id" regex="^[0-7][0-9A-HJKMNP-TV-Z]{25}$">
+        <else>
+          <property name="problem_type" value="invalid-id"/>
+          <property name="problem_detail" value="mx_txn_id must be a ULID"/>
+          <sequence key="Respond400Seq"/>
+        </else>
+      </filter>
+      <header name="X-MX-Client-Id" scope="transport" expression="$ctx:mx.client_id"/>
+      <header name="X-JWT-Assertion" scope="transport" action="remove"/>
+      <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+      <property name="uri.var.id" expression="$ctx:uri.var.mx_txn_id"/>
+      <call>
+        <endpoint key="MxtlLedgerReadEP"/>
+      </call>
+      <respond/>
+    </inSequence>
+    <faultSequence>
+      <sequence key="LedgerUnavailableSeq"/>
+    </faultSequence>
+  </resource>
+
+  <handlers>
+    <handler class="io.meridian.mi.handlers.BackendJwtHandler">
+      <property name="trustedCertAlias" value="mx-gateway-jwt"/>
+      <property name="expectedIssuer" value="wso2.org/products/am"/>
+      <property name="clientIdClaim" value="http://wso2.org/claims/applicationUUId"/>
+    </handler>
+  </handlers>
+</api>

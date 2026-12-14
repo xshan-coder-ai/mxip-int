@@ -1,0 +1,8 @@
+target/
+build/
+*.car
+.idea/
+.vscode/
+*.iml
+deploy/compose/mi/gateway-jwt.pem
+.env

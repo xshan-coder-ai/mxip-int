@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The ledger did not answer in time or could not be reached: persistence is unconfirmed, so the
+  partner retries with the SAME key (F30-01, CH-24 §6). Never a synchronous success or 504 (D-015).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="LedgerUnavailableSeq">
+  <log category="WARN">
+    <property name="event" value="ledger-unavailable"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+    <property name="correlation_id" expression="$ctx:correlation_id"/>
+  </log>
+  <payloadFactory media-type="json">
+    <format>{"type":"https://api.mx.example/problems/ledger-unavailable","title":"Service unavailable","status":503,"detail":"retry with the same Idempotency-Key"}</format>
+    <args/>
+  </payloadFactory>
+  <property name="HTTP_SC" value="503" scope="axis2"/>
+  <property name="messageType" value="application/problem+json" scope="axis2"/>
+  <property name="ContentType" value="application/problem+json" scope="axis2"/>
+  <header name="Retry-After" scope="transport" value="2"/>
+  <respond/>
+</sequence>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  NGB CoreBank, SOAP 1.2 over mTLS (Z4 private link). The timeout is a read timeout: when it fires
+  after the request was written, NGB may have posted, so the dispatch fault sequence records
+  AMBIGUOUS -> UNKNOWN. A suspended endpoint (303001) or connect failure (101503) means nothing was
+  sent, which is safe to retry with the same e2e_id. Suspension acts as the breaker (D-CH11-1).
+-->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="NgbCoreBankEP">
+  <address uri="$SYSTEM:NGB_COREBANK_URL" format="soap12">
+    <timeout>
+      <duration>10000</duration>
+      <responseAction>fault</responseAction>
+    </timeout>
+    <suspendOnFailure>
+      <errorCodes>101503,101500</errorCodes>
+      <initialDuration>2000</initialDuration>
+      <progressionFactor>2.0</progressionFactor>
+      <maximumDuration>30000</maximumDuration>
+    </suspendOnFailure>
+    <markForSuspension>
+      <errorCodes>101504,101505,101508</errorCodes>
+      <retriesBeforeSuspension>3</retriesBeforeSuspension>
+    </markForSuspension>
+  </address>
+</endpoint>
