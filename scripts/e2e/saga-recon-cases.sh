@@ -36,9 +36,9 @@ dump() {
   (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mxtl) | grep -iE 'warn|error|exception' | tail -40 || true
 }
 
-quote() {  # permit -> body; status in $QS
-  local r; r=$(curl -sk -w '\n%{http_code}' "$GW/permits/v1/$1/fee" -H "Authorization: Bearer $TOKEN")
-  QS=$(tail -1 <<<"$r"); head -n -1 <<<"$r"
+quote() {  # permit -> sets QS (status) and QB (body) in this shell
+  QS=$(curl -sk -o /tmp/quote.body -w '%{http_code}' "$GW/permits/v1/$1/fee" -H "Authorization: Bearer $TOKEN")
+  QB=$(cat /tmp/quote.body)
 }
 pay() {  # amount ref purpose [quote_id] -> mx_txn_id
   local body r
@@ -66,7 +66,7 @@ cpr_calls() {  # op saga_id -> count at the mock
 }
 attempts() { sql "SELECT count(*) FROM mx_saga_journal WHERE saga_id = '$1' AND entry_type = 'CPR_ATTEMPT_STARTED'"; }
 fee_payment() {  # permit -> sets QID, ID, SAGA
-  local b; b=$(quote "$1"); [[ "$QS" == 200 ]] || fail "quote for $1 returned $QS: $b"
+  quote "$1"; local b="$QB"; [[ "$QS" == 200 ]] || fail "quote for $1 returned $QS: $b"
   QID=$(jq -r .quote_id <<<"$b"); local amt; amt=$(jq -r .amount <<<"$b")
   [[ "$QID" =~ ^[0-9A-Z]{26}$ ]] || fail "no quote_id for $1: $b"
   ID=$(pay "$amt" "FEE-$1" PERMIT_FEE "$QID")
@@ -81,8 +81,8 @@ op() {  # method path json -> status (body in /tmp/op.body)
 # ------------------------------------------------------------------------------------------------ saga
 log "F1: quote reused, PERMIT_FEE paid, RegisterFeePaid once -> REGISTERED"
 P="PMT-$RUN-OK"
-B1=$(quote "$P"); [[ "$QS" == 200 ]] || fail "first quote $QS: $B1"
-B2=$(quote "$P"); [[ "$QS" == 200 ]] || fail "second quote $QS: $B2"
+quote "$P"; B1="$QB"; [[ "$QS" == 200 ]] || fail "first quote $QS: $B1"
+quote "$P"; B2="$QB"; [[ "$QS" == 200 ]] || fail "second quote $QS: $B2"
 [[ "$(jq -r .quote_id <<<"$B1")" == "$(jq -r .quote_id <<<"$B2")" ]] || fail "live quote not reused: $B1 / $B2"
 grep -qi 'Layla' <<<"$B1" && fail "permit holder name left MI: $B1"
 WRONG=$(jq -nc --arg q "$(jq -r .quote_id <<<"$B1")" '{op_payment_ref:"FEE-WRONG", amount:"1", currency:"IQD", creditor:{ngb_account:"NGB0012345678"}, purpose:"PERMIT_FEE", quote_id:$q}')
@@ -98,7 +98,7 @@ echo "  1 RegisterFeePaid"
 
 log "F2: CPR timeout -> CPR_UNKNOWN, no refund; four-eyes resolution"
 fee_payment "PMT-$RUN-SLOW"
-quote "PMT-$RUN-SLOW" >/dev/null; [[ "$QS" == 409 ]] || fail "quote while the fee is in progress returned $QS (S9: 409)"
+quote "PMT-$RUN-SLOW"; [[ "$QS" == 409 ]] || fail "quote while the fee is in progress returned $QS (S9: 409)"
 echo "  second quote while in progress -> 409"
 wait_saga "$SAGA" CPR_UNKNOWN 120
 [[ "$(curl -s "$MXTL/v1/sagas/$SAGA" | jq -r .refund_txn_id)" == null ]] || fail "refund exists on an unknown"
