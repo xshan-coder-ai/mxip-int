@@ -20,7 +20,7 @@ environments:
         - tierName: Gold
           keyType: PRODUCTION            # required by APIM 4.7 import (APIControllerUtil.handleClientCertificates)
           alias: orbit-pay-client
-          path: orbit-pay-client.pem     # file in <params dir>/certificates/ (apictl params DIRECTORY form); per run in k8s-e2e
+          path: orbit-pay-client.pem     # <params dir>/certificates/PRODUCTION/ (apictl params DIRECTORY form); per run in k8s-e2e
       deploymentEnvironments:
         - displayOnDevportal: true
           deploymentEnvironment: Default
@@ -50,7 +50,7 @@ environments:
         - tierName: Gold
           keyType: PRODUCTION            # required by APIM 4.7 import (APIControllerUtil.handleClientCertificates)
           alias: orbit-pay-client
-          path: orbit-pay-client.pem     # <params dir>/certificates/, placed by CI from Vault at import time
+          path: orbit-pay-client.pem     # <params dir>/certificates/PRODUCTION/, placed by CI from Vault at import time
       deploymentEnvironments:
         - displayOnDevportal: true
           deploymentEnvironment: Default

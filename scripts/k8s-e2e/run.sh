@@ -191,9 +191,10 @@ fi
 
 log "8. Import the Payments API: real scopes (payments:write/read -> mx-partner), mutualssl_mandatory, Gold cert"
 WORK="$OUT/payments-api"; cp -r "$ROOT/apim/payments-api" "$WORK"
-# apictl ships client certificates only with a params DIRECTORY: params.yaml + certificates/<path>.
-PARAMS_DIR="$OUT/deploy-params"; mkdir -p "$PARAMS_DIR/certificates"
-cp "$OUT/certs/orbit-pay-client.pem" "$PARAMS_DIR/certificates/orbit-pay-client.pem"
+# apictl ships client certificates only with a params DIRECTORY; APIM 4.7 reads them from
+# certificates/<keyType>/<path> (APIControllerUtil.handleClientCertificates).
+PARAMS_DIR="$OUT/deploy-params"; mkdir -p "$PARAMS_DIR/certificates/PRODUCTION"
+cp "$OUT/certs/orbit-pay-client.pem" "$PARAMS_DIR/certificates/PRODUCTION/orbit-pay-client.pem"
 python3 - "$ROOT/apim/payments-api/Params/api_params.yaml" "$PARAMS_DIR/params.yaml" <<'PY'
 import sys, yaml
 src, dst = sys.argv[1:3]
