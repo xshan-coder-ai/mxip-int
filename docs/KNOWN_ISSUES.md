@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M20; M1 baseline below)
+## Verification status (updated 2026-12-16, M21; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -38,6 +38,53 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M21 Faster recovery of dropped dispatch triggers (2026-12-16)
+
+M20 limit; D-021 adapted (P-014 updated); D-011, D-015, D-016 unchanged; claim CAS unchanged.
+- **Quick re-drive** (`OutboxRelay.quickRedrive`, every 10 s, first pass 5 s after start, one replica via an advisory
+  lock): a RECEIVED payment whose last dispatch trigger (`payment.received`/`payment.retry`) was created more than
+  `mxtl.redrive.trigger-stale` (30 s) ago, with nothing unpublished, not flagged, not DR-held and with its NOT_SENT bound
+  not spent, gets a fresh `payment.received`. Right after start the threshold is the uptime, so triggers created before
+  the restart count as lost at once. D-021's 15-min re-drive stays the backstop; a duplicate trigger never makes a
+  second attempt (claim compare-and-set).
+- **Webhooks too:** a PENDING delivery untouched for 30 s with no lease, no partner not-before ahead and no recent
+  webhook trigger gets a `payment.webhook-retry` (same event_id and sequence). Found by oracle O9 on the first compose
+  run: MI's three webhook retries ran out while MXTL was stopped and could not record them, leaving 30 deliveries
+  PENDING for good.
+- **Gate waiting line** (replaces M20's 5 s retry): a claim refused by the gate marks the payment
+  `gate_waiting_since` (V14); each recorded outcome triggers the longest-waiting payment, and the quick pass refills
+  slots freed without an outcome. The timed retry turned a restarted burst into refusal bursts every 5 s (~3/s
+  dispatched on the first compose run).
+- **Stale claims stop counting:** the gate counts only SUBMITTING claims younger than `mxtl.dispatch.in-flight-window`
+  (30 s, above MI's 10 s NGB timeout plus the outcome call); claims stranded by an outage no longer block it while they
+  wait for the dispatch deadline (→ UNKNOWN → inquiry).
+- **Lab:** MI resolves `mxtl` every 5 s (`-Dsun.net.inetaddr.ttl=5`), since a restarted container may change address.
+- **Tests:** `LostTriggerRedriveIT` (4: lost trigger replaced once and claimed once while recent/unpublished/flagged/
+  NOT_SENT-exhausted rows are left alone; lost webhook trigger replaced once with the same event_id and sequence; stale
+  claim stops counting; waiting line gives the freed slot to the longest-waiting payment); `DispatchGateIT` updated;
+  `scripts/e2e/redrive-cases.sh` Q1–Q2; `load_report.py`: a p95 knee must persist through every later step.
+
+**Verified:** main CI run 49616684678 (fd51912) all 7 jobs green (ledger 62 tests; O1–O32 PASS on DC1 and DC2);
+nightly-soak run 49616764418 (fd51912) both jobs green.
+- Q1: MXTL stopped for 15 s with 244 of a 300-payment gated burst (NGB latency 300 ms) still to dispatch: 242 RECEIVED
+  re-triggered by the quick re-drive, every one claimed 44 s after MXTL was ready, the 2 interrupted mid-call resolved
+  by inquiry, all 300 COMPLETED. Q2: one attempt per payment, NGB max in flight 8 = L.
+- Soak: ramp 4→19/s every step kept pace (no knee), spike 4→32→4/s recovery 2.7 s (M20: 7.3 s) with NGB max in flight
+  8 and 977 gate refusals; O1–O32 PASS over 8,572 transactions; finality job green.
+
+### Defects found in M21
+63. Lost webhook triggers during an MXTL outage left deliveries PENDING for good (above).
+64. The M20 gate's timed retries synchronised a backlog into 5 s refusal bursts (above).
+65. Relay bench counted every `payment.received` row; gate and re-drive triggers are extra rows, so it now counts
+    accept-time triggers only.
+66. A compile error (duplicate local variable) in the first M21 push; caught by the ledger job.
+
+### M21 limits
+- Recovery time after restart is dominated by the gate's pace through the outbox (each freed slot's trigger goes
+  through the relay): 244 payments took 44 s at L = 8 with 300 ms NGB latency.
+- With MXTL down, accepts fail too (the gateway returns errors); only dispatch and webhook triggers in flight are
+  recovered here.
+
 ## M20 Bound NGB dispatch concurrency (2026-12-15)
 
 Finding F47 / M19; P-014 (extends D-021); D-011, D-015, D-016 unchanged; NOT_SENT and UNKNOWN unchanged.
@@ -67,8 +114,8 @@ Finding F47 / M19; P-014 (extends D-021); D-011, D-015, D-016 unchanged; NOT_SEN
     until the 15-min D-021 re-drive. The bench now lets each burst dispatch before restarting.
 
 ### M20 limits
-- A dispatch trigger that reaches MXTL while it is down is acked and dropped (as before M20); the payment waits for the
-  D-021 re-drive of RECEIVED rows (15 min). The gate makes this more likely during an outage because more triggers
+- (Closed in M21: lost triggers are replaced within about a minute.) A dispatch trigger that reaches MXTL while it is
+  down is acked and dropped; the payment used to wait for the D-021 re-drive of RECEIVED rows (15 min). The gate makes this more likely during an outage because more triggers
   are in the retry loop; a shorter re-drive or a re-trigger on MXTL start would close it.
 - The gate counts claims, not inquiries: R (GetTransferStatus) is bounded by the inquiry lease size, not by this gate.
 
@@ -865,3 +912,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M18 Open-model load + finality | Constant-arrival-rate POST/GET with thresholds; 90 s finality nightly; O31 | **Done 2026-12-15** (nightly-soak run 49559260234) |
 | M19 Ramp + spike | Stepped ramp to 120 % with warm-up discarded, spike, NGB latency distribution, knee, NGB in-flight check | **Done 2026-12-15** (nightly-soak run 49571748490) |
 | M20 NGB dispatch concurrency | Gate on the MXTL claim (P-014), O32, soak L check | **Done 2026-12-15** (nightly-soak run 49579731109) |
+| M21 Lost-trigger recovery | Quick re-drive (payments, webhooks), gate waiting line, stale-claim window | **Done 2026-12-16** (ci 49616684678, nightly 49616764418) |

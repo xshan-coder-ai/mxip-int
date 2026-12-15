@@ -125,3 +125,9 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Cost:** claims are serialised for the length of the claim transaction (a short UPDATE); saturated payments wait
   in 5 s steps; `max-in-flight` must be set per environment (chart default 16, compose 8, 0 = off) from L − R
   (placeholder until Q-041). Metric `mx_dispatch_saturated_total`; oracle O32 checks the NGB mock's in-flight maximum.
+- **M21 update:** a refused claim no longer gets a timed retry; it waits in line (`gate_waiting_since`) and each freed
+  slot triggers the longest-waiting payment. Only claims younger than `in-flight-window` (30 s) count, so claims
+  stranded by an outage do not block the gate. D-021's re-drive gains a quick pass (30 s since the last trigger, the
+  uptime right after start) for RECEIVED payments and PENDING webhook deliveries whose trigger was lost; the 15-min
+  re-drive stays the backstop and the claim's compare-and-set is unchanged.
+
