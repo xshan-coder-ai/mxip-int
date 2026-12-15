@@ -263,6 +263,8 @@ public class ReconService {
                  WHERE t.state = 'COMPLETED' AND t.flagged IS NULL AND date_trunc('second', t.completed_at) < :created
                    AND CAST(t.completed_at AT TIME ZONE 'UTC' AS date) <= :bd
                    AND NOT EXISTS (SELECT 1 FROM mx_settlement_record r WHERE r.e2e_id = t.e2e_id AND r.rec_type = 'POST')
+                   AND NOT EXISTS (SELECT 1 FROM mx_recon_break b         -- people closed it on NGB's evidence (M7)
+                                    WHERE b.break_key = 'MISSING_IN_FILE:' || t.e2e_id AND b.status = 'CLOSED')
                  FOR UPDATE OF t""")
                 .param("created", f.get("created")).param("bd", bd)
                 .query((rs, i) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).list();

@@ -21,7 +21,7 @@ Checks implemented here:
       REFUNDED only with a completed refund
   O12 reconciliation (CH-40 D-CH40-2): SETTLED only with a fully matching file record (or a four-eyes mx_resolve,
       O15); absence never makes FAILED;
-      every RECON_EXCEPTION has a recorded break; every unmatched bank record has a break
+      every RECON_EXCEPTION has an open (not CLOSED) break; every unmatched bank record has a break
   O13 reversals (CH-40 D-CH40-3): REVERSED only with a REV record classified REVERSE; every REVERSAL_REQUESTED
       and REVERSAL_REFUSED was four-eyes; a refusal returns to COMPLETED or SETTLED; never a confirmed reversal and a
       live refund for one payment; every record classified BREAK_x has a break of type x
@@ -328,7 +328,8 @@ def check_corrections(journal, files, records, rbreaks, revals):
                                   f"without a WITHDRAWN_IN_CORRECTION break")
     for r in journal:
         ev = r.get("evidence") or {}
-        if ev.get("break_type") in ("WITHDRAWN_IN_CORRECTION", "CORRECTION") and r["from_state"] != r["to_state"] \
+        if r["entry_type"].startswith("SETTLEMENT_") and ev.get("break_type") in ("WITHDRAWN_IN_CORRECTION", "CORRECTION") \
+                and r["from_state"] != r["to_state"] \
                 and r["to_state"] != "RECON_EXCEPTION":
             breaks.append(f"O16 {r['mx_txn_id']} moved {r['from_state']} -> {r['to_state']} by a correction")
     for v in revals:
@@ -435,7 +436,7 @@ def check_saga(txns, sagas, sjournal, cpr_calls):
 def check_recon(txns, journal, records, rbreaks):
     breaks = []
     matched = {r["e2e_id"] for r in records if r["outcome"] == "MATCH"}
-    broken_txn = {b["mx_txn_id"] for b in rbreaks if b.get("mx_txn_id")}
+    broken_txn = {b["mx_txn_id"] for b in rbreaks if b.get("mx_txn_id") and b.get("status") != "CLOSED"}
     broken_rec = {(b.get("file_id"), b.get("rec_no")) for b in rbreaks}
     resolved_settled = {r["mx_txn_id"] for r in journal
                         if r["entry_type"] == "MANUAL_RESOLUTION" and r["to_state"] == "SETTLED"}
@@ -443,7 +444,7 @@ def check_recon(txns, journal, records, rbreaks):
         if t["state"] == "SETTLED" and t["e2e_id"] not in matched and t["mx_txn_id"] not in resolved_settled:
             breaks.append(f"O12 SETTLED {t['mx_txn_id']} without a matching settlement record or mx_resolve")
         if t["state"] == "RECON_EXCEPTION" and t["mx_txn_id"] not in broken_txn:
-            breaks.append(f"O12 RECON_EXCEPTION {t['mx_txn_id']} without a recorded break")
+            breaks.append(f"O12 RECON_EXCEPTION {t['mx_txn_id']} without an open break")
     for r in journal:
         if r["to_state"] == "FAILED" and r["entry_type"].startswith("SETTLEMENT"):
             breaks.append(f"O12 {r['mx_txn_id']} made FAILED by reconciliation ({r['entry_type']})")

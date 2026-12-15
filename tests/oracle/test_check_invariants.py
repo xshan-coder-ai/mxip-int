@@ -147,7 +147,11 @@ class ReconOracleTest(unittest.TestCase):
 
     def test_exception_without_break(self):
         b = check_recon([dict(TXN, state="RECON_EXCEPTION")], GOOD_JOURNAL, [], [])
-        self.assertTrue(any("without a recorded break" in x for x in b))
+        self.assertTrue(any("without an open break" in x for x in b))
+        closed = [{"break_type": "MISSING_IN_FILE", "mx_txn_id": T, "e2e_id": E, "file_id": 1, "rec_no": None,
+                   "status": "CLOSED"}]
+        b = check_recon([dict(TXN, state="RECON_EXCEPTION")], GOOD_JOURNAL, [], closed)   # re-flagged after closure
+        self.assertTrue(any("without an open break" in x for x in b))
 
     def test_failed_from_absence(self):
         jr = GOOD_JOURNAL + [j(4, "SETTLEMENT_MISSING", "COMPLETED", "FAILED", 4000)]
