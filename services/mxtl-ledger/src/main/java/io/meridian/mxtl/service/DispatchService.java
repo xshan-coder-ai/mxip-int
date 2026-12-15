@@ -55,13 +55,17 @@ public class DispatchService {
             // NOT_SENT/UNKNOWN keep their meaning; the ledger re-triggers it through payment.retry (5 s TTL) as for
             // NOT_SENT, and D-021's re-drive stays the backstop.
             repo.lockDispatchGate();
-            if (repo.countSubmitting() >= max && repo.claimable(mxTxnId)) {
+            Duration window = props.dispatch().inFlightWindow() == null ? Duration.ofSeconds(30) : props.dispatch().inFlightWindow();
+            if (repo.countSubmittingSince(window) >= max && repo.claimable(mxTxnId)) {
                 saturated.increment();
-                Map<String, Object> event = new LinkedHashMap<>();
-                event.put("mx_txn_id", mxTxnId);
-                event.put("correlation_id", correlationId);
-                event.put("reason", "dispatch-saturated");
-                repo.outbox(mxTxnId, "payment.retry", Json.objectString(event));
+                // M21: duplicate triggers (a quick re-drive racing a retry) must not multiply: one retry per cycle
+                if (!repo.retryScheduledWithin(mxTxnId, Duration.ofSeconds(4))) {
+                    Map<String, Object> event = new LinkedHashMap<>();
+                    event.put("mx_txn_id", mxTxnId);
+                    event.put("correlation_id", correlationId);
+                    event.put("reason", "dispatch-saturated");
+                    repo.outbox(mxTxnId, "payment.retry", Json.objectString(event));
+                }
                 return new ClaimResult(Optional.empty(), false, true);
             }
         }

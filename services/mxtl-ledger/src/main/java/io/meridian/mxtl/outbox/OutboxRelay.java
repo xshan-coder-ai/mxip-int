@@ -125,6 +125,21 @@ public class OutboxRelay {
                 .build();
     }
 
+    private static final long QUICK_LOCK = 0x4D58_0021L;
+
+    /**
+     * Quick re-drive (M21): replaces dispatch triggers lost while MXTL was down (MI acks a failed claim), first right
+     * after start, then every 10 s; one replica at a time. D-021's 15-min re-drive below stays the backstop.
+     */
+    @Scheduled(fixedDelayString = "${mxtl.redrive.quick-interval-ms:10000}", initialDelayString = "${mxtl.redrive.quick-initial-ms:5000}")
+    @Transactional
+    public void quickRedrive() {
+        java.time.Duration stale = props.redrive().triggerStale();
+        if (stale == null || stale.isZero() || !repo.tryXactLock(QUICK_LOCK)) return;
+        int n = repo.redriveLostTriggers(stale, props.dispatch().maxNotSentRetries(), 500);
+        if (n > 0) log.warn("re-triggered {} RECEIVED payments whose dispatch trigger was lost", n);
+    }
+
     /** Re-drive (D-021) and idempotency expiry; one replica at a time via an advisory lock. */
     @Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
     @Transactional

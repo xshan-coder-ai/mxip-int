@@ -114,6 +114,8 @@ jobs:
         run: scripts/e2e/profile-cases.sh
       - name: Outbox relay throughput, batch vs per-row confirms (k6)
         run: scripts/e2e/relay-bench.sh
+      - name: Lost dispatch triggers Q1-Q2 (MXTL restarted during a gated burst; quick re-drive within a minute)
+        run: scripts/e2e/redrive-cases.sh
       - name: Webhook operations H1-H3 (re-delivery to a partner that was down, partner not-before)
         run: scripts/e2e/webhook-ops-cases.sh
       - name: CPR window case K1-K3 (saga clock paused across a closed CPR window)

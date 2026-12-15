@@ -285,6 +285,12 @@ public class LedgerRepository {
         return jdbc.sql("SELECT count(*) FROM mx_transaction WHERE state = 'SUBMITTING'").query(Integer.class).single();
     }
 
+    /** Claims within {@code window}: older ones cannot still have a call open at NGB (M21). */
+    public int countSubmittingSince(java.time.Duration window) {
+        return jdbc.sql("SELECT count(*) FROM mx_transaction WHERE state = 'SUBMITTING' AND updated_at > now() - CAST(:w AS interval)")
+                .param("w", window.toMillis() + " milliseconds").query(Integer.class).single();
+    }
+
     /** True when the row could be claimed now apart from the gate (RECEIVED and not flagged). */
     public boolean claimable(String mxTxnId) {
         return jdbc.sql("SELECT count(*) FROM mx_transaction WHERE mx_txn_id = :id AND state = 'RECEIVED' AND flagged IS NULL")
@@ -389,6 +395,42 @@ public class LedgerRepository {
                                     WHERE o.aggregate_id = mx_transaction.mx_txn_id AND o.published_at IS NULL)""")
                 .param("d", olderThan.toMillis() + " milliseconds")
                 .update();
+    }
+
+    /**
+     * Quick re-drive (M21, D-021 adapted): RECEIVED payments whose last dispatch trigger was created more than
+     * {@code stale} ago, with nothing unpublished, gets a fresh payment.received. Skips rows the claim would refuse
+     * anyway (flagged, DR site or row hold) and rows whose NOT_SENT retries are spent (left to the backstop re-drive,
+     * so NOT_SENT's bound is unchanged). Duplicates are harmless: the claim's compare-and-set lets one through.
+     */
+    public int redriveLostTriggers(Duration stale, int maxNotSentRetries, int limit) {
+        return jdbc.sql("""
+                INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
+                SELECT t.mx_txn_id, 'payment.received', jsonb_build_object('mx_txn_id', t.mx_txn_id, 'redrive', 'lost-trigger')
+                  FROM mx_transaction t
+                 WHERE t.state = 'RECEIVED' AND t.flagged IS NULL
+                   AND t.updated_at < now() - CAST(:d AS interval)
+                   AND NOT EXISTS (SELECT 1 FROM mx_dr_site s WHERE s.mode = 'DR_HOLD')
+                   AND NOT EXISTS (SELECT 1 FROM mx_dr_hold h
+                                    WHERE h.kind = 'ROW' AND h.hold_value = t.mx_txn_id AND h.status = 'HELD')
+                   AND NOT EXISTS (SELECT 1 FROM mx_outbox o WHERE o.aggregate_id = t.mx_txn_id
+                                      AND (o.published_at IS NULL
+                                           OR (o.routing_key IN ('payment.received', 'payment.retry')
+                                               AND o.created_at > now() - CAST(:d AS interval))))
+                   AND (SELECT count(*) FROM mx_journal j
+                         WHERE j.mx_txn_id = t.mx_txn_id AND j.entry_type = 'OUTCOME_NOT_SENT') <= :max
+                 ORDER BY t.updated_at
+                 LIMIT :n""")
+                .param("d", stale.toMillis() + " milliseconds").param("max", maxNotSentRetries).param("n", limit)
+                .update();
+    }
+
+    /** A dispatch retry for this payment was already scheduled within {@code window} (or is still unpublished). */
+    public boolean retryScheduledWithin(String mxTxnId, Duration window) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'
+                                  AND (published_at IS NULL OR created_at > now() - CAST(:w AS interval)))""")
+                .param("id", mxTxnId).param("w", window.toMillis() + " milliseconds").query(Boolean.class).single();
     }
 
     /**

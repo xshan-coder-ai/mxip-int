@@ -79,6 +79,7 @@ spec:
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.global.otlpEndpoint | quote }} }
             - { name: MXTL_WEBHOOK_SIGNER_URL, value: {{ $v.webhookSignerUrl | quote }} }
             - { name: MXTL_DISPATCH_MAXINFLIGHT, value: {{ $v.dispatch.maxInFlight | quote }} }
+            - { name: MXTL_DISPATCH_INFLIGHTWINDOW, value: {{ $v.dispatch.inFlightWindow | quote }} }
             {{- with $v.webhookDefaultTarget }}
             - { name: MXTL_WEBHOOK_DEFAULT_TARGET, value: {{ . | quote }} }
             {{- end }}

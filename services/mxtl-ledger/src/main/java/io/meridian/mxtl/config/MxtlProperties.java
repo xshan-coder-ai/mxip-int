@@ -25,7 +25,12 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
      * the SubmitTransfer calls NGB may see in parallel (claim to outcome, a superset of the call itself). 0 = no gate.
      * Production: L minus the inquiry budget R (placeholder until Q-041 gives L).
      */
-    public record Dispatch(int maxNotSentRetries, int maxInFlight) {}
+    /**
+     * inFlightWindow (M21): a SUBMITTING claim older than this cannot still have a call open at NGB (MI's NGB endpoint
+     * times out first), so it no longer counts toward maxInFlight; otherwise claims stranded by an MXTL outage would
+     * block the gate until the dispatch deadline. Must exceed MI's NGB timeout plus the outcome call.
+     */
+    public record Dispatch(int maxNotSentRetries, int maxInFlight, java.time.Duration inFlightWindow) {}
 
     /**
      * targets: client_id -> registered HTTPS URL (only registered URLs are ever posted to: SSRF guard,
@@ -34,7 +39,13 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
     public record Webhooks(String signerUrl, Duration signerTimeout, Duration lease, String defaultTarget,
                            java.util.Map<String, String> targets, Duration notBeforeMin, Duration notBeforeMax) {}
 
-    public record Redrive(Duration receivedOlderThan, Duration submittingDeadline) {}
+    /**
+     * receivedOlderThan: D-021's backstop re-drive of RECEIVED rows; submittingDeadline: SUBMITTING -> UNKNOWN.
+     * triggerStale (M21): a RECEIVED payment with no dispatch trigger (payment.received / payment.retry) created for
+     * this long, none unpublished and its NOT_SENT bound not spent gets a fresh trigger on the next quick pass (every
+     * 10 s, and right after start): a trigger dropped while MXTL was down is replaced within about a minute. 0 = off.
+     */
+    public record Redrive(Duration receivedOlderThan, Duration submittingDeadline, Duration triggerStale) {}
 
     /**
      * Fee saga (CH-45). quoteValidity: CPR's expiry when absent; quoteSkew subtracted from it (60 s).

@@ -59,6 +59,7 @@ mxtl:
   dispatch:
     max-not-sent-retries: 120 # ~10 min at the 5 s retry TTL; then the D-021 re-drive takes over
     max-in-flight: ${MXTL_DISPATCH_MAXINFLIGHT:0}   # M20: SubmitTransfer calls in flight, all nodes (L - R); 0 = no gate; set per environment (chart, compose)
+    in-flight-window: ${MXTL_DISPATCH_INFLIGHTWINDOW:30s}   # M21: older SUBMITTING claims no longer count (> NGB timeout 10 s + outcome call)
   saga:
     quote-validity: 30m          # CPR's expiry when it gives none (fictional, CH-45 TBL-CH45-02)
     cpr-drain-margin: ${MXTL_SAGA_CPRDRAINMARGIN:15m}   # no CPR step event from this long before a window (D-CH43-2)
@@ -104,6 +105,7 @@ mxtl:
   redrive:
     received-older-than: 15m  # D-021 re-drive of RECEIVED payments whose trigger was lost
     submitting-deadline: 2m   # > NGB endpoint timeout + outcome call; past it SUBMITTING -> UNKNOWN
+    trigger-stale: ${MXTL_REDRIVE_TRIGGERSTALE:30s}   # M21: RECEIVED with no trigger for this long gets a new one (quick pass, 10 s)
 
 management:
   endpoints:
