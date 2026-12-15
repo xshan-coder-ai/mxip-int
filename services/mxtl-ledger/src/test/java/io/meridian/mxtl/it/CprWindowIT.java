@@ -58,16 +58,25 @@ class CprWindowIT {
 
     /** Quote, pay and complete a permit fee: the saga is PAID and has its first CPR step. */
     private String paidSaga(String permit) {
+        return paidSaga(quote(permit), permit);
+    }
+
+    /** M14: no quote while CPR is closed (T43-04), so a fee paid inside a window is quoted before it. */
+    private String quote(String permit) {
         SagaService.QuoteResult q = sagas.recordQuote(CLIENT, permit, "CPRQ-" + permit, "5000", "IQD",
                 OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(30), "<QuoteFeeResponse/>");
         assertEquals(201, q.status(), q.detail());
+        return q.quote().quoteId();
+    }
+
+    private String paidSaga(String quoteId, String permit) {
         AcceptOutcome a = accept.accept(CLIENT, UUID.randomUUID(),
-                new PaymentRequest("FEE-" + UUID.randomUUID(), "5000", "IQD", "NGB0012345678", "PERMIT_FEE", q.quote().quoteId()), null);
+                new PaymentRequest("FEE-" + UUID.randomUUID(), "5000", "IQD", "NGB0012345678", "PERMIT_FEE", quoteId), null);
         assertEquals(202, a.status());
         LedgerRepository.Claim c = dispatch.claim(a.mxTxnId(), null).claim().orElseThrow();
         assertEquals(DispatchService.Result.APPLIED, dispatch.recordOutcome(a.mxTxnId(), c.claimVersion(),
                 DispatchOutcome.COMPLETED, "NGB-" + permit, Map.of(), null));
-        String saga = jdbc.sql("SELECT saga_id FROM mx_saga WHERE quote_id = :q").param("q", q.quote().quoteId())
+        String saga = jdbc.sql("SELECT saga_id FROM mx_saga WHERE quote_id = :q").param("q", quoteId)
                 .query(String.class).single();
         assertEquals("PAID", state(saga));
         return saga;
@@ -121,12 +130,13 @@ class CprWindowIT {
         assertEquals(200, cb.status());
         assertEquals(200, sagas.openAttempt(sb.id(), ((Number) cb.body().get("step_version")).longValue()));
 
+        String quoteA = quote("P-WIN-A");
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         assertEquals(201, windows.add(now.minusSeconds(5), now.plusHours(1), "CPR maintenance", "ops.a", "ops.b").status());
         assertTrue(windows.closed());
 
         // A is paid inside the window: its step is created HELD, no step event, claims refused
-        String a = paidSaga("P-WIN-A");
+        String a = paidSaga(quoteA, "P-WIN-A");
         Step sa = step(a);
         assertEquals("HELD", sa.status());
         assertEquals("CPR_WINDOW", sa.heldReason());
