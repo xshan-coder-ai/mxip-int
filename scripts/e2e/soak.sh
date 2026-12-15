@@ -5,6 +5,12 @@
 #   1b open    open model (CH-52 §3.2): POST at OPEN_RATE/s and GET at OPEN_GET_RATE/s for OPEN_DURATION (k6
 #               constant-arrival-rate, tests/k6/payments-open.js); no dropped iteration, accept p95/p99 and error-rate
 #               thresholds, achieved rate within 2 % of the target, every accepted payment COMPLETED (OPEN_RATE=0 skips)
+#   1c ramp    RAMP_TARGET POST/s stepped 25/50/75/100/120 % (k6 ramping-arrival-rate, tests/k6/payments-ramp.js),
+#               each step's warm-up discarded; per step offered/accepted/completed rate and accept p95; the knee
+#               (RAMP_TARGET=0 skips). NGB mock latency NGB_LATENCY (none | fixed:MS | uniform:MIN:MAX |
+#               lognormal:MEDIAN:SIGMA, capped below MI's read timeout) during 1c and 1d
+#   1d spike   BASE (target/4) -> SPIKE_RATE (default 2 x target) for 30 s -> BASE; per phase p95, recovery time
+#               Both: every accepted payment COMPLETED, error rate below 1 %, NGB's in-flight maximum <= NGB_L
 #   2 fee sagas FEE_SAGAS fee quotes paid through the gateway, each REGISTERED with one RegisterFeePaid
 #   3 faults    FAULT_ROUNDS rounds of scripts/e2e/fault-cases.sh (A refused, B reply lost, C reply late, D business
 #               fault), each asserting one SubmitTransfer per e2e_id
@@ -22,6 +28,11 @@ VUS="${VUS:-10}"
 OPEN_RATE="${OPEN_RATE:-10}"
 OPEN_DURATION="${OPEN_DURATION:-3m}"
 OPEN_GET_RATE="${OPEN_GET_RATE:-$(( OPEN_RATE / 2 > 0 ? OPEN_RATE / 2 : 1 ))}"
+RAMP_TARGET="${RAMP_TARGET:-16}"
+SPIKE_RATE="${SPIKE_RATE:-$(( RAMP_TARGET * 2 ))}"
+NGB_LATENCY="${NGB_LATENCY:-lognormal:150:0.6}"
+NGB_L="${NGB_L:-20}"
+WM="http://localhost:8089"
 GW="https://localhost:8243"
 MXTL="http://localhost:8080"
 CPR="http://localhost:8091"
@@ -99,6 +110,62 @@ if (( OPEN_RATE > 0 )); then
   echo "  $POSTS POSTs at ${ACHIEVED}/s (target ${OPEN_RATE}/s), all COMPLETED; drained ${DRAIN}s after the load ended"
 fi
 
+# ---------------------------------------------------------------------------------------------------- 1c/1d ramp, spike
+latency_json() {  # NGB_LATENCY spec -> mock JSON
+  IFS=: read -r d a b <<<"$1"
+  case "$d" in
+    none) echo '{"dist":"none"}' ;;
+    fixed) jq -nc --argjson a "$a" '{dist:"fixed", ms:$a, cap_ms:8000}' ;;
+    uniform) jq -nc --argjson a "$a" --argjson b "$b" '{dist:"uniform", min_ms:$a, max_ms:$b, cap_ms:8000}' ;;
+    lognormal) jq -nc --argjson a "$a" --argjson b "$b" '{dist:"lognormal", median_ms:$a, sigma:$b, cap_ms:8000}' ;;
+    *) fail "NGB_LATENCY '$1': none | fixed:MS | uniform:MIN:MAX | lognormal:MEDIAN:SIGMA" ;;
+  esac
+}
+load_phase() {  # mode prefix extra-k6-env... -> sets LOAD_JSON
+  local mode="$1" prefix="$2"; shift 2
+  token
+  curl -sf -X POST "$WM/__admin/stats/reset" >/dev/null
+  docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" -v "$OUT:/out" grafana/k6:latest run /scripts/payments-ramp.js \
+    -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1 -e MODE="$mode" -e REF_PREFIX="$prefix" "$@" \
+    --summary-export "/out/k6-$mode-summary.json" > "$OUT/k6-$mode.log" 2>&1 \
+    || { tail -30 "$OUT/k6-$mode.log"; fail "$mode run failed its thresholds (error rate; see k6-$mode.log)"; }
+  local t0; t0=$(grep -o 'LOAD_T0_MS=[0-9]*' "$OUT/k6-$mode.log" | head -1 | cut -d= -f2)
+  [[ -n "$t0" ]] || fail "$mode: no LOAD_T0_MS in the k6 output"
+  local n t=0
+  n=$(sql "SELECT count(*) FROM mx_transaction WHERE op_payment_ref LIKE '$prefix-%'")
+  until [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE op_payment_ref LIKE '$prefix-%' AND state = 'COMPLETED'")" == "$n" ]]; do
+    t=$((t+5)); (( t > 900 )) && fail "$mode payments not all COMPLETED: $(sql "SELECT string_agg(state || ':' || c, ' ') FROM (SELECT state, count(*) c FROM mx_transaction WHERE op_payment_ref LIKE '$prefix-%' GROUP BY state) x")"
+    sleep 5
+  done
+  sql "SELECT (extract(epoch FROM t.created_at) * 1000)::bigint || ',' || coalesce((SELECT (extract(epoch FROM min(j.recorded_at)) * 1000)::bigint::text
+         FROM mx_journal j WHERE j.mx_txn_id = t.mx_txn_id AND j.to_state = 'COMPLETED'), '')
+       FROM mx_transaction t WHERE t.op_payment_ref LIKE '$prefix-%'" > "$OUT/$mode-payments.csv"
+  local stats; stats=$(curl -s "$WM/__admin/stats")
+  local maxf; maxf=$(jq '.max_in_flight' <<<"$stats")
+  (( maxf <= NGB_L )) || fail "$mode: $maxf SubmitTransfer calls in flight at NGB, above L=$NGB_L (D-CH52-1)"
+  LOAD_JSON=$(python3 "$ROOT/scripts/e2e/load_report.py" "$mode" "$OUT/k6-$mode-summary.json" "$OUT/$mode-payments.csv" "$t0" "$LOAD_PARAMS" \
+    | jq -c --argjson n "$n" --argjson maxf "$maxf" --arg lat "$NGB_LATENCY" '. + {payments: $n, all_completed: true, ngb_max_in_flight: $maxf, ngb_latency: $lat}')
+}
+RAMP_JSON='{"skipped": true}'; SPIKE_JSON='{"skipped": true}'
+if (( RAMP_TARGET > 0 )); then
+  curl -sf -X POST "$WM/__admin/latency" -d "$(latency_json "$NGB_LATENCY")" >/dev/null || fail "could not set NGB latency"
+  log "1c ramp: ${RAMP_TARGET}/s target, steps 25/50/75/100/120 %, NGB latency $NGB_LATENCY"
+  RATES=$(for p in 25 50 75 100 120; do echo $(( (RAMP_TARGET * p + 50) / 100 > 0 ? (RAMP_TARGET * p + 50) / 100 : 1 )); done | paste -sd, -)
+  LOAD_PARAMS=$(jq -nc --argjson r "[$RATES]" '{rates: $r, steps: [25,50,75,100,120], ramp_up_s: 10, step_s: 60, warmup_s: 15}')
+  load_phase ramp "RAMP-$RUN" -e TARGET="$RAMP_TARGET" -e STEPS=25,50,75,100,120 -e RAMP_UP_S=10 -e STEP_S=60 -e WARMUP_S=15
+  RAMP_JSON="$LOAD_JSON"
+  jq -r '.steps[] | "  \(.step) \(.pct)%: offered \(.offered_per_s)/s accepted \(.accepted_per_s)/s completed \(.completed_per_s)/s p95 \(.accept_p95_ms) ms"' <<<"$RAMP_JSON"
+  echo "  knee: $(jq -c .knee <<<"$RAMP_JSON"); NGB max in flight $(jq .ngb_max_in_flight <<<"$RAMP_JSON")"
+
+  BASE_RATE=$(( RAMP_TARGET / 4 > 0 ? RAMP_TARGET / 4 : 1 ))
+  log "1d spike: ${BASE_RATE}/s -> ${SPIKE_RATE}/s for 30 s -> ${BASE_RATE}/s"
+  LOAD_PARAMS=$(jq -nc --argjson b "$BASE_RATE" --argjson s "$SPIKE_RATE" '{base: $b, spike: $s, base_s: 60, spike_s: 30}')
+  load_phase spike "SPIKE-$RUN" -e TARGET="$RAMP_TARGET" -e BASE="$BASE_RATE" -e SPIKE="$SPIKE_RATE" -e BASE_S=60 -e SPIKE_S=30
+  SPIKE_JSON="$LOAD_JSON"
+  echo "  spike p95 $(jq '.phases.spike.accept_p95_ms' <<<"$SPIKE_JSON") ms (base $(jq '.phases.base1.accept_p95_ms' <<<"$SPIKE_JSON") ms); recovery $(jq .recovery_s <<<"$SPIKE_JSON") s; NGB max in flight $(jq .ngb_max_in_flight <<<"$SPIKE_JSON")"
+  curl -sf -X POST "$WM/__admin/latency" -d '{"dist":"none"}' >/dev/null
+fi
+
 # ---------------------------------------------------------------------------------------------------- 2 fee sagas
 log "2 fee sagas: $FEE_SAGAS quoted, paid and REGISTERED"
 token
@@ -153,7 +220,7 @@ K6="$OUT/k6-summary.json"
 jq -n --arg prefix "$PREFIX" --arg start "$START_TS" --argjson payments "$PAYMENTS" --argjson fee "$FEE_SAGAS" \
   --argjson rounds "$FAULT_ROUNDS" --argjson vus "$VUS" --argjson k6dur "$((T1 - T0))" \
   --argjson first "$FIRST_MS" --argjson last "$LAST_MS" --argjson sagadur "$((S1 - S0))" --argjson faultdur "$((F1 - F0))" \
-  --argjson unk "$UNK" --argjson states "$STATES" --argjson open "$OPEN_JSON" --slurpfile k6 "$K6" '
+  --argjson unk "$UNK" --argjson states "$STATES" --argjson open "$OPEN_JSON" --argjson ramp "$RAMP_JSON" --argjson spike "$SPIKE_JSON" --slurpfile k6 "$K6" '
   ($k6[0].metrics) as $m |
   { run: $prefix, started: $start, payments: $payments, fee_sagas: $fee, fault_rounds: $rounds, vus: $vus,
     accept_p95_ms: ($m["http_req_duration{name:accept}"]["p(95)"] // null | if . then (. * 10 | round / 10) else . end),
@@ -163,7 +230,7 @@ jq -n --arg prefix "$PREFIX" --arg start "$START_TS" --argjson payments "$PAYMEN
     accepted_per_s: (($payments / $k6dur) * 100 | round / 100),
     completed_per_s: (($payments / ((($last - $first) / 1000) | if . < 1 then 1 else . end)) * 100 | round / 100),
     fee_sagas_duration_s: $sagadur, fault_rounds_duration_s: $faultdur,
-    unknown_resolution: $unk, open_model: $open, states_since_start: $states }' > "$OUT/summary.json"
+    unknown_resolution: $unk, open_model: $open, ramp: $ramp, spike: $spike, states_since_start: $states }' > "$OUT/summary.json"
 cat "$OUT/summary.json"
 echo
 echo "soak PASS (oracle follows)"

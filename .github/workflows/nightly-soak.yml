@@ -1,7 +1,8 @@
 name: nightly-soak
 
 # M17: nightly 1,000-payment soak on the compose stack (CH-57 nightly parity, D-CH52-1): payments through the gateway,
-# an open-model phase (M18: POST/GET constant-arrival-rate, CH-52 §3.2), fee sagas and fault rounds, then the
+# an open-model phase (M18: POST/GET constant-arrival-rate, CH-52 §3.2), a ramp to find the knee and a spike (M19,
+# NGB mock latency from a distribution), fee sagas and fault rounds, then the
 # payment-invariant oracle O1-O31. The summary goes to the job summary and the soak-summary artifact.
 # M18 finality job: a second stack with a 90 s finality window exercises NOT_FOUND -> FAILED end to end (O31).
 on:
@@ -15,6 +16,9 @@ on:
       vus: { description: "k6 virtual users (closed phase)", default: "10", required: true }
       open_rate: { description: "Open model POST/s (0 skips)", default: "10", required: true }
       open_duration: { description: "Open model duration (e.g. 3m)", default: "3m", required: true }
+      ramp_target: { description: "Ramp target POST/s (steps 25-120 %; 0 skips ramp and spike)", default: "16", required: true }
+      spike_rate: { description: "Spike POST/s (empty: 2 x ramp target)", default: "", required: false }
+      ngb_latency: { description: "NGB mock latency: none | fixed:MS | uniform:MIN:MAX | lognormal:MEDIAN:SIGMA", default: "lognormal:150:0.6", required: true }
 
 permissions:
   contents: read
@@ -25,7 +29,7 @@ concurrency:
 
 jobs:
   soak:
-    name: Soak (compose + APIM; payments, open model, fee sagas, faults; oracle O1-O31)
+    name: Soak (compose + APIM; payments, open model, ramp, spike, fee sagas, faults; oracle O1-O31)
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -35,6 +39,9 @@ jobs:
       VUS: ${{ inputs.vus || '10' }}
       OPEN_RATE: ${{ inputs.open_rate || '10' }}
       OPEN_DURATION: ${{ inputs.open_duration || '3m' }}
+      RAMP_TARGET: ${{ inputs.ramp_target || '16' }}
+      SPIKE_RATE: ${{ inputs.spike_rate }}
+      NGB_LATENCY: ${{ inputs.ngb_latency || 'lognormal:150:0.6' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -61,6 +68,7 @@ jobs:
         run: |
           [[ -z "$FEE_SAGAS" ]] && unset FEE_SAGAS
           [[ -z "$FAULT_ROUNDS" ]] && unset FAULT_ROUNDS
+          [[ -z "$SPIKE_RATE" ]] && unset SPIKE_RATE
           scripts/e2e/soak.sh
       - name: Oracle O1-O31
         id: oracle

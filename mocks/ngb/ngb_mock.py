@@ -14,6 +14,13 @@ The oracle still counts every SubmitTransfer call, so a duplicate send is a brea
 
 Admin: GET /__admin/requests (WireMock-compatible shape), POST /__admin/reset.
 
+Latency and concurrency (CH-52 §3.3, M19): POST /__admin/latency {"dist": "none" | "fixed" | "uniform" | "lognormal",
+"ms": .., "min_ms": .., "max_ms": .., "median_ms": .., "sigma": .., "cap_ms": 8000} draws a delay for each
+SubmitTransfer and GetTransferStatus answer (capped below MI's read timeout, so latency never turns into UNKNOWN;
+the ...777/...666 modes keep their own delay). GET /__admin/stats gives the SubmitTransfer calls in flight now, the
+maximum since the last POST /__admin/stats/reset, and the latency setting: the load test checks the maximum against
+NGB's concurrency limit L (D-CH52-1).
+
 Settlement file (CH-40 TBL-CH40-03, fictional Class 4): POST /__admin/settlement-file writes
 NGB_MX_SETTLE_<business_date>_<seq>.csv into SETTLEMENT_DIR (the read-only SFTP folder), data first,
 then <name>.sha256 (the done marker). One POST record per posting made so far. Body (all optional):
@@ -25,7 +32,9 @@ then <name>.sha256 (the done marker). One POST record per posting made so far. B
 A reversal (REV record) defaults to the posting's own ngb_ref as orig_ngb_ref, its amount, and a new ngb_ref.
 """
 import json
+import math
 import os
+import random
 import re
 import threading
 import time
@@ -49,6 +58,24 @@ SETTLEMENT_DIR = os.environ.get("SETTLEMENT_DIR", "/settlement")
 DEBIT_ACCOUNT = os.environ.get("DEBIT_ACCOUNT", "OPSETTLE01")
 EXPONENT = {"IQD": 3, "USD": 2}
 _journal = []    # WireMock-shaped entries
+_latency = {"dist": "none"}
+_inflight = {"now": 0, "max": 0, "submits": 0}
+
+
+def draw_latency():
+    """Seconds to wait before answering, per the configured distribution (capped)."""
+    with _lock:
+        cfg = dict(_latency)
+    d = cfg.get("dist", "none")
+    if d == "fixed":
+        ms = float(cfg.get("ms", 0))
+    elif d == "uniform":
+        ms = random.uniform(float(cfg.get("min_ms", 0)), float(cfg.get("max_ms", 0)))
+    elif d == "lognormal":
+        ms = random.lognormvariate(math.log(max(float(cfg.get("median_ms", 100)), 1.0)), float(cfg.get("sigma", 0.5)))
+    else:
+        return 0.0
+    return max(0.0, min(ms, float(cfg.get("cap_ms", 8000)))) / 1000.0
 
 
 def _record(body, status):
@@ -174,6 +201,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/__admin/stats":
+            with _lock:
+                out = {"in_flight": _inflight["now"], "max_in_flight": _inflight["max"],
+                       "submits": _inflight["submits"], "latency": dict(_latency)}
+            self._send(200, json.dumps(out), "application/json")
+            return
         if self.path.startswith("/__admin/requests"):
             with _lock:
                 payload = json.dumps({"requests": list(reversed(_journal))})
@@ -204,6 +237,22 @@ class Handler(BaseHTTPRequestHandler):
             name, n, file_id = write_settlement(json.loads(body or "{}"))
             self._send(201, json.dumps({"name": name, "records": n, "ngb_file_id": file_id}), "application/json")
             return
+        if self.path == "/__admin/latency":
+            req = json.loads(body or "{}")
+            if req.get("dist", "none") not in ("none", "fixed", "uniform", "lognormal"):
+                self._send(400, json.dumps({"error": "dist: none | fixed | uniform | lognormal"}), "application/json")
+                return
+            with _lock:
+                _latency.clear()
+                _latency.update(req)
+            self._send(200, json.dumps(_latency), "application/json")
+            return
+        if self.path == "/__admin/stats/reset":
+            with _lock:
+                _inflight["max"] = _inflight["now"]
+                _inflight["submits"] = 0
+            self._send(200, "{}", "application/json")
+            return
         if self.path == "/__admin/reset":
             with _lock:
                 _postings.clear()
@@ -211,10 +260,22 @@ class Handler(BaseHTTPRequestHandler):
                 _journal.clear()
             self._send(200, "{}", "application/json")
             return
-        status, xml, delay = handle_soap(body)
-        _record(body, status)          # logged when received, before any delay (posting already happened)
-        if delay:
-            time.sleep(delay)
+        submit = "SubmitTransferRequest" in body
+        if submit:
+            with _lock:
+                _inflight["now"] += 1
+                _inflight["submits"] += 1
+                _inflight["max"] = max(_inflight["max"], _inflight["now"])
+        try:
+            status, xml, delay = handle_soap(body)
+            _record(body, status)          # logged when received, before any delay (posting already happened)
+            delay = delay or draw_latency()
+            if delay:
+                time.sleep(delay)
+        finally:
+            if submit:
+                with _lock:
+                    _inflight["now"] -= 1
         try:
             self._send(status, xml, SOAP12)
         except (BrokenPipeError, ConnectionResetError):

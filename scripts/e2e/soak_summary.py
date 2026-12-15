@@ -6,6 +6,30 @@ import pathlib
 import sys
 
 
+def ramp_lines(r, sp):
+    out = []
+    if r and not r.get("skipped"):
+        k = r.get("knee") or {}
+        out += ["", f"### Ramp (NGB latency {r.get('ngb_latency')}; {r.get('payments')} payments, all COMPLETED; "
+                f"NGB max in flight {r.get('ngb_max_in_flight')}; dropped {r.get('dropped_iterations')}; "
+                f"error rate {r.get('error_rate')})", "",
+                "| Step | % of target | Offered /s | Accepted /s | Completed /s | Accept p95 ms |", "|---|---|---|---|---|---|"]
+        out += [f"| {x['step']} | {x['pct']} | {x['offered_per_s']} | {x['accepted_per_s']} | {x['completed_per_s']} | "
+                f"{x['accept_p95_ms']} |" for x in r.get("steps", [])]
+        out += ["", f"**Knee:** kept up to {k.get('kept_up_to_per_s')}/s; limited at {k.get('limited_at_step') or 'none'} "
+                f"({k.get('reason')})"]
+    if sp and not sp.get("skipped"):
+        ph = sp.get("phases", {})
+        out += ["", f"### Spike {sp.get('base_per_s')}/s -> {sp.get('spike_per_s')}/s for {sp.get('spike_s')} s "
+                f"({sp.get('payments')} payments, all COMPLETED; NGB max in flight {sp.get('ngb_max_in_flight')}; "
+                f"dropped {sp.get('dropped_iterations')}; error rate {sp.get('error_rate')})", "",
+                "| Phase | Accepted | Accept p95 ms | Accept p99 ms |", "|---|---|---|---|"]
+        out += [f"| {n} | {ph.get(n, {}).get('accepted')} | {ph.get(n, {}).get('accept_p95_ms')} | "
+                f"{ph.get(n, {}).get('accept_p99_ms')} |" for n in ("base1", "spike", "base2")]
+        out += ["", f"**Recovery:** spike payments all COMPLETED {sp.get('recovery_s')} s after the spike ended"]
+    return out
+
+
 def open_rows(o):
     if not o or o.get("skipped"):
         return ["| Open model (constant arrival rate) | skipped |"]
@@ -47,6 +71,8 @@ def main(d, soak_outcome, oracle_outcome):
         f"| Oracle O1-O30 | {'PASS' if oracle_pass else 'FAIL'} ({len(breaks)} breaks) |",
         "",
     ]
+    lines += ramp_lines(s.get("ramp") or {}, s.get("spike") or {})
+    lines += [""]
     if failure:
         lines += [f"**Soak failure:** {failure}", ""]
     if breaks:
