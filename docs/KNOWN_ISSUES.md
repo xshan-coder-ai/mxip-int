@@ -63,6 +63,16 @@ CH-47 TM47-03/TM47-04 (operator and approver both authenticated); CH-40 §4.2 de
   and O18 (every due business day has a DONE file or an open lost-window break; no break on a non-business day; one
   regular file per year and sequence).
 
+**Verified: run 49473471714 (aa1e271), all 7 jobs green** (ledger incl. `LostWindowIT` 1, `ApprovalIT` 5, `CorrectionIT` 3, `BreakIT` 7, `ReversalIT` 7, `FeeSagaReconIT` 12; MI; contracts; Helm; compose e2e with every case script on operator + approver tokens and oracle O1–O18 PASS over 71 transactions; k8s-e2e; images).
+- L1 file for 2026-12-03 → 7 open P1 lost windows, none on Friday/Saturday; L2 the 2026-12-06 break escalated, NGB's
+  late file → CLOSED AUTO_MATCHED citing it (OPEN > ESCALATED > CLOSED); L3 second file claiming sequence 6 of 2026 →
+  QUARANTINED, 2026-12-07 stays a lost window.
+- A2: no operator token, an approver-use token, a token for another break 401; no operator role 403; valid token →
+  event actor is the token subject (body ignored); operator and approver tokens naming one person → 422.
+
+### Defects found in M9
+53. `ApprovalIT` built tokens inside `assertThrows` lambdas (checked exception); tokens are now built first.
+
 ### M9 limits
 - The NGB calendar has no holidays: a bank holiday opens a LOST_WINDOW break that people close (NGB letter).
 - Lost windows are detected per file, not per payment; the DR lost-window register (TBL-CH40-07) is open.
