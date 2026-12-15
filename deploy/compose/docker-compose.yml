@@ -68,6 +68,7 @@ services:
       MXTL_RECON_MISSING_TOLERANCE_DAYS: "0"   # lab: one business date per run; production 2 (CH-40 §5.2)
       MXTL_RECON_INTERVAL: 10s
       MXTL_RECON_DEBIT_ACCOUNT: OPSETTLE01     # the NGB mock's settlement debit account
+      MXTL_RECON_REVERSAL_MECHANISM: file      # lab: the NGB mock confirms reversals with REV records (Q-051 open)
     healthcheck:
       # No curl/wget assumed in the JRE image: plain bash TCP.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '\"UP\"' <&3"]
@@ -138,6 +139,7 @@ services:
         -Dmx.ledger.base.url=http://mxtl:8080
         -Dngb.sftp.host=sftp -Dngb.sftp.port=22 -Dngb.sftp.user=mx -Dngb.sftp.dir=/outbound/mx
         -Dngb.sftp.key=/home/wso2carbon/secrets/sftp/id_ed25519
+        -Dngb.sftp.poll.seconds=10
       CPR_FEES_URL: http://cpr-mock:8080/cpr/fees
       NGB_COREBANK_URL: http://toxiproxy:8666/CoreBank/TransferService            # dispatch, via fault proxy
       NGB_COREBANK_INQUIRY_URL: http://ngb-mock:8080/CoreBank/TransferService     # inquiry, direct

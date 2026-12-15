@@ -2,6 +2,7 @@
 <!--
   FetchSettlementFiles (CH-40 §4.3, D-CH40-1). MI pulls at least once and touches nothing at NGB (no move, delete
   or lock); MXTL validates, stores and stages the file in one transaction. MI never parses records (D-CH28-1).
+    0 SLOT   MXTL poll slot for this environment's cadence (204: not due)
     1 LIST   File connector listFiles on NGB's folder (flat, with size and mtime)
     2 NEXT   MXTL names the next data file it has not seen whose .sha256 marker is listed (204: nothing to do)
     3 READ   the marker, then the data file (no lock taken)
@@ -11,6 +12,21 @@
 -->
 <sequence xmlns="http://ws.apache.org/ns/synapse" name="SettlementFetchSeq" onError="SettlementFetchFaultSeq">
   <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <!-- 0 SLOT  the environment's cadence (ngb.sftp.poll.seconds: 300 production, shorter in labs). The task trigger is
+               fixed (no expressions in task intervals), so each run asks MXTL for the poll slot first: 204 = not due,
+               or another MI node has it. -->
+  <property name="stl_phase" value="SLOT"/>
+  <property name="uri.var.ledger_path"
+            expression="fn:concat('/v1/settlement-files/poll-slot?min_seconds=', get-property('system', 'ngb.sftp.poll.seconds'))"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <payloadFactory media-type="json"><format>{}</format><args/></payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="ContentType" value="application/json" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <filter source="$axis2:HTTP_SC" regex="200">
+    <then/>
+    <else><drop/></else>
+  </filter>
   <property name="stl_phase" value="LIST"/>
   <file.listFiles configKey="ngbSftp">
     <directoryPath>{get-property('system', 'ngb.sftp.dir')}</directoryPath>

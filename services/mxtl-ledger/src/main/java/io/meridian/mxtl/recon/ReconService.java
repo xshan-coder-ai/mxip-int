@@ -102,6 +102,14 @@ public class ReconService {
 
     // ---------------------------------------------------------------- classify (mx_recon_classify)
 
+    /** Takes the NGB settlement poll slot if the last poll is at least {@code minSeconds} old. */
+    public boolean takePollSlot(int minSeconds) {
+        return jdbc.sql("""
+                UPDATE mx_poll_slot SET last_at = now()
+                 WHERE name = 'ngb-settlement' AND last_at <= now() - make_interval(secs => :s)""")
+                .param("s", minSeconds).update() == 1;
+    }
+
     String classify(Rec r, Optional<TxnRow> row) {
         if (row.isEmpty()) return "UNMATCHED";
         TxnRow t = row.get();
@@ -126,7 +134,14 @@ public class ReconService {
             if (s == TxnState.REVERSAL_PENDING) {
                 return r.minor() == minor(t) && r.currency().equals(t.currency()) ? "REVERSE" : "BREAK_FIELD_MISMATCH";
             }
-            if (s == TxnState.REVERSED) return "NOTE";
+            if (s == TxnState.REVERSED) {
+                // A second REV (another ngb_ref) for one reversed posting: NGB reversed it twice (T40-22).
+                boolean other = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM mx_settlement_record p WHERE p.e2e_id = :e AND p.rec_type = 'REV'
+                                         AND p.ngb_ref <> :r AND p.outcome IS NOT NULL)""")
+                        .param("e", r.e2e()).param("r", r.ngbRef()).query(Boolean.class).single();
+                return other ? "BREAK_DUPLICATE_REVERSAL" : "NOTE";
+            }
             return "BREAK_UNEXPECTED_REVERSAL";
         }
         if (s == TxnState.SUBMITTING) return "CARRY";
@@ -162,6 +177,7 @@ public class ReconService {
                 if (ledger.transition(t.mxTxnId(), t.claimVersion(), TxnState.REVERSAL_PENDING, TxnState.REVERSED, null, null)) {
                     ledger.journal(t.mxTxnId(), "REVERSAL_CONFIRMED", TxnState.REVERSAL_PENDING, TxnState.REVERSED,
                             t.claimVersion(), Json.objectString(ev), null);
+                    ledger.emitPaymentFinal(t.mxTxnId(), TxnState.REVERSED);     // customer status REVERSED
                     sagas.onPaymentState(t.mxTxnId(), TxnState.REVERSED);
                 }
             }

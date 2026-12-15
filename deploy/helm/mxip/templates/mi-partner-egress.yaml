@@ -1,0 +1,31 @@
+{{- /*
+  Optional MI egress to NGB's settlement SFTP host and to CPR (CH-40 D-CH40-1, CH-45). Off by default. NetworkPolicies
+  are additive: this opens exactly the listed peers and port on top of the zone's default-deny
+  (deploy/k8s/network-policies/z2-int.yaml), and changes nothing when both are disabled.
+*/}}
+{{- if .Values.mi.enabled }}
+{{- $e := .Values.mi.egress }}
+{{- range $name, $r := dict "ngb-sftp" $e.ngbSftp "cpr" $e.cpr }}
+{{- if $r.enabled }}
+{{- if and (empty $r.cidrs) (empty $r.peers) }}
+{{- fail (printf "mi.egress %s is enabled but has neither cidrs nor peers" $name) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mi-egress-{{ $name }}, labels: { app: mi, mx.zone: z2 } }
+spec:
+  podSelector: { matchLabels: { app: mi } }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $r.cidrs }}
+        - { ipBlock: { cidr: {{ . | quote }} } }
+        {{- end }}
+        {{- with $r.peers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports: [ { protocol: TCP, port: {{ $r.port }} } ]
+{{- end }}
+{{- end }}
+{{- end }}

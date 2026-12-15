@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import check, check_recon, check_saga, check_webhooks
+from check_invariants import check, check_recon, check_reversals, check_saga, check_webhooks
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -160,6 +160,49 @@ class ReconOracleTest(unittest.TestCase):
         t = dict(TXN, state="RECON_EXCEPTION", status_before_exception="COMPLETED")
         att = [{"status": 200, "mx_txn_id": T, "payment_status": "COMPLETED", "event_id": "e1"}]
         self.assertEqual([], check_webhooks([t], GOOD_JOURNAL, [], att))
+
+
+class ReversalOracleTest(unittest.TestCase):
+    REV = {"file_id": 2, "rec_no": 1, "rec_type": "REV", "e2e_id": E, "outcome": "REVERSE"}
+    REQ = j(4, "REVERSAL_REQUESTED", "SETTLED", "REVERSAL_PENDING", 4000, {"operator": "ops.a", "approver": "ops.b"})
+
+    def test_confirmed_reversal_passes(self):
+        t = dict(TXN, state="REVERSED")
+        self.assertEqual([], check_reversals([t], GOOD_JOURNAL + [self.REQ], [self.REV], []))
+
+    def test_reversed_without_rev_record(self):
+        b = check_reversals([dict(TXN, state="REVERSED")], GOOD_JOURNAL, [], [])
+        self.assertTrue(any("without a REV record" in x for x in b))
+
+    def test_one_person_request(self):
+        req = j(4, "REVERSAL_REQUESTED", "SETTLED", "REVERSAL_PENDING", 4000, {"operator": "ops.a", "approver": "ops.a"})
+        self.assertTrue(any("four-eyes" in x for x in check_reversals([TXN], GOOD_JOURNAL + [req], [], [])))
+
+    def test_refusal_must_return_to_a_posted_state(self):
+        bad = j(5, "REVERSAL_REFUSED", "REVERSAL_PENDING", "FAILED", 5000, {"operator": "a", "approver": "b"})
+        self.assertTrue(any("went to FAILED" in x for x in check_reversals([TXN], GOOD_JOURNAL + [bad], [], [])))
+
+    def test_reversal_and_refund_never_both(self):
+        refund = {"mx_txn_id": "R" * 26, "e2e_id": "MXE" + "R" * 26, "client_id": "mx-saga", "op_payment_ref": "RF",
+                  "state": "COMPLETED", "refund_of": T}
+        b = check_reversals([dict(TXN, state="REVERSED"), refund], GOOD_JOURNAL + [self.REQ], [self.REV], [])
+        self.assertTrue(any("reversed by NGB and refunded" in x for x in b))
+        self.assertTrue(any("while a refund is linked" in x for x in b))
+
+    def test_break_outcome_needs_its_break(self):
+        rec = dict(self.REV, outcome="BREAK_DUPLICATE_REVERSAL")
+        self.assertTrue(any("without a DUPLICATE_REVERSAL break" in x for x in check_reversals([TXN], [], [rec], [])))
+        self.assertEqual([], check_reversals([TXN], [], [rec], [{"e2e_id": E, "break_type": "DUPLICATE_REVERSAL"}]))
+
+    def test_only_the_latest_webhook_must_match(self):
+        t = dict(TXN, state="REVERSED")
+        att = [{"status": 200, "mx_txn_id": T, "payment_status": "COMPLETED", "event_id": "e1", "sequence": 1},
+               {"status": 200, "mx_txn_id": T, "payment_status": "REVERSING", "event_id": "e2", "sequence": 2},
+               {"status": 200, "mx_txn_id": T, "payment_status": "REVERSED", "event_id": "e3", "sequence": 3}]
+        dl = [{"mx_txn_id": T, "status": "DELIVERED", "event_id": "e3"}]
+        self.assertEqual([], check_webhooks([t], GOOD_JOURNAL, dl, att))
+        b = check_webhooks([t], GOOD_JOURNAL, dl, att[:2])
+        self.assertTrue(any("latest webhook" in x and "REVERSING" in x for x in b))
 
 
 if __name__ == "__main__":

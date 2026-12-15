@@ -12,7 +12,7 @@ Checks implemented here:
   O4  every FAILED has definitive evidence; no FAILED where the mock posted
   O5  every mock posting has a ledger transaction; every COMPLETED/SETTLED has a mock posting
   O10 every state change is journalled: the journal forms an unbroken from->to chain ending in the current state
-  O9  webhooks: no accepted webhook contradicts the ledger (status, event_id), no webhook was rejected for its
+  O9  webhooks: the latest accepted webhook (highest sequence) matches the ledger (status, event_id), no webhook was rejected for its
       signature, and every partner-visible final state is DELIVERED (receiver accepted that event) or recorded
       UNDELIVERABLE with a journal row (RECON_EXCEPTION keeps the partner status it had, CH-40 §6)
   O11 fee saga (CH-45 S1-S9): no saga both REGISTERED and refunded; at most one non-FAILED refund per saga; every
@@ -21,6 +21,9 @@ Checks implemented here:
       REFUNDED only with a completed refund
   O12 reconciliation (CH-40 D-CH40-2): SETTLED only with a fully matching file record; absence never makes FAILED;
       every RECON_EXCEPTION has a recorded break; every unmatched bank record has a break
+  O13 reversals (CH-40 D-CH40-3): REVERSED only with a REV record classified REVERSE; every REVERSAL_REQUESTED
+      and REVERSAL_REFUSED was four-eyes; a refusal returns to COMPLETED or SETTLED; never a confirmed reversal and a
+      live refund for one payment; every record classified BREAK_x has a break of type x
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -67,7 +70,7 @@ def load_ledger(compose_dir: str):
 
 
 PARTNER_STATUS = {"COMPLETED": "COMPLETED", "SETTLED": "COMPLETED", "FAILED": "FAILED",
-                  "REVERSAL_PENDING": "REVERSED", "REVERSED": "REVERSED"}
+                  "REVERSAL_PENDING": "REVERSING", "REVERSED": "REVERSED"}
 
 
 def load_deliveries(compose_dir: str):
@@ -96,6 +99,7 @@ def check_webhooks(txns, journal, deliveries, attempts):
     dl = {d["mx_txn_id"]: d for d in deliveries}
     undeliverable_rows = {r["mx_txn_id"] for r in journal if r["entry_type"] == "WEBHOOK_UNDELIVERABLE"}
     accepted = defaultdict(set)
+    latest = {}
     for a in attempts:
         if a.get("status") == 401 or a.get("signature_ok") is False:
             breaks.append(f"O9 webhook rejected by the partner ({a.get('reason')}) for {a.get('mx_txn_id') or a.get('event_id')}")
@@ -106,14 +110,20 @@ def check_webhooks(txns, journal, deliveries, attempts):
         if t is None:
             breaks.append(f"O9 accepted webhook for unknown transaction {a.get('mx_txn_id')}")
             continue
-        expected = PARTNER_STATUS.get(t["state"])
-        if t["state"] == "RECON_EXCEPTION":
-            expected = PARTNER_STATUS.get(t.get("status_before_exception") or "", "PENDING")
-        if a.get("payment_status") != expected:
-            breaks.append(f"O9 webhook for {t['mx_txn_id']} said {a.get('payment_status')}, ledger state {t['state']}")
+        prev = latest.get(t["mx_txn_id"])
+        if prev is None or int(a.get("sequence") or 0) >= int(prev.get("sequence") or 0):
+            latest[t["mx_txn_id"]] = a
         if a.get("body_event_id_matches_header") is False:
             breaks.append(f"O9 webhook for {t['mx_txn_id']} body event_id differs from X-MX-Event-Id")
         accepted[t["mx_txn_id"]].add(a.get("event_id"))
+    # Statuses move on (COMPLETED -> REVERSING -> REVERSED): only the latest accepted webhook must match the ledger.
+    for txn_id, a in latest.items():
+        t = by_id[txn_id]
+        expected = PARTNER_STATUS.get(t["state"])
+        if t["state"] == "RECON_EXCEPTION":                 # keeps the partner status it had (CH-06 §7C)
+            expected = t.get("status_before_exception") or "PENDING"
+        if a.get("payment_status") != expected:
+            breaks.append(f"O9 latest webhook for {txn_id} said {a.get('payment_status')}, ledger state {t['state']}")
     for t in txns:
         if t["state"] not in PARTNER_STATUS:
             continue
@@ -316,6 +326,33 @@ def check_recon(txns, journal, records, rbreaks):
     return breaks
 
 
+def check_reversals(txns, journal, records, rbreaks):
+    breaks = []
+    reversed_e2e = {r["e2e_id"] for r in records if r["rec_type"] == "REV" and r["outcome"] == "REVERSE"}
+    live_refund_of = {t["refund_of"] for t in txns if t.get("refund_of") and t["state"] not in ("FAILED", "REJECTED")}
+    for t in txns:
+        if t["state"] == "REVERSED" and t["e2e_id"] not in reversed_e2e:
+            breaks.append(f"O13 REVERSED {t['mx_txn_id']} without a REV record classified REVERSE")
+        if t["mx_txn_id"] in live_refund_of and t["e2e_id"] in reversed_e2e:
+            breaks.append(f"O13 {t['mx_txn_id']} reversed by NGB and refunded (needs REFUND_AND_REVERSAL, never REVERSE)")
+    for r in journal:
+        if r["entry_type"] in ("REVERSAL_REQUESTED", "REVERSAL_REFUSED"):
+            ev = r.get("evidence") or {}
+            op_, ap = ev.get("operator"), ev.get("approver")
+            if not op_ or not ap or op_ == ap:
+                breaks.append(f"O13 {r['entry_type']} on {r['mx_txn_id']} by {op_}/{ap} (four-eyes)")
+        if r["entry_type"] == "REVERSAL_REQUESTED" and r["mx_txn_id"] in live_refund_of:
+            breaks.append(f"O13 REVERSAL_REQUESTED on {r['mx_txn_id']} while a refund is linked")
+        if r["entry_type"] == "REVERSAL_REFUSED" and r["to_state"] not in ("COMPLETED", "SETTLED"):
+            breaks.append(f"O13 REVERSAL_REFUSED on {r['mx_txn_id']} went to {r['to_state']}")
+    have = {(b.get("e2e_id"), b["break_type"]) for b in rbreaks}
+    for r in records:
+        o = r.get("outcome") or ""
+        if o.startswith("BREAK_") and (r["e2e_id"], o[6:]) not in have:
+            breaks.append(f"O13 record {r['file_id']}/{r['rec_no']} classified {o} without a {o[6:]} break")
+    return breaks
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--compose-dir", default="deploy/compose")
@@ -333,7 +370,8 @@ def main() -> int:
     records, rbreaks = load_recon(a.compose_dir)
     cpr_calls = load_cpr_calls(a.cpr)
     breaks = (check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
-              + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks))
+              + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks)
+              + check_reversals(txns, journal, records, rbreaks))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

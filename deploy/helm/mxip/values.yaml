@@ -27,6 +27,9 @@ mxtl:
   webhookSignerUrl: http://webhook-signer.mx-z3-core.svc:8091
   webhookTargets: {}             # client_id -> registered HTTPS URL (SSRF guard); no default target in production
   webhookDefaultTarget: ""       # labs only
+  # NGB settlement profile (CH-40): reversalMechanism stays "unknown" until Q-051 (every REVERSAL_REQUESTED is then
+  # refused, D-CH40-3); debitAccount from Q-050 (empty only in test profiles).
+  recon: { reversalMechanism: unknown, missingToleranceDays: "2", debitAccount: "" }
 
 webhookSigner:
   enabled: false                 # install in Z3 with mxtl
@@ -49,8 +52,15 @@ mi:
   cprFeesUrl: https://cpr-fees.agency.internal:8443/cpr/fees      # through the agency tunnel (CH-46); placeholder
   # NGB settlement SFTP (CH-40 D-CH40-1): read-only account, key from the secret store, host key pinned via
   # knownHostsConfigMap (key known_hosts). Placeholders until Q-058.
+  # pollSeconds: the settlement pull's cadence in this environment (MXTL poll slot; CH-40 §4.3: 300 s).
   ngbSftp: { host: ngb-sftp.partner.internal, port: "22", user: mx-settlement, dir: /outbound/mx,
-             keySecret: "", knownHostsConfigMap: "" }
+             keySecret: "", knownHostsConfigMap: "", pollSeconds: "300" }
+  # Extra MI egress to NGB's SFTP host and to CPR (M5 flows), OFF by default: deploy/k8s/network-policies stays
+  # default-deny and these rules are additive. Production: the private-link CIDRs (CH-31 TBL-CH31-04, Q-058;
+  # agency tunnel CH-46). Labs may give peers (NetworkPolicyPeer list) instead of cidrs.
+  egress:
+    ngbSftp: { enabled: false, cidrs: [], peers: [], port: 22 }
+    cpr: { enabled: false, cidrs: [], peers: [], port: 8443 }
   ngbCoreBankUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
   ngbCoreBankInquiryUrl: https://ngb-corebank.partner.internal:8443/CoreBank/TransferService
   rabbit: { host: rabbitmq.mx-z3-core.svc, port: "5671", tls: "true" }

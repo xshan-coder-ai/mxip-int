@@ -42,6 +42,14 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
      * Reconciliation (CH-40). missingToleranceDays: business days a COMPLETED row may be missing before it opens
      * RECON_EXCEPTION (2); debitAccount: the account NGB debits (Q-050), empty = not compared (test profiles).
      */
+    /**
+     * @param reversalMechanism NGB profile {@code reversal_mechanism} (Q-051): {@code unknown} refuses every
+     *                          REVERSAL_REQUESTED (D-CH40-3); {@code file} expects NGB's REV record as confirmation
+     */
     public record Recon(Duration interval, int missingToleranceDays, String debitAccount, String sender,
-                        java.util.List<String> versions) {}
+                        java.util.List<String> versions, String reversalMechanism) {
+        public boolean reversalsAllowed() {
+            return reversalMechanism != null && !reversalMechanism.isBlank() && !"unknown".equals(reversalMechanism);
+        }
+    }
 }

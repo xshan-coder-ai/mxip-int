@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Settlement-file pull (CH-40 §4.3): every 300 s in production (placeholder), 20 s in the lab profile via
-     the interval below; one node in a cluster (coordination DB). One file per run: MXTL names the next one. -->
+<!-- Settlement-file pull (CH-40 §4.3). The trigger is a fixed base tick; the cadence per environment is
+     ngb.sftp.poll.seconds (production 300 s), enforced by MXTL's poll slot in SettlementFetchSeq, which also keeps
+     MI nodes from listing NGB's folder twice. One file per run: MXTL names the next one. -->
 <task xmlns="http://ws.apache.org/ns/synapse" name="SettlementFileTask"
       class="org.apache.synapse.startup.tasks.MessageInjector" group="synapse.simple.quartz">
-  <trigger interval="20"/>
+  <trigger interval="15"/>
   <property xmlns:task="http://www.wso2.org/products/wso2commons/tasks" name="injectTo" value="sequence"/>
   <property xmlns:task="http://www.wso2.org/products/wso2commons/tasks" name="sequenceName" value="SettlementFetchSeq"/>
   <property xmlns:task="http://www.wso2.org/products/wso2commons/tasks" name="message">

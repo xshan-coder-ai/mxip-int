@@ -230,8 +230,11 @@ public class LedgerRepository {
                        completed_at = CASE WHEN :to = 'COMPLETED' THEN now() ELSE completed_at END,
                        status_before_exception = CASE WHEN :to = 'RECON_EXCEPTION' THEN
                            CASE state WHEN 'COMPLETED' THEN 'COMPLETED' WHEN 'SETTLED' THEN 'COMPLETED'
-                                      WHEN 'FAILED' THEN 'FAILED' ELSE 'PENDING' END
+                                      WHEN 'FAILED' THEN 'FAILED' WHEN 'REVERSAL_PENDING' THEN 'REVERSING'
+                                      WHEN 'REVERSED' THEN 'REVERSED' ELSE 'PENDING' END
                            ELSE status_before_exception END,
+                       state_before_reversal = CASE WHEN :to = 'REVERSAL_PENDING' AND state IN ('COMPLETED', 'SETTLED')
+                           THEN state ELSE state_before_reversal END,
                        unknown_since   = CASE WHEN :to = 'UNKNOWN' THEN COALESCE(unknown_since, now()) ELSE unknown_since END,
                        next_inquiry_at = CASE WHEN :to = 'UNKNOWN' THEN now() + CAST(:nxt AS interval) ELSE NULL END,
                        inquiry_lease_until = NULL
@@ -344,9 +347,13 @@ public class LedgerRepository {
 
     // ---- shared by dispatch, inquiry, saga and reconciliation ----
 
-    /** Partner-visible COMPLETED/FAILED: payment.final event and webhook delivery in the caller's transaction. */
+    /**
+     * Partner-visible status change (COMPLETED, FAILED, REVERSING, REVERSED; CH-06 §7C): payment.final event and
+     * webhook delivery in the caller's transaction. Each change raises the delivery sequence (CH-17).
+     */
     public void emitPaymentFinal(String mxTxnId, TxnState target) {
-        if (target != TxnState.COMPLETED && target != TxnState.FAILED) return;
+        if (target != TxnState.COMPLETED && target != TxnState.FAILED
+                && target != TxnState.REVERSAL_PENDING && target != TxnState.REVERSED) return;
         long outboxId = outbox(mxTxnId, "payment.final",
                 io.meridian.mxtl.domain.Json.objectString(java.util.Map.of("mx_txn_id", mxTxnId, "state", target.name())));
         upsertWebhookDelivery(mxTxnId, "evt-" + outboxId);
@@ -392,6 +399,20 @@ public class LedgerRepository {
     public void setPostedHint(String mxTxnId) {
         jdbc.sql("UPDATE mx_transaction SET posted_hint_at = coalesce(posted_hint_at, now()) WHERE mx_txn_id = :id")
                 .param("id", mxTxnId).update();
+    }
+
+    /** The state a REVERSAL_PENDING row had before REVERSAL_REQUESTED (COMPLETED or SETTLED). */
+    public Optional<TxnState> stateBeforeReversal(String mxTxnId) {
+        return jdbc.sql("SELECT state_before_reversal FROM mx_transaction WHERE mx_txn_id = :id")
+                .param("id", mxTxnId).query(String.class).optional().map(TxnState::valueOf);
+    }
+
+    /** A REV record for this e2e_id was already classified (D-CH40-3: no refund after a matched reversal). */
+    public boolean hasMatchedReversal(String e2eId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_settlement_record
+                                WHERE e2e_id = :e AND rec_type = 'REV' AND outcome IS NOT NULL)""")
+                .param("e", e2eId).query(Boolean.class).single();
     }
 
     public boolean hasLiveRefund(String mxTxnId) {

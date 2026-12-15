@@ -477,6 +477,7 @@ public class SagaService {
         if (orig.state() != TxnState.COMPLETED && orig.state() != TxnState.SETTLED) guard = "original is " + orig.state();
         else if (orig.flagged() != null) guard = "original is flagged";
         else if (ledger.hasLiveRefund(orig.mxTxnId())) guard = "a refund is already linked";
+        else if (ledger.hasMatchedReversal(orig.e2eId())) guard = "NGB reversed the original";   // D-CH40-3
         else if (creditor == null || creditor.isBlank()) guard = "debited account unknown (Q-050)";
         if (guard != null) {
             move(s, MANUAL_REVIEW, false, null, null, "REFUND_GUARD_FAILED", Map.of("guard", guard));

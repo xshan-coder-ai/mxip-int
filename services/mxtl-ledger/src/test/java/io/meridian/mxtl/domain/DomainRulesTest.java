@@ -49,6 +49,19 @@ class DomainRulesTest {
         assertEquals("PENDING", TxnState.UNKNOWN.partnerStatus());
         assertEquals("PENDING", TxnState.SUBMITTING.partnerStatus());
         assertEquals("COMPLETED", TxnState.SETTLED.partnerStatus());
+        assertEquals("REVERSING", TxnState.REVERSAL_PENDING.partnerStatus());           // CH-06 §7C
+        assertEquals("REVERSED", TxnState.REVERSED.partnerStatus());
+    }
+
+    @Test
+    void reversalOnlyFromAPostedRowAndRefusalGoesBack() {                              // CH-36 TBL-CH36-04
+        for (TxnState s : TxnState.values()) {
+            boolean expected = s == TxnState.COMPLETED || s == TxnState.SETTLED || s == TxnState.RECON_EXCEPTION;
+            assertEquals(expected, s.canTransitionTo(TxnState.REVERSAL_PENDING), s + "->REVERSAL_PENDING");
+        }
+        assertTrue(TxnState.REVERSAL_PENDING.canTransitionTo(TxnState.REVERSED));
+        assertTrue(TxnState.REVERSAL_PENDING.canTransitionTo(TxnState.SETTLED), "REVERSAL_REFUSED");
+        assertFalse(TxnState.REVERSAL_PENDING.canTransitionTo(TxnState.FAILED));
     }
 
     // --- dispatch outcome mapping (I1) ---

@@ -42,6 +42,19 @@ public class SettlementController {
      * next data file not yet seen (name, size, mtime; quarantined included) whose .sha256 marker is listed too,
      * or 204. MXTL owns the file register, so MI never decides what is new.
      */
+    /**
+     * The settlement poll slot: MI's task fires on a short fixed trigger and asks here first, passing its
+     * environment's minimum interval (system property {@code ngb.sftp.poll.seconds}). 200: this run lists NGB's
+     * folder; 204: not due yet, or another MI node took the slot. One UPDATE decides, so nodes never race.
+     */
+    @PostMapping("/settlement-files/poll-slot")
+    public ResponseEntity<byte[]> pollSlot(@RequestParam("min_seconds") int minSeconds) {
+        if (minSeconds < 1 || minSeconds > 86_400) return Problems.of(400, "validation", "min_seconds 1..86400", null);
+        if (!recon.takePollSlot(minSeconds)) return ResponseEntity.noContent().build();
+        return ResponseEntity.ok().header(HttpHeaders.CONTENT_TYPE, "application/json")
+                .body(Json.object(Map.of("due", true)));
+    }
+
     @PostMapping(path = "/settlement-files/next", consumes = "application/json")
     public ResponseEntity<byte[]> next(@RequestBody Map<String, Object> listing) {
         java.util.List<Map<?, ?>> entries = new java.util.ArrayList<>();

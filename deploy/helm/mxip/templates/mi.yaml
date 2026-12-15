@@ -42,6 +42,7 @@ spec:
                 -Dngb.sftp.host={{ $v.ngbSftp.host }} -Dngb.sftp.port={{ $v.ngbSftp.port }}
                 -Dngb.sftp.user={{ $v.ngbSftp.user }} -Dngb.sftp.dir={{ $v.ngbSftp.dir }}
                 -Dngb.sftp.key=/home/wso2carbon/secrets/sftp/id_ed25519
+                -Dngb.sftp.poll.seconds={{ $v.ngbSftp.pollSeconds | default "300" }}
             - { name: CPR_FEES_URL, value: {{ $v.cprFeesUrl | quote }} }
             - { name: NGB_COREBANK_URL, value: {{ $v.ngbCoreBankUrl | quote }} }
             - { name: NGB_COREBANK_INQUIRY_URL, value: {{ $v.ngbCoreBankInquiryUrl | quote }} }

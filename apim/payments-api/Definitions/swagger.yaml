@@ -133,7 +133,7 @@ components:
       properties:
         mx_txn_id: { type: string }
         op_payment_ref: { type: string }
-        status: { type: string, enum: [PENDING, COMPLETED, FAILED, REVERSED] }
+        status: { type: string, enum: [PENDING, COMPLETED, FAILED, REVERSING, REVERSED] }
         amount: { type: string }
         currency: { type: string }
         purpose: { type: string }

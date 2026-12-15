@@ -16,7 +16,11 @@ Settlement file (CH-40 TBL-CH40-03, fictional Class 4): POST /__admin/settlement
 NGB_MX_SETTLE_<business_date>_<seq>.csv into SETTLEMENT_DIR (the read-only SFTP folder), data first,
 then <name>.sha256 (the done marker). One POST record per posting made so far. Body (all optional):
   {"business_date": "YYYY-MM-DD", "file_seq": 1, "amount_delta": {"<e2e_id>": "1.000"},
-   "omit": ["<e2e_id>"], "extra": [{"e2e_id": "...", "amount": "50.000"}], "truncate": false}
+   "omit": ["<e2e_id>"], "extra": [{"e2e_id": "...", "amount": "50.000"}], "truncate": false,
+   "posts": true, "only": ["<e2e_id>"],
+   "reversals": [{"e2e_id": "...", "ngb_ref": "...", "orig_ngb_ref": "...", "amount": "..."}]}
+"posts": false writes no POST records (a reversals-only file); "only" limits POST records to those e2e_ids.
+A reversal (REV record) defaults to the posting's own ngb_ref as orig_ngb_ref, its amount, and a new ngb_ref.
 """
 import json
 import os
@@ -98,8 +102,11 @@ def write_settlement(cfg):
     omit = set(cfg.get("omit", []))
     delta = cfg.get("amount_delta", {})
     created = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).isoformat(timespec="seconds")
+    only = set(cfg.get("only", [])) or None
     with _lock:
-        items = [(e, _postings[e]) + _details[e] for e in _postings if e in _details and e not in omit]
+        items = [(e, _postings[e]) + _details[e] for e in _postings if e in _details and e not in omit
+                 and (only is None or e in only)] if cfg.get("posts", True) else []
+        known = {e: (_postings[e],) + _details[e] for e in _postings if e in _details}
     items.sort(key=lambda x: x[5])
     lines = [f"H|NGB|MX|NGB-STL-{bd}-{seq:04d}|{bd}|{seq:04d}|{created}|1.0|"]
     total = Decimal(0)
@@ -115,7 +122,16 @@ def write_settlement(cfg):
         total += a
         lines.append(f"D|{n}|POST|{x['e2e_id']}|{x.get('ngb_ref', 'NGB-EXTRA' + str(n))}||{_fmt(a, 'IQD')}|IQD|"
                      f"{DEBIT_ACCOUNT}|{x.get('creditor', 'NGB0000000000')}|{bd}|{bd}")
-    lines.append(f"T|{n}|{n}|{_fmt(total, 'IQD')}|0|{_fmt(0, 'IQD')}")
+    posts = n
+    rev_total = Decimal(0)
+    for x in cfg.get("reversals", []):
+        ref0, amount0, cur, cred, _ = known.get(x["e2e_id"], (None, x.get("amount", "0"), "IQD", "NGB0000000000", 0))
+        n += 1
+        a = Decimal(x.get("amount", amount0))
+        rev_total += a
+        lines.append(f"D|{n}|REV|{x['e2e_id']}|{x.get('ngb_ref', 'NGBREV' + str(seq) + 'X' + str(n))}|"
+                     f"{x.get('orig_ngb_ref', ref0)}|{_fmt(a, cur)}|{cur}|{DEBIT_ACCOUNT}|{cred}|{bd}|{bd}")
+    lines.append(f"T|{n}|{posts}|{_fmt(total, 'IQD')}|{n - posts}|{_fmt(rev_total, 'IQD')}")
     data = ("\n".join(lines) + "\n").encode("utf-8")
     if cfg.get("truncate"):
         data = data[: data.rfind(b"T|")]

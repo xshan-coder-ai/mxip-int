@@ -71,6 +71,7 @@ mxtl:
     debit-account: ${MXTL_RECON_DEBIT_ACCOUNT:}                  # Q-050; empty only in test profiles
     sender: NGB
     versions: ["1.0"]
+    reversal-mechanism: ${MXTL_RECON_REVERSAL_MECHANISM:unknown}   # Q-051; 'file' = NGB REV record confirms
   redrive:
     received-older-than: 15m  # D-021 re-drive of RECEIVED payments whose trigger was lost
     submitting-deadline: 2m   # > NGB endpoint timeout + outcome call; past it SUBMITTING -> UNKNOWN

@@ -18,12 +18,14 @@ public enum TxnState {
             // NOT_SENT (connect failure before any byte reached NGB) returns the claim to RECEIVED.
             SUBMITTING, EnumSet.of(COMPLETED, FAILED, UNKNOWN, RECEIVED),
             UNKNOWN, EnumSet.of(COMPLETED, FAILED, RECON_EXCEPTION),
+            // REVERSAL_REQUESTED (four-eyes, NGB mechanism known, no linked refund: CH-40 D-CH40-3).
             COMPLETED, EnumSet.of(SETTLED, RECON_EXCEPTION, REVERSAL_PENDING),
             // SETTLEMENT_BREAK on a resolved row (CH-40 TBL-CH40-04): the one automatic move off it.
-            SETTLED, EnumSet.of(RECON_EXCEPTION),
+            SETTLED, EnumSet.of(RECON_EXCEPTION, REVERSAL_PENDING),
             FAILED, EnumSet.of(RECON_EXCEPTION),
-            REVERSAL_PENDING, EnumSet.of(REVERSED, RECON_EXCEPTION),
-            RECON_EXCEPTION, EnumSet.of(COMPLETED, FAILED, SETTLED, REVERSED));
+            // REVERSAL_CONFIRMED (matched REV record); REVERSAL_REFUSED returns to the state before the request.
+            REVERSAL_PENDING, EnumSet.of(REVERSED, COMPLETED, SETTLED, RECON_EXCEPTION),
+            RECON_EXCEPTION, EnumSet.of(COMPLETED, FAILED, SETTLED, REVERSED, REVERSAL_PENDING));
 
     public boolean canTransitionTo(TxnState target) {
         return ALLOWED.getOrDefault(this, Set.of()).contains(target);
@@ -39,7 +41,8 @@ public enum TxnState {
             case RECEIVED, SUBMITTING, UNKNOWN -> "PENDING";
             case COMPLETED, SETTLED -> "COMPLETED";
             case FAILED, REJECTED -> "FAILED";
-            case REVERSAL_PENDING, REVERSED -> "REVERSED";
+            case REVERSAL_PENDING -> "REVERSING";
+            case REVERSED -> "REVERSED";
             case RECON_EXCEPTION -> "PENDING";
         };
     }
