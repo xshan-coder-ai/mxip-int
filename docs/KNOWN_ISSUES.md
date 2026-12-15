@@ -57,6 +57,26 @@ D-CH35-1 (Gap 9) and Gap 8 (relay confirmed one message at a time); D-011/D-016/
   the outbox, every row published in both); oracle O23 (no accepted amount beyond the partner's precision) and O24 (no
   outbox row lost, publish order per aggregate).
 
+**Verified: run 49494348679 (9553656), all 7 jobs green** (ledger 50 tests incl. `DecimalProfileIT` 3, `OutboxBatchIT` 2, `DrRunbookIT`, `DrRegisterIT`, `LostWindowIT`, `ApprovalIT` 5; compose e2e with every case script, the relay bench, the oracle on DC1 (877 transactions), the DR drill and the oracle on DC2 (882 transactions), O1–O24 PASS; k8s-e2e; images).
+- D1–D4: partner-b IQD 10.500 accepted, 10.5005 → 422 too-many-decimals; partner-z (no profile) IQD 10.5 → 422,
+  10 accepted; partner-c USD 5.50 → 422; partner-b USD 5.555 → 422; accepted payments posted once each.
+- Relay bench (400 accepts, 40 VUs, shared runner; three runs during M12):
+
+  | Run | Mode | avg ms | p95 ms | rows/s |
+  |---|---|---|---|---|
+  | 49490347782 | batch / per-row | 523 / 1338 | 933 / 2226 | 155 / 103 |
+  | 49492369766 | batch / per-row | 1035 / 2461 | 1485 / 3836 | 121 / 77 |
+  | 49494348679 | batch / per-row | 532 / 1505 | 1082 / 2557 | 106 / 100 |
+
+  Batch confirms cut publish lag (p95) by roughly 2–2.6×; rows/s is bounded by the accept rate of the burst.
+
+### Defects found in M12
+56. Pre-existing: a payment in an unsupported currency (the MI schema checks only `^[A-Z]{3}$`) is a stored ledger 422,
+    but its REJECTED row violated `mx_transaction`'s foreign key to `mx_currency`, so the partner got a 500. V11 lets a
+    REJECTED row keep the currency as sent; a trigger still requires a known currency on every other row.
+57. `reversal-cases.sh` picked the latest SETTLED transfers of any non-saga client; with the internal bench and profile
+    clients present it chose payments the gateway partner cannot read (404). It now picks the gateway partner's own.
+
 ### M12 limits
 - Profiles removed from configuration stay in the table until changed (explicit change); there is no profile API.
 - The lab settlement file is single-currency (IQD), so no USD payment is dispatched in compose; USD acceptance by
