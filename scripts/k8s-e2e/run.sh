@@ -513,12 +513,14 @@ if (( M6 == 0 )); then
   [[ "$(jq -r .status "$OUT/last.body")" == COMPLETED ]] || { echo "partner status of a SETTLED payment is not COMPLETED"; M6=1; }
 fi
 if (( M6 != 0 )); then
-  echo "--- MI: first SFTP/settlement errors since start (the pool only reports POOL_BUSY afterwards)"
-  kubectl -n $Z2 logs deploy/mi | grep -iE 'settlement|sftp|jsch|hostkey|host key|known_hosts|vfs|file:|auth fail|ngbSftp' \
-    | grep -v 'has been deployed\|POOL_BUSY' | head -40 || true
-  echo "--- MI: Java exceptions near the first settlement fault"
-  kubectl -n $Z2 logs deploy/mi | grep -nE 'Exception|Caused by' | grep -iE 'sftp|jsch|vfs|file|ssh' | head -20 || true
-  echo "--- sftp sidecar"; kubectl -n $ZP logs deploy/ngb-mock -c sftp --tail=40 || true
+  kubectl -n $Z2 logs deploy/mi > "$OUT/mi-full.log" 2>&1 || true
+  echo "--- MI: the first SFTP session after key exchange (KEX chatter dropped), up to the first pool error"
+  awk '/Connecting to ngb-sftp/{f=1} f' "$OUT/mi-full.log" \
+    | grep -vE 'proposal|Check(Ciphers|Kexes|Signatures)|is not available|LibraryArtifactDeployer' \
+    | sed '/PoolBusyException/q' | head -80 || true
+  echo "--- MI: ERROR lines other than POOL_BUSY"
+  grep -nE 'ERROR|WARN' "$OUT/mi-full.log" | grep -viE 'PoolBusy|POOL_BUSY|otel|opentelemetry' | head -25 || true
+  echo "--- sftp sidecar (start of log)"; kubectl -n $ZP logs deploy/ngb-mock -c sftp | head -40 || true
   echo "--- MXTL settlement files"; lsql "SELECT name, status, reason FROM mx_settlement_file" || true
   echo "M6 k8s cases failed"; exit 1
 fi
