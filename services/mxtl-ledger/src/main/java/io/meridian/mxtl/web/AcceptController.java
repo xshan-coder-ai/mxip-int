@@ -69,6 +69,7 @@ public class AcceptController {
                 b.header("X-MX-Stored-Status", Integer.toString(out.status()));
             }
             if (out.replayed()) b.header("X-MX-Replay", "true");
+            if (out.status() == 409) b.header(HttpHeaders.RETRY_AFTER, "300");      // dr-hold (P-010)
             return b.body(out.body());
         } catch (AcceptService.DuplicateReferenceException e) {
             String existing = repo.findActiveByReference(clientId, req.opPaymentRef()).orElse(null);

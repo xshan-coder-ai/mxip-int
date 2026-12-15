@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_dr, check_lost_windows, check_recon,
+from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -381,6 +381,36 @@ class DrRegisterTest(unittest.TestCase):
         hol = [{"break_id": 1, "break_key": "LOST_WINDOW:DAY:2026-12-10", "status": "OPEN", "break_type": "LOST_WINDOW"}]
         self.assertTrue(any("NGB holiday" in x for x in check_lost_windows(files, hol, now, holidays=["2026-12-10"])))
         self.assertEqual([], check_lost_windows(files, [], now, holidays=["2026-12-10"]))
+
+
+class FailoverTest(unittest.TestCase):
+    def test_sent_twice_and_recreated_postings(self):
+        txn = dict(TXN)
+        jr = [j(1, "DR_RECREATED", None, "RECEIVED", 1, {}), j(2, "DR_RUNBOOK_ATTEMPT", "RECEIVED", "SUBMITTING", 2, {})]
+        jr[0]["claim_version"] = 1_000_000
+        jr[1]["claim_version"] = 1_000_001
+        one = [{"e2e_id": E, "status": 200, "logged_ms": 1}]
+        self.assertEqual([], check_failover([txn], jr, one, [], []))
+        self.assertTrue(any("sent 2 times" in x for x in check_failover([txn], jr, one * 2, [], [])))
+        self.assertTrue(any("0 postings" in x for x in check_failover([txn], jr, [], [], [])))
+        low = [dict(jr[0], claim_version=5)]
+        self.assertTrue(any("below E" in x for x in check_failover([txn], low, one, [], [])))
+
+    def test_webhook_sequences_never_regress(self):
+        a = [{"status": 200, "sequence": 1_000_001, "mx_txn_id": T}, {"status": 200, "sequence": 2, "mx_txn_id": T}]
+        self.assertTrue(any("regressed" in x for x in check_failover([], [], [], a, [])))
+        ok = [{"status": 200, "sequence": 1, "mx_txn_id": T}, {"status": 503, "sequence": 0, "mx_txn_id": T},
+              {"status": 200, "sequence": 1_000_000, "mx_txn_id": T}, {"status": 200, "sequence": 1, "mx_txn_id": T,
+                                                                       "reason": "duplicate"}]
+        self.assertEqual([], check_failover([], [], [], ok, []))
+
+    def test_runbook_four_eyes_and_order(self):
+        rb = [{"step": "HOLD_ON_START", "operator": "startup", "approver": None},
+              {"step": "DECLARE", "operator": "ops.a", "approver": "ops.b"},
+              {"step": "RESUME", "operator": "ops.a", "approver": "ops.b"}]
+        self.assertTrue(any("before DR_EPOCH" in x for x in check_failover([], [], [], [], rb)))
+        rb2 = rb[:2] + [{"step": "EPOCH", "operator": "ops.a", "approver": "ops.a"}] + rb[2:]
+        self.assertTrue(any("four-eyes" in x for x in check_failover([], [], [], [], rb2)))
 
 
 if __name__ == "__main__":

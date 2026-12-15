@@ -35,7 +35,7 @@ public class DrController {
     }
 
     public record EntryBody(String mxTxnId, String clientId, String opPaymentRef, String amount, String currency,
-                            String creditorAccount, String acceptedAt) {}
+                            String creditorAccount, String acceptedAt, String idempotencyKey) {}
 
     public record Registration(String declarationId, String source, List<EntryBody> entries) {}
 
@@ -52,7 +52,7 @@ public class DrController {
         String approver = approvals.verify(token, "dr.register", b.declarationId(), operator).subject();
         List<DrRegisterService.Entry> entries = b.entries() == null ? List.of() : b.entries().stream()
                 .map(e -> new DrRegisterService.Entry(e.mxTxnId(), e.clientId(), e.opPaymentRef(), e.amount(), e.currency(),
-                        e.creditorAccount(), parse(e.acceptedAt())))
+                        e.creditorAccount(), parse(e.acceptedAt()), e.idempotencyKey()))
                 .toList();
         return answer(register.register(b.declarationId(), b.source(), operator, approver, entries));
     }

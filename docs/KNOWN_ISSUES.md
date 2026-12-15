@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M10; M1 baseline below)
+## Verification status (updated 2026-12-15, M11; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,40 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M11 DR failover drill (2026-12-15)
+
+CH-33 FIG-CH33-02 (stages A–C), D-CH33-1/2/3; CH-36 TBL-CH36-09; CH-40 TBL-CH40-07; P-010 approved (Final).
+- **Two-site compose lab:** `postgres-dc2` (profile `dr`) is a streaming replica of DC1 (base backup with slot
+  `dc2`, dev-only replication role from `postgres/02-replication.sh`); `dr-site.yml` restarts MXTL on DC2's promoted
+  database with `MXTL_DR_SITE_HOLD_ON_START=true`. Broker, MI, APIM and the mocks are shared (lab simplification).
+- **Runbook in MXTL** (`DrRunbookService`, V10 `mx_dr_site`, append-only `mx_dr_runbook`; every step operator +
+  approver tokens): HOLD_ON_START (site hold before any claim), `POST /v1/dr/site/declare` (FULL|FAST),
+  `/epoch` (DR_EPOCH: claim_version + E for non-final rows, journal `DR_EPOCH`, webhook floor E, outbox identity past
+  E), `/full-mode` (every RECEIVED/SUBMITTING row from before the hold → `DR_RUNBOOK_ATTEMPT` → `DR_ATTEMPT_UNKNOWN`,
+  inquiry decides, nothing re-sent), `POST /v1/dr/lost-window/{id}/recreate` (Present entry → row under its
+  mx_txn_id with the same DR attempt; the waiting record is re-read and matched), `/resume` (site hold off,
+  RECEIVED rows re-driven; held rows stay held).
+- **P-010 enforcement:** `409 dr-hold` + `Retry-After` on held references and keys (not stored); claims refused under
+  the site hold and on `ROW` holds. Unmatched settlement records are re-read each run (CH-40 COR-065), so a recreated
+  row meets its record.
+- **Drill** (`scripts/e2e/dr-drill.sh`, then the oracle on DC2): replica caught up → PH replicated, link cut while
+  NGB is slow → PL1, PL2 posted and webhooked by DC1 only → DC1 fenced, DC2 promoted, MXTL on DC2 with the hold →
+  declare, epoch, full mode (PH resolved by inquiry) → list, `409 dr-hold` on partner retries, NGB's file, Present,
+  recreate → SETTLED with webhook sequences ≥ E → resume (payment accepted under the hold re-driven) → every payment
+  posted once. Oracle O20 (no payment sent twice across sites), O21 (partner webhook sequences never regress), O22
+  (runbook four-eyes, resume after epoch, DR rows at or above E); O1 accepts a DR attempt as the record for a posting
+  DC1 made in the lost window.
+- **Tests:** `DrRunbookIT` (1); oracle unit tests for O20–O22.
+
+### M11 limits
+- One broker, MI, APIM and NGB/partner mock serve both sites; a real DC2 has its own (CH-31) and the fence is the
+  ISP/NGB/CPR block on authenticated request (Q-044, Q-046), not a container stop.
+- FAST mode (dispatch gate proven active all window) is declarable but the drill exercises FULL only; the audit-store
+  input (CH-44 §5.4) is not wired.
+- The UNMATCHED_BANK_RECORD break joined to a Present entry stays open for people to close after recreation.
+- Accepts are not refused (503) during stage B, by the D-015/D-011 constraint; rows accepted under the hold are new
+  by construction (`held_at`) and are re-driven at resume.
 
 ## M10 DR lost-window register + NGB holiday calendar (2026-12-15)
 
@@ -76,10 +110,10 @@ CH-40 §6.3 and TBL-CH40-07 (D-CH33-3; DR holds per TBL-CH36-09); the M9 holiday
 ### M10 limits
 - Holds are recorded, not enforced: refusing accepts (`409 dr-hold`) and claims on held keys/references extends
   D-011/D-016 and D-021 (CH-36 TBL-CH36-09), which stay unchanged until you approve that extension (M11 with the
-  failover drill).
+  failover drill). **M11: approved (P-010) and enforced.**
 - Recreating a Present row under its mx_txn_id (or NGB's e2e_id for a candidate), the DR attempt and `DR_EPOCH` are
-  runbook steps for M11; `resolved_mx_txn_id` records the identity to recreate.
-- `KEY` holds (idempotency keys) are not loaded: Orbit Pay's list format is open (Q-045).
+  runbook steps for M11; `resolved_mx_txn_id` records the identity to recreate. **M11: done.**
+- `KEY` holds (idempotency keys) are not loaded: Orbit Pay's list format is open (Q-045). **M11: optional `idempotency_key` per entry loads a KEY hold.**
 
 ## M9 Operator identity + lost settlement windows (2026-12-15)
 

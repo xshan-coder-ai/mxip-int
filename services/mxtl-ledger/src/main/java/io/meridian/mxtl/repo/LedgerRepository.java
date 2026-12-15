@@ -88,6 +88,14 @@ public class LedgerRepository {
                 .param("cur", currency).param("acct", creditor).param("of", refundOf).update();
     }
 
+    /** A live DR hold on the partner reference or the idempotency key (TBL-CH36-09 `REF`, `KEY`). */
+    public boolean drHeld(String clientId, String opPaymentRef, java.util.UUID key) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_dr_hold WHERE status = 'HELD'
+                                 AND ((kind = 'REF' AND hold_value = :r) OR (kind = 'KEY' AND hold_value = :k)))""")
+                .param("r", clientId + ":" + opPaymentRef).param("k", clientId + ":" + key).query(Boolean.class).single();
+    }
+
     public Optional<String> findActiveByReference(String clientId, String opPaymentRef) {
         return jdbc.sql("""
                 SELECT mx_txn_id FROM mx_transaction
@@ -124,9 +132,11 @@ public class LedgerRepository {
     public void upsertWebhookDelivery(String mxTxnId, String eventId) {
         jdbc.sql("""
                 INSERT INTO mx_webhook_delivery (mx_txn_id, event_id, sequence, status)
-                VALUES (:id, :ev, 1, 'PENDING')
+                VALUES (:id, :ev, greatest(1, (SELECT coalesce(max(webhook_floor), 0) FROM mx_dr_site)), 'PENDING')
                 ON CONFLICT (mx_txn_id) DO UPDATE
-                   SET event_id = EXCLUDED.event_id, sequence = mx_webhook_delivery.sequence + 1,
+                   -- after DR_EPOCH every sequence is at least the floor, above anything DC1 delivered (CH-36 T36-12)
+                   SET event_id = EXCLUDED.event_id,
+                       sequence = greatest(mx_webhook_delivery.sequence + 1, (SELECT coalesce(max(webhook_floor), 0) FROM mx_dr_site)),
                        status = 'PENDING', delivering_until = NULL, updated_at = now()""")
                 .param("id", mxTxnId).param("ev", eventId).update();
     }
@@ -211,6 +221,10 @@ public class LedgerRepository {
         return jdbc.sql("""
                 UPDATE mx_transaction SET state = 'SUBMITTING', claim_version = claim_version + 1, updated_at = now()
                  WHERE mx_txn_id = :id AND state = 'RECEIVED' AND flagged IS NULL
+                   -- DR hold (D-021 extended by P-010): no claim while the site hold is on or the row is held
+                   AND NOT EXISTS (SELECT 1 FROM mx_dr_site s WHERE s.mode = 'DR_HOLD')
+                   AND NOT EXISTS (SELECT 1 FROM mx_dr_hold h
+                                    WHERE h.kind = 'ROW' AND h.hold_value = mx_transaction.mx_txn_id AND h.status = 'HELD')
                    -- S5 (CH-13 §4 rule 7): a fee payment is never dispatched with an expired quote
                    AND (quote_id IS NULL OR EXISTS (SELECT 1 FROM mx_quote q
                                                      WHERE q.quote_id = mx_transaction.quote_id AND q.expires_at > now()))

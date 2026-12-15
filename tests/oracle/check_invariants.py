@@ -50,6 +50,10 @@ Checks implemented here:
       an unmatched record) or Absent (NGB's letter, after the finality window, no record with its e2e_id), with two
       different verified people (operator and approver tokens for that action and entry); holds stay only on open
       entries; IN_LEDGER entries hold nothing; no record is Present for two entries
+  O20-O22 DR failover (CH-33, CH-36 TBL-CH36-09, M11): no payment posted twice across the sites (a DR attempt or a
+      recreated row never adds a SubmitTransfer); partner webhook sequences never regress per payment in arrival
+      order; DR_EPOCH, recreation and DR attempts raise claim_version to at least E; every runbook step four-eyes,
+      resume only after the epoch
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -72,9 +76,13 @@ DEFINITIVE_FAILURE_EVIDENCE = {"NGB_NOT_FOUND_AFTER_FINALITY"}
 CLOCK_TOLERANCE_MS = 1000
 
 
+PG_SERVICE = "postgres"      # --pg-service postgres-dc2 after the DR drill (M11)
+PG_COMPOSE: list = []        # compose files/profile needed to reach that service
+
+
 def psql_json(compose_dir: str, sql: str):
     """Run a query that returns one JSON value and parse it."""
-    cmd = ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "mxtl_owner", "-d", "mxtl",
+    cmd = ["docker", "compose", *PG_COMPOSE, "exec", "-T", PG_SERVICE, "psql", "-U", "mxtl_owner", "-d", "mxtl",
            "-At", "-v", "ON_ERROR_STOP=1", "-c", sql]
     out = subprocess.run(cmd, cwd=compose_dir, check=True, capture_output=True, text=True).stdout.strip()
     return json.loads(out) if out else []
@@ -209,6 +217,10 @@ def check(txns, journal, idem, calls):
         if not t:
             continue  # reported by O5
         starts = [r["recorded_ms"] for r in jrn[t["mx_txn_id"]] if r["entry_type"] == "ATTEMPT_STARTED"]
+        # After a DR failover DC1's ATTEMPT_STARTED may be in the lost window: the row's DR_RUNBOOK attempt (or its
+        # recreation) records that NGB may hold it and that it was never re-sent (CH-36 TBL-CH36-09, O20).
+        if any(r["entry_type"] in DR_ATTEMPT_ENTRIES for r in jrn[t["mx_txn_id"]]):
+            continue
         if c["logged_ms"] is None or not any(s <= c["logged_ms"] + CLOCK_TOLERANCE_MS for s in starts):
             breaks.append(f"O1 mock call for {c['e2e_id']} has no ATTEMPT_STARTED committed before it")
 
@@ -481,6 +493,44 @@ def check_approvals(journal, sjournal, brks, revals, uses, events=(), operators=
     return breaks
 
 
+DR_ATTEMPT_ENTRIES = {"DR_RUNBOOK_ATTEMPT", "DR_ATTEMPT_UNKNOWN", "DR_RECREATED"}
+DR_EPOCH_E = 1_000_000
+
+
+def check_failover(txns, journal, calls, attempts, runbook):
+    """O20 no payment sent twice across sites; O21 webhook sequences never regress; O22 runbook four-eyes, epoch."""
+    breaks = []
+    per_e2e = Counter(c["e2e_id"] for c in calls if c.get("e2e_id"))
+    dr_rows = defaultdict(set)
+    for r in journal:
+        if r["entry_type"] in DR_ATTEMPT_ENTRIES:
+            dr_rows[r["mx_txn_id"]].add(r["entry_type"])
+    for t in txns:
+        dr = dr_rows.get(t["mx_txn_id"], set())
+        if dr and per_e2e.get(t["e2e_id"], 0) > 1:
+            breaks.append(f"O20 {t['mx_txn_id']} sent {per_e2e[t['e2e_id']]} times across the failover")
+        if "DR_RECREATED" in dr and per_e2e.get(t["e2e_id"], 0) != 1:
+            breaks.append(f"O20 recreated {t['mx_txn_id']} has {per_e2e.get(t['e2e_id'], 0)} postings (DC1's one expected)")
+    seen = {}
+    for a in attempts:                                   # arrival order at the partner
+        if not (200 <= int(a.get("status") or 0) < 300) or a.get("reason") == "duplicate":
+            continue
+        seq, tid = int(a.get("sequence") or 0), a.get("mx_txn_id")
+        if tid in seen and seq < seen[tid]:
+            breaks.append(f"O21 webhook sequence for {tid} regressed: {seq} after {seen[tid]}")
+        seen[tid] = max(seq, seen.get(tid, 0))
+    for r in journal:
+        if r["entry_type"] in ("DR_EPOCH", "DR_RECREATED", "DR_RUNBOOK_ATTEMPT") and int(r.get("claim_version") or 0) < DR_EPOCH_E:
+            breaks.append(f"O22 {r['entry_type']} on {r['mx_txn_id']} below E (claim_version {r.get('claim_version')})")
+    for s in runbook:
+        if s["step"] != "HOLD_ON_START" and (not s.get("approver") or s["approver"] == s["operator"]):
+            breaks.append(f"O22 runbook step {s['step']} by {s['operator']}/{s.get('approver')} (four-eyes)")
+    steps = [s["step"] for s in runbook]
+    if "RESUME" in steps and "EPOCH" not in steps[:steps.index("RESUME")]:
+        breaks.append("O22 dispatch resumed before DR_EPOCH")
+    return breaks
+
+
 BUSINESS_DAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 ... Thursday=3 (NGB placeholder, Q-058)
 NGB_TZ = dt.timezone(dt.timedelta(hours=3))
 
@@ -704,7 +754,12 @@ def main() -> int:
     ap.add_argument("--drain-seconds", type=int, default=120)
     ap.add_argument("--ngb-holidays", default="", help="NGB holidays (ISO dates, space or comma separated)")
     ap.add_argument("--dr-finality-hours", type=int, default=24, help="DR finality window (lab: 24)")
+    ap.add_argument("--pg-service", default="postgres", help="ledger database service (postgres-dc2 after the drill)")
+    ap.add_argument("--pg-compose", default="", help="extra compose args to reach it, e.g. '--profile dr'")
     a = ap.parse_args()
+    global PG_SERVICE, PG_COMPOSE
+    PG_SERVICE = a.pg_service
+    PG_COMPOSE = a.pg_compose.split()
     drain(a.compose_dir, a.drain_seconds)
     txns, journal, idem = load_ledger(a.compose_dir)
     calls = load_mock_calls(a.wiremock)
@@ -716,6 +771,9 @@ def main() -> int:
     cpr_calls = load_cpr_calls(a.cpr)
     files, full_records, revals, uses = load_m8(a.compose_dir)
     dr_entries, dr_holds = load_dr(a.compose_dir)
+    runbook = psql_json(a.compose_dir, """
+        SELECT coalesce(json_agg(r ORDER BY r.id), '[]') FROM (
+          SELECT id, step, operator, approver FROM mx_dr_runbook) r""")
     holidays = [h for h in a.ngb_holidays.replace(",", " ").split() if h]
     breaks = (check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
               + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks)
@@ -723,7 +781,8 @@ def main() -> int:
               + check_corrections(journal, files, full_records, rbreaks, revals)
               + check_approvals(journal, sjournal, brks, revals, uses, bevents)
               + check_lost_windows(files, brks, holidays=holidays)
-              + check_dr(dr_entries, dr_holds, full_records, uses, a.dr_finality_hours * 3_600_000))
+              + check_dr(dr_entries, dr_holds, full_records, uses, a.dr_finality_hours * 3_600_000)
+              + check_failover(txns, journal, calls, attempts, runbook))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

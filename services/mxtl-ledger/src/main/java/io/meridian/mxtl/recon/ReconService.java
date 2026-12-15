@@ -68,19 +68,31 @@ public class ReconService {
 
     /** One run at a time (run lock); files by business date and sequence, records in order. */
     public void run() {
+        // Unmatched records are re-read each run (CH-40 COR-065): once a row with that e2e_id exists (e.g. a DR entry
+        // recreated under its mx_txn_id, TBL-CH40-07 row 1) the waiting record is matched. Re-read files skip the second
+        // pass, which already ran when they were first reconciled.
+        List<Long> reread = tx.execute(st -> jdbc.sql("""
+                WITH r AS (
+                  UPDATE mx_settlement_record s SET outcome = NULL
+                   WHERE s.outcome = 'UNMATCHED' AND EXISTS (SELECT 1 FROM mx_transaction t WHERE t.e2e_id = s.e2e_id)
+                  RETURNING s.file_id)
+                UPDATE mx_settlement_file SET status = 'STAGED'
+                 WHERE status = 'DONE' AND file_id IN (SELECT file_id FROM r) RETURNING file_id""")
+                .query(Long.class).list());
         List<Long> files = jdbc.sql("""
                 SELECT file_id FROM mx_settlement_file WHERE status = 'STAGED'
                  ORDER BY business_date, replaces IS NOT NULL, file_seq, file_id""")
                 .query(Long.class).list();
         for (Long fileId : files) {
             if (!originalDone(fileId)) continue;   // a correction waits until its original is reconciled (§4.3)
-            Boolean locked = tx.execute(st -> ledger.tryXactLock(RUN_LOCK) ? processFile(fileId) : null);
+            boolean secondPass = reread == null || !reread.contains(fileId);
+            Boolean locked = tx.execute(st -> ledger.tryXactLock(RUN_LOCK) ? processFile(fileId, secondPass) : null);
             if (locked == null) return;   // another replica runs
         }
     }
 
     /** Processes NULL-outcome records of one file (each in its own transaction); DONE + second pass when none left. */
-    private boolean processFile(long fileId) {
+    private boolean processFile(long fileId, boolean secondPassAllowed) {
         List<Rec> recs = jdbc.sql("""
                 SELECT file_id, rec_no, rec_type, e2e_id, ngb_ref, orig_ngb_ref, amount_minor, currency, debit_account,
                        creditor_account FROM mx_settlement_record WHERE file_id = :f AND outcome IS NULL ORDER BY rec_no""")
@@ -99,7 +111,7 @@ public class ReconService {
                         .param("f", fileId).update();
                 String replaces = jdbc.sql("SELECT replaces FROM mx_settlement_file WHERE file_id = :f")
                         .param("f", fileId).query(String.class).optional().orElse(null);
-                if (replaces == null) secondPass(fileId);
+                if (replaces == null && secondPassAllowed) secondPass(fileId);
                 else withdrawals(fileId, replaces);       // a correction says nothing about absent payments
             });
         }

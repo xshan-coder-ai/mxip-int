@@ -1,0 +1,7 @@
+# DR site override (M11 drill, CH-33 FIG-CH33-02 stage B): MXTL restarted on DC2's promoted database with the site
+# hold on from the start (claims refused until the runbook resumes dispatch). Used only by scripts/e2e/dr-drill.sh.
+services:
+  mxtl:
+    environment:
+      MXTL_DB_URL: jdbc:postgresql://postgres-dc2:5432/mxtl
+      MXTL_DR_SITE_HOLD_ON_START: "true"

@@ -15,12 +15,26 @@ services:
       POSTGRES_PASSWORD: dev-owner-pw          # dev only
     volumes:
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres/02-replication.sh:/docker-entrypoint-initdb.d/02-replication.sh:ro
       - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mxtl_owner -d mxtl"]
       interval: 5s
       retries: 20
     ports: ["5432:5432"]
+
+  # DC2 for the DR drill (M11): a streaming replica of DC1, promoted by the runbook. Started only by dr-drill.sh.
+  postgres-dc2:
+    image: postgres:18-alpine
+    profiles: ["dr"]
+    entrypoint: ["/bin/sh", "/dc2-standby.sh"]
+    volumes:
+      - ./postgres/dc2-standby.sh:/dc2-standby.sh:ro
+      - pgdata-dc2:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mxtl_owner -d mxtl"]
+      interval: 5s
+      retries: 40
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
@@ -186,4 +200,5 @@ services:
 
 volumes:
   pgdata: {}
+  pgdata-dc2: {}     # DC2 replica (DR drill)
   settlement: {}     # NGB's /outbound/mx: written by the NGB mock, served read-only by sftp

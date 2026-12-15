@@ -208,6 +208,12 @@ one unmatched record of equal amount and creditor: CANDIDATE; nothing by T+1 10:
 four-eyes with verified tokens: Present citing the record, or Absent after the finality window on NGB's letter. The
 holds end with their entry. NGB holidays are part of the calendar used by both registers.
 
+**DR failover (M11, CH-33).** DC2 runs a streaming replica; on disaster DC1 is fenced, DC2 promoted and MXTL starts on
+it with the site hold on (no claims). The runbook (four-eyes, logged) declares the recovery mode, applies DR_EPOCH
+(claim versions, webhook sequence floor and outbox identity past E), gives every pre-hold RECEIVED/SUBMITTING row a
+DR attempt resolved by inquiry, recreates Present lost-window entries under their mx_txn_id, and resumes dispatch.
+Held references and keys get `409 dr-hold`; held rows are never claimed (P-010).
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

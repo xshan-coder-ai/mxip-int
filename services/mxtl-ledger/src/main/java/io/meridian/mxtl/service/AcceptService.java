@@ -44,6 +44,8 @@ public class AcceptService {
     }
 
     @Transactional
+    public static final String DR_HOLD = "dr-hold";
+
     public AcceptOutcome accept(String clientId, UUID key, PaymentRequest req, String correlationId) {
         repo.setLocalTimeouts(props.accept().lockTimeout(), props.accept().statementTimeout());
 
@@ -76,6 +78,13 @@ public class AcceptService {
             m.put("op_payment_ref", req.opPaymentRef());
             m.put("status", "PENDING");
             body = Json.object(m);
+        }
+
+        // DR hold (D-CH33-3, TBL-CH36-09; D-011/D-016 extended by P-010): a key or reference on the lost-window
+        // register is refused until reconciliation ends its entry. Nothing is stored (409 is never stored, D-016).
+        if (repo.drHeld(clientId, req.opPaymentRef(), key)) {
+            return new AcceptOutcome(409, AcceptOutcome.PROBLEM, Json.problem(409, DR_HOLD, "Payment held by DR reconciliation",
+                    "this reference or key is on the DR lost-window register; retry later", null), null, false);
         }
 
         if (!repo.insertIdempotency(clientId, key, fpVersion, fp, mxTxnId, status, mediaType, body)) {

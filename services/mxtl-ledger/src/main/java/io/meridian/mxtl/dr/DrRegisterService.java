@@ -53,7 +53,12 @@ public class DrRegisterService {
     }
 
     public record Entry(String mxTxnId, String clientId, String opPaymentRef, String amount, String currency,
-                        String creditorAccount, OffsetDateTime acceptedAt) {}
+                        String creditorAccount, OffsetDateTime acceptedAt, String idempotencyKey) {
+        public Entry(String mxTxnId, String clientId, String opPaymentRef, String amount, String currency,
+                     String creditorAccount, OffsetDateTime acceptedAt) {
+            this(mxTxnId, clientId, opPaymentRef, amount, currency, creditorAccount, acceptedAt, null);
+        }
+    }
 
     public record Result(int status, String problem, String detail, String json) {
         static Result ok(int status, String json) { return new Result(status, null, null, json); }
@@ -91,16 +96,19 @@ public class DrRegisterService {
             String status = inLedger ? "IN_LEDGER" : "OPEN";
             Long id = jdbc.sql("""
                     INSERT INTO mx_lost_window (declaration_id, listed_mx_txn_id, client_id, op_payment_ref, amount_minor,
-                                                currency, creditor_account, accepted_at, status)
-                    VALUES (:d, :id, :c, :r, :a, :cur, :cr, :at, :st) RETURNING entry_id""")
+                                                currency, creditor_account, accepted_at, status, idempotency_key)
+                    VALUES (:d, :id, :c, :r, :a, :cur, :cr, :at, :st, :k) RETURNING entry_id""")
                     .param("d", declarationId).param("id", e.mxTxnId()).param("c", e.clientId()).param("r", e.opPaymentRef())
                     .param("a", minor).param("cur", e.currency()).param("cr", e.creditorAccount())
-                    .param("at", Timestamp.from(e.acceptedAt().toInstant())).param("st", status)
+                    .param("at", Timestamp.from(e.acceptedAt().toInstant())).param("st", status).param("k", e.idempotencyKey())
                     .query(Long.class).single();
             event(id, null, status, operator, "{\"declaration_id\":\"" + esc(declarationId) + "\",\"approver\":\"" + esc(approver) + "\"}");
             if (!inLedger) {
                 if (e.mxTxnId() != null) hold(id, "ROW", e.mxTxnId());
                 hold(id, "REF", e.clientId() + ":" + e.opPaymentRef());
+                if (e.idempotencyKey() != null && !e.idempotencyKey().isBlank()) {
+                    hold(id, "KEY", e.clientId() + ":" + e.idempotencyKey().trim().toLowerCase(java.util.Locale.ROOT));
+                }
             }
         }
         return Result.ok(201, declarationView(declarationId));

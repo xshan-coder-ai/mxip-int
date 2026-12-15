@@ -118,18 +118,22 @@ jobs:
         run: scripts/e2e/lost-window-cases.sh
       - name: DR lost-window register cases G1-G4 (Orbit Pay list, MATCHED/CANDIDATE/ESCALATED, four-eyes Present/Absent, holds)
         run: scripts/e2e/dr-cases.sh
-      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows + holidays, O19 DR register)
+      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows + holidays, O19 DR register, O20-O22)
         if: always() && steps.e2e.outcome != 'skipped'
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24
+      - name: DR failover drill S0-S6 (DC2 replica, cut, fence DC1, promote, DR_EPOCH, full mode, list, recreate, resume)
+        run: scripts/e2e/dr-drill.sh
+      - name: Oracle on DC2 after the failover (O1-O19 plus O20 sent once, O21 webhook sequences, O22 runbook)
+        run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --pg-service postgres-dc2 --pg-compose="-f docker-compose.yml -f .e2e/docker-compose.e2e.yml --profile dr" --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24
       - name: Stack logs on failure
         if: failure()
-        run: docker compose -f deploy/compose/docker-compose.yml logs --no-color --tail 400 > e2e-logs.txt || true
+        run: docker compose -f deploy/compose/docker-compose.yml --profile dr logs --no-color --tail 400 > e2e-logs.txt || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: e2e-logs, path: e2e-logs.txt }
       - name: Tear down
         if: always()
-        run: docker compose -f deploy/compose/docker-compose.yml down -v || true
+        run: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v || true
 
   k8s-e2e:
     name: Kubernetes e2e (kind, APIM Pattern 3 charts, mxip, NetworkPolicies, partner mTLS, k6, negatives)

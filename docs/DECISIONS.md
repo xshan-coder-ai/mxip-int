@@ -8,10 +8,10 @@ Handbook decisions (D-xxx) are inherited unchanged and referenced in code commen
 |---|---|---|
 | D-001 | APIM 4.7.0, MI 4.6.0 | images, `pom.xml`, `api.yaml` |
 | D-010 | Key scope (client_id, key), 24 h | `mx_idempotency` PK, `mxtl.idempotency.retention` |
-| D-011 / D-016 | 400 / 409 / 422 rules; only 202 and ledger 422 stored | `AcceptService`, `Problems`, `Respond400Seq` |
+| D-011 / D-016 | 400 / 409 / 422 rules; only 202 and ledger 422 stored. **Extended by P-010 (M11):** `409 dr-hold` + `Retry-After` on a held reference or key, never stored | `AcceptService`, `Problems`, `Respond400Seq` |
 | D-015 | POST always async, 202 after persistence | `AcceptService`, `LedgerUnavailableSeq` |
 | D-017 | Inquiry = MI scheduled task + MXTL lease | `NgbInquiryTask`, `leaseInquiries` (SKIP LOCKED) |
-| D-021 | Outbox → broker → competing MI consumers; claim fence; re-drive | `OutboxRelay`, `claim`, `redriveStaleReceived` |
+| D-021 | Outbox → broker → competing MI consumers; claim fence; re-drive. **Extended by P-010 (M11):** no claim while the DR site hold is on or the row is held; DR_EPOCH raises claim versions | `OutboxRelay`, `claim`, `redriveStaleReceived`, `DrRunbookService` |
 | D-023 | RabbitMQ quorum queues in Z3 | `definitions.json`, NetworkPolicies |
 | D-025 | `e2e_id = 'MXE' ‖ mx_txn_id`, fixed at acceptance | `insertTransaction` |
 | D-CH28-1 | MI never touches the ledger DB | NetworkPolicy, `tests/arch` |
@@ -67,9 +67,17 @@ closed) and writes its `jti` to `mx_approval_use` before acting: replays, a seco
 tokens for another action or target are refused. No JWT library: JDK `SHA256withRSA` and a strict claims reader
 keep the approval path small and version-independent. M9: the operator presents its own token (`use=operator`, role `ops-operator`) for every operations action; operator ≠ approver is checked between verified subjects.
 
-### P-010 DR holds recorded in M10, enforced only after approval — Proposed (**extends D-011/D-016/D-021**)
+### P-010 DR holds enforced on accept and claim — Final (approved 2026-12-15; **extends D-011/D-016/D-021**, D-015 unchanged)
 CH-36 TBL-CH36-09 makes a DR hold refuse accepts (`409 dr-hold` + `Retry-After`) and claims on held keys, references
 and rows. That changes the accept (D-011/D-016) and claim (D-021) rules, which this project keeps unchanged without
-your approval, so M10 records holds and ends them four-eyes, and the enforcement waits for approval (planned with
-the M11 failover drill).
+your approval, so M10 recorded holds and ended them four-eyes without enforcing them. Approved for M11:
+- **D-011/D-016:** a POST whose `op_payment_ref` (`REF` hold) or `Idempotency-Key` (`KEY` hold) is on the DR register
+  gets `409 dr-hold` with `Retry-After: 300`; nothing is stored (409 is never stored). D-015 (202 after persistence)
+  is unchanged; accepts are not refused with 503 during the hold.
+- **D-021:** `claim` refuses while `mx_dr_site.mode = DR_HOLD` (the DR site starts with it on) and on a row with a
+  live `ROW` hold; the DR_RUNBOOK attempt is the one write allowed under the hold. DR_EPOCH adds E (10^6) to the
+  claim_version of every non-final row, so no DC1-era claim can be reused; resume re-drives RECEIVED rows through the
+  outbox, and the claim CAS fences duplicates as before.
+- Webhook sequences (CH-27) gain a floor E after DR_EPOCH, and the outbox identity moves past E, so event IDs and
+  sequences never collide with or regress below DC1's.
 
