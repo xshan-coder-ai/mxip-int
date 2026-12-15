@@ -67,7 +67,8 @@ default 1000; `fee_sagas`, default payments/50; `fault_rounds`, default payments
 the compose stack with `scripts/e2e/run.sh`, then `scripts/e2e/soak.sh`: the payments through the gateway with k6
 (`tests/k6/payments-smoke.js`, accept/replay/key-reuse/missing-key invariants, every payment COMPLETED), the fee
 sagas (quote, pay, REGISTERED, one QuoteFee each), and rounds of `fault-cases.sh` (A–D), minting a fresh partner
-token per phase. The oracle O1–O30 runs last. `scripts/e2e/soak_summary.py` writes the job summary and
+token per phase; since M18 also an open-model phase (`payments-open.js`, inputs `open_rate`, `open_duration`) and a
+second job, `finality`, with a 90 s finality window running `finality-cases.sh` (NOT_FOUND → FAILED, oracle O31). The oracle O1–O30 runs last. `scripts/e2e/soak_summary.py` writes the job summary and
 `soak-out/summary.md`; the `soak-summary` artifact (30 days) holds `summary.json`, the k6 summary, the oracle output
 and each fault round's log. Locally: `scripts/e2e/run.sh && PAYMENTS=200 scripts/e2e/soak.sh`.
 

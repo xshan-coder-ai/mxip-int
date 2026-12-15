@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M17; M1 baseline below)
+## Verification status (updated 2026-12-15, M18; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -38,6 +38,40 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M18 Open-model load and finality (2026-12-15)
+
+D-011, D-015, D-016, D-021 unchanged; no service code changed (finality timing is configuration).
+- **Open model** (CH-52 §3.2, CH-77 §6): `tests/k6/payments-open.js` drives POST and GET as two
+  `constant-arrival-rate` scenarios (VUs sized by rate × 30 s client timeout). Thresholds: no dropped iteration,
+  accept p95/p99 (defaults 1,000/2,000 ms), POST and GET error rate < 0.1 %, every accept 202 PENDING. The soak's
+  phase 1b (inputs `open_rate`, default 10/s, `open_duration`, default 3m) voids the run if the achieved POST rate is
+  below 98 % of the target and requires every accepted payment to reach COMPLETED; it reports the drain time.
+- **Finality nightly job:** a second stack with `MXTL_INQUIRY_FINALITYWINDOW=90s` (first delay and backoff 20 s;
+  compose passes these from the shell, defaults unchanged) runs `scripts/e2e/finality-cases.sh`: N1 a request lost
+  before NGB booked it (NGB mock amount ...666: no posting, reply after MI's read timeout) is UNKNOWN, NOT_FOUND inside
+  the window leaves it UNKNOWN and the partner PENDING, the first NOT_FOUND past the window makes it FAILED with
+  `NGB_NOT_FOUND_AFTER_FINALITY`; N2 a posted payment with a late reply is COMPLETED by inquiry despite the short
+  window.
+- **Oracle O31:** an UNKNOWN payment becomes FAILED by inquiry only with NOT_FOUND-after-finality evidence whose
+  `unknown_for_s` is at least the window, and the journal shows the FAILED at least the window after UNKNOWN
+  (`--finality-s`, default 600).
+
+**Verified: nightly-soak run 49559260234 (2214ef1), both jobs green**; main CI on 43137b7 (M18 plus the payx→mxip
+comment rename) run 49561343381 all jobs green (ledger rerun after a Maven Central transfer failure; images built and signed as ghcr.io/xshan-coder-ai/mxip-int/*).
+- Open model: 1,801 POSTs at 10.01/s (target 10/s) with GET at 5/s for 180 s; 0 dropped iterations; accept p95
+  19.1 ms, p99 25.8 ms, error rate 0; GET p95 14.5 ms; all COMPLETED by the time the load ended (drain 0 s).
+- Closed phase again: 1,000 payments COMPLETED in 110 s, accept p95 44.3 ms; 20 fee sagas; 5 fault rounds; 10 UNKNOWN
+  resolved (p95 59.7 s). Oracle O1–O31 PASS over 2,899 transactions.
+- Finality: N1 FAILED 105 s after UNKNOWN (unknown_for_s 105, window 90 s) after 2 NOT_FOUND inquiries inside the
+  window; one SubmitTransfer, no posting; partner FAILED. N2 COMPLETED by inquiry. Oracle O1–O31 PASS (55
+  transactions, finality 90 s).
+
+### M18 limits
+- 10 POST/s is the lab rate on a 2-core runner, far below P2/P5 (CH-52 TBL-CH52-02, up to 70/s): the knee search
+  (ramp to 120 % of P2) needs LAB-5 parity hardware.
+- The drain time is measured from when k6 exits, at one-second resolution.
+- NOT_FOUND → FAILED is proven with a 90 s window; the production window stays 10 min (placeholder, CH-35).
+
 ## M17 Nightly soak and release readiness (2026-12-15)
 
 D-011, D-015, D-016, D-021 unchanged; no service code changed.
@@ -67,7 +101,7 @@ Maven Central transfer failure in the image build, rerun):
 - The soak is a closed model (each VU waits for its payment); the open-model load profile (CH-52) stays with k6
   scenarios still to write. Reconciliation, DR and window cases are not looped (they are in every main CI run).
 - The soak has no settlement files, so O12/O18 are vacuous in it.
-- NOT_FOUND → FAILED after the finality window is still not exercised end to end (needs a short-window nightly variant).
+- (NOT_FOUND → FAILED end to end: nightly finality job, M18.)
 
 ## M16 CPR WS-Security (2026-12-15)
 
@@ -710,7 +744,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 ### Not covered yet
 
 - O3 (after the drain, nothing stuck outside final/UNKNOWN-under-inquiry), O6 (concurrency ≤ L, ≤ R), O7 (amount unchanged per hop): need mock concurrency counters. O9 done in M3; O8 (CPR) covered by O11 in M5.
-- NOT_FOUND → FAILED after the finality window (10 min) is implemented and unit-covered, but not exercised in e2e (would add 10 min per run; candidate for a nightly job with a short window).
+- NOT_FOUND → FAILED after the finality window (10 min) is implemented and unit-covered; exercised end to end by the nightly finality job with a 90 s window (M18).
 - Dispatch-deadline path (SUBMITTING > 2 min → UNKNOWN) is not exercised in e2e.
 
 ## Open items
@@ -749,3 +783,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M15 CPR quote cut-off + overrun alerting | Cut-off at validity + resolution bound, overrun gauges and alerts | **Done 2026-12-15** (K6, K7, O29, promtool; run 49515554761) |
 | M16 CPR WS-Security | MI signs every CPR call (Timestamp + Body), mock verifies, key from Vault via ESO | **Done 2026-12-15** (S1–S4, O30; run 49529278153) |
 | M17 Nightly soak + release readiness | 1,000-payment soak with fee sagas, faults and oracle; release checklist | **Done 2026-12-15** (soak run 49552775030) |
+| M18 Open-model load + finality | Constant-arrival-rate POST/GET with thresholds; 90 s finality nightly; O31 | **Done 2026-12-15** (nightly-soak run 49559260234) |
