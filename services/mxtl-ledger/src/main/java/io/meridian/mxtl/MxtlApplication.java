@@ -8,7 +8,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @EnableScheduling
-@EnableConfigurationProperties({MxtlProperties.class, io.meridian.mxtl.approval.ApprovalProperties.class})
+@EnableConfigurationProperties({MxtlProperties.class, io.meridian.mxtl.approval.ApprovalProperties.class,
+        io.meridian.mxtl.recon.LostWindowProperties.class})
 public class MxtlApplication {
     public static void main(String[] args) {
         SpringApplication.run(MxtlApplication.class, args);

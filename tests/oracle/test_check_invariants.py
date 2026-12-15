@@ -1,7 +1,7 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_recon, check_reversals,
-                              check_saga, check_webhooks)
+from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_lost_windows, check_recon,
+                              check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -297,11 +297,43 @@ class CorrectionApprovalTest(unittest.TestCase):
         rel = {"saga_id": "S1", "entry_type": "REFUND_RELEASED", "actor": "fin.a+fin.b", "evidence": {}}
         self.assertTrue(any("refund.release" in x for x in check_approvals([], [rel], [], [], [])))
         ok = {"jti": "r1", "subject": "fin.b", "action": "refund.release", "target": "S1"}
-        self.assertEqual([], check_approvals([], [rel], [], [], [ok]))
+        opu = {"jti": "o1", "subject": "fin.a", "action": "refund.release", "target": "S1", "kind": "operator"}
+        self.assertTrue(any("operator fin.a presented no verified" in x for x in check_approvals([], [rel], [], [], [ok])))
+        self.assertEqual([], check_approvals([], [rel], [], [], [ok, opu]))
         rv = {"file_id": 2, "operator": "ops.a", "approver": "ops.b", "approval_jti": "x", "outcome": "STILL_QUARANTINED"}
         self.assertTrue(any("revalidation of file 2" in x for x in check_approvals([], [], [], [rv], [])))
         fine = {"jti": "x", "subject": "ops.b", "action": "file.revalidate", "target": "2"}
-        self.assertEqual([], check_approvals([], [], [], [rv], [fine]))
+        fop = {"jti": "y", "subject": "ops.a", "action": "file.revalidate", "target": "2", "kind": "operator"}
+        self.assertEqual([], check_approvals([], [], [], [rv], [fine, fop]))
+
+    def test_operator_events_need_operator_tokens(self):
+        ev = [{"id": 1, "break_id": 7, "from_status": None, "to_status": "OPEN", "actor": "reconciliation"},
+              {"id": 2, "break_id": 7, "from_status": "OPEN", "to_status": "INVESTIGATING", "actor": "ops.a"}]
+        self.assertTrue(any("break.acknowledge" in x for x in check_approvals([], [], [], [], [], ev)))
+        use = {"jti": "a", "subject": "ops.a", "action": "break.acknowledge", "target": "7", "kind": "operator"}
+        self.assertEqual([], check_approvals([], [], [], [], [use], ev))
+        asap = dict(use, kind="approver")                    # an approver-use token never counts for the operator
+        self.assertTrue(any("break.acknowledge" in x for x in check_approvals([], [], [], [], [asap], ev)))
+
+    def test_lost_windows(self):
+        import datetime as dt
+        now = dt.datetime(2026, 12, 15, 9, 0, tzinfo=dt.timezone.utc)          # Tuesday 12:00 +03:00
+        files = [{"file_id": 1, "replaces": None, "status": "DONE", "business_date": "2026-12-06", "file_seq": 1},
+                 {"file_id": 2, "replaces": None, "status": "DONE", "business_date": "2026-12-14", "file_seq": 2}]
+        days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-13"]     # Mon-Thu, Sun
+        lw = [{"break_id": i, "break_key": "LOST_WINDOW:DAY:" + d, "status": "OPEN", "break_type": "LOST_WINDOW"}
+              for i, d in enumerate(days)]
+        self.assertEqual([], check_lost_windows(files, lw, now))
+        b = check_lost_windows(files, lw[:-1], now)
+        self.assertTrue(any("2026-12-13" in x for x in b))                   # Sunday missing
+        closed = lw[:-1] + [dict(lw[-1], status="CLOSED")]
+        self.assertTrue(any("2026-12-13" in x for x in check_lost_windows(files, closed, now)))
+        fri = lw + [{"break_id": 9, "break_key": "LOST_WINDOW:DAY:2026-12-11", "status": "OPEN", "break_type": "LOST_WINDOW"}]
+        self.assertTrue(any("non-business day" in x for x in check_lost_windows(files, fri, now)))
+        dup = files + [{"file_id": 3, "replaces": None, "status": "DONE", "business_date": "2026-12-14", "file_seq": 2}]
+        self.assertTrue(any("sequence 2 of 2026" in x for x in check_lost_windows(dup, lw, now)))
+        early = dt.datetime(2026, 12, 15, 2, 0, tzinfo=dt.timezone.utc)      # 05:00 +03: Monday's file not due yet
+        self.assertEqual([], check_lost_windows(files[:1], lw, early))
 
 
 if __name__ == "__main__":

@@ -89,12 +89,17 @@ class ApprovalIT {
 
     static String token(PrivateKey key, String sub, String role, String act, String tgt, long iatOffset, long life,
                         String jti) throws Exception {
+        return token(key, sub, role, act, tgt, iatOffset, life, jti, "approval");
+    }
+
+    static String token(PrivateKey key, String sub, String role, String act, String tgt, long iatOffset, long life,
+                        String jti, String use) throws Exception {
         long now = Instant.now().getEpochSecond() + iatOffset;
         Base64.Encoder b = Base64.getUrlEncoder().withoutPadding();
         String h = b.encodeToString("{\"alg\":\"RS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
         String p = b.encodeToString(("{\"iss\":\"mx-ops-idp\",\"aud\":\"mxtl-approvals\",\"sub\":\"" + sub
                 + "\",\"roles\":[\"" + role + "\"],\"act\":\"" + act + "\",\"tgt\":\"" + tgt + "\",\"jti\":\"" + jti
-                + "\",\"iat\":" + now + ",\"exp\":" + (now + life) + "}").getBytes(StandardCharsets.UTF_8));
+                + "\",\"use\":\"" + use + "\",\"iat\":" + now + ",\"exp\":" + (now + life) + "}").getBytes(StandardCharsets.UTF_8));
         Signature s = Signature.getInstance("SHA256withRSA");
         s.initSign(key);
         s.update((h + "." + p).getBytes(StandardCharsets.US_ASCII));
@@ -103,6 +108,10 @@ class ApprovalIT {
 
     static String ok(String sub, String role, String act, String tgt) throws Exception {
         return token(ISSUER.getPrivate(), sub, role, act, tgt, 0, 300, UUID.randomUUID().toString());
+    }
+
+    static String op(String sub, String act, String tgt) throws Exception {
+        return token(ISSUER.getPrivate(), sub, "ops-operator", act, tgt, 0, 300, UUID.randomUUID().toString(), "operator");
     }
 
     private int status(Runnable r) {
@@ -167,14 +176,36 @@ class ApprovalIT {
         assertEquals("quarantined", q.outcome());
         String f = String.valueOf(q.fileId());
         ResponseEntity<byte[]> r = settlement.revalidate(q.fileId(), ok("ops.b", "ops-approver", "file.revalidate", f),
-                new SettlementController.Revalidation("ops.a"));
+                op("ops.a", "file.revalidate", f), new SettlementController.Revalidation("ops.z"));   // body ignored
         assertEquals(422, r.getStatusCode().value());
-        assertEquals("ops.b", jdbc.sql("SELECT approver FROM mx_file_revalidation WHERE file_id = :f")
+        assertEquals("ops.a/ops.b", jdbc.sql("SELECT operator || '/' || approver FROM mx_file_revalidation WHERE file_id = :f")
                 .param("f", q.fileId()).query(String.class).single());
         assertEquals(1, jdbc.sql("""
                 SELECT count(*) FROM mx_file_revalidation v JOIN mx_approval_use u ON u.jti = v.approval_jti
                  WHERE v.file_id = :f AND u.action = 'file.revalidate' AND u.subject = v.approver""")
                 .param("f", q.fileId()).query(Integer.class).single());
-        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), null, new SettlementController.Revalidation("ops.a"))));
+        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), null, op("ops.a", "file.revalidate", f),
+                new SettlementController.Revalidation("ops.a"))));
+        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), ok("ops.b", "ops-approver", "file.revalidate", f),
+                null, new SettlementController.Revalidation("ops.a"))));                              // no operator token
+        assertEquals(422, status(() -> settlement.revalidate(q.fileId(), ok("ops.c", "ops-approver", "file.revalidate", f),
+                op("ops.c", "file.revalidate", f), new SettlementController.Revalidation("ops.a"))));  // one person
+    }
+
+    @Test
+    void operatorTokenVerifiedAndKeptApartFromApproverTokens() throws Exception {
+        String t = op("ops.a", "break.acknowledge", "61");
+        assertEquals("ops.a", verifier.verifyOperator(t, "break.acknowledge", "61").subject());
+        assertEquals("operator", jdbc.sql("SELECT kind FROM mx_approval_use WHERE target = '61'").query(String.class).single());
+        assertEquals(401, status(() -> verifier.verifyOperator(t, "break.acknowledge", "61")));             // replay
+        assertEquals(401, status(() -> verifier.verifyOperator(null, "break.acknowledge", "62")));
+        String approval = token(ISSUER.getPrivate(), "ops.a", "ops-operator", "break.acknowledge", "62", 0, 300, "u1");
+        assertEquals(401, status(() -> verifier.verifyOperator(approval, "break.acknowledge", "62")));      // use=approval
+        String asApprover = op("ops.b", "break.approve", "62");
+        assertEquals(401, status(() -> verifier.verify(asApprover, "break.approve", "62", null)));          // use=operator
+        String noRole = token(ISSUER.getPrivate(), "ops.a", "ops-approver", "break.propose", "62", 0, 300, "u2", "operator");
+        assertEquals(403, status(() -> verifier.verifyOperator(noRole, "break.propose", "62")));
+        String other = op("ops.a", "break.propose", "63");
+        assertEquals(401, status(() -> verifier.verifyOperator(other, "break.propose", "62")));
     }
 }

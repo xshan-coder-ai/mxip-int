@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M8; M1 baseline below)
+## Verification status (updated 2026-12-15, M9; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,36 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M9 Operator identity + lost settlement windows (2026-12-15)
+
+CH-47 TM47-03/TM47-04 (operator and approver both authenticated); CH-40 §4.2 delivery calendar; T40-24.
+- **Operator identity:** every operations action needs `X-MX-Operator`, the operator's own RS256 token
+  (`use=operator`, role `ops-operator`, `act` + `tgt` bound, single use). Actions: break acknowledge, bank query,
+  bank answer, propose, write-off proposal; reversal request, refusal and confirmation; refund release; saga resolve;
+  file revalidation. Approver tokens now carry `use=approval`, so neither kind can stand in for the other. Operator ≠
+  approver (and the two write-off approvers distinct) is enforced between **verified subjects**; body
+  `operator`/`actor`/`approver` names are ignored. Both kinds are recorded in `mx_approval_use` (`kind`, V8).
+  Break approve/reject compare the approver token's subject with the proposer, who was authenticated at proposal.
+- **Lost settlement windows** (`LostWindowService`, `mxtl.lost-window.*`): from the first regular file's business date
+  (or `from`), every NGB business day (Sunday–Thursday, placeholder Q-058) still without a DONE regular file after
+  06:00 +03:00 on the next business day opens a P1 `LOST_WINDOW` break (`LOST_WINDOW:DAY:<date>`); a sequence number
+  still missing within a business year `seq-grace` (2 h) after a later file arrived opens `LOST_WINDOW:SEQ:<year>:<n>`.
+  They escalate through the normal ageing and close themselves (AUTO_MATCHED, citing the file; V8 closure CHECK) when
+  the file is reconciled. Note: CH-40 §6.3 uses "lost-window register" for DR-held *payments* (TBL-CH40-07,
+  D-CH33-3); that register is still not built, and this one tracks undelivered *files*.
+- **Year-end sequence reset (T40-24):** contiguity and HELD promotion are per business year; file 1 of a new year is
+  staged; a second regular file claiming a (year, sequence) already accepted is quarantined (unique index, V8).
+- **Tests:** `LostWindowIT` (1, end to end over days, escalation, closure, year reset, sequence gap), `ApprovalIT`
+  (5); `scripts/e2e/lost-window-cases.sh` L1–L3, A2; every case script mints operator tokens (`approval.sh`); oracle
+  O17 extended to operator tokens (break events, reversal actions, refund releases, saga resolutions, revalidations)
+  and O18 (every due business day has a DONE file or an open lost-window break; no break on a non-business day; one
+  regular file per year and sequence).
+
+### M9 limits
+- The NGB calendar has no holidays: a bank holiday opens a LOST_WINDOW break that people close (NGB letter).
+- Lost windows are detected per file, not per payment; the DR lost-window register (TBL-CH40-07) is open.
+- Roles still come only from the IdP token; no role administration in MXTL.
 
 ## M8 Settlement corrections + approver identity (2026-12-15)
 
@@ -84,9 +114,9 @@ CH-40 §4.3 labelled corrections and four-eyes revalidation (T40-05, T40-24); CH
 
 ### M8 limits
 - The operator is still asserted by the caller (only the approver is authenticated); an operator session token is
-  the next step. Roles come from the IdP token; no role administration in MXTL.
+  the next step. **M9: done.** Roles come from the IdP token; no role administration in MXTL.
 - A token is consumed even when the action it approves is then refused (409/422): the approver asks for a new one.
-- Year-end sequence reset (T40-24 third case) and the lost-window register are not built.
+- Year-end sequence reset (T40-24 third case) and the lost-window register are not built. **M9: year reset and lost settlement windows done.**
 - Ageing buckets and owners are still placeholders (Q-059).
 
 ## M7 Break workflow (2026-12-15, done)

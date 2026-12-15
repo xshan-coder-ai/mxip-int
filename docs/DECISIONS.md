@@ -65,4 +65,4 @@ The approver presents a separate RS256 JWT (issuer = operations IdP, audience `m
 `tgt` bind it to one action on one id). MXTL verifies it with the issuer's public key (Vault via ESO; empty key fails
 closed) and writes its `jti` to `mx_approval_use` before acting: replays, a second use as the other approver and
 tokens for another action or target are refused. No JWT library: JDK `SHA256withRSA` and a strict claims reader
-keep the approval path small and version-independent. The operator stays asserted until operator sessions exist.
+keep the approval path small and version-independent. M9: the operator presents its own token (`use=operator`, role `ops-operator`) for every operations action; operator ≠ approver is checked between verified subjects.

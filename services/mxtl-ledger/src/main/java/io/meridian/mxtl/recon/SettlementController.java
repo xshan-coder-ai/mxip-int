@@ -61,7 +61,7 @@ public class SettlementController {
                 .body(Json.object(Map.of("due", true)));
     }
 
-    public record Revalidation(@jakarta.validation.constraints.NotBlank String operator) {}
+    public record Revalidation(String operator) {}
 
     /**
      * Four-eyes revalidation of a QUARANTINED file (CH-40 §4.3, T40-24): its stored bytes are validated again (never
@@ -71,9 +71,11 @@ public class SettlementController {
     @PostMapping(path = "/settlement-files/{id}/revalidate", consumes = "application/json")
     public ResponseEntity<byte[]> revalidate(@org.springframework.web.bind.annotation.PathVariable long id,
                                              @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
-                                             @jakarta.validation.Valid @RequestBody Revalidation b) {
-        ApprovalVerifier.Approval a = approvals.verify(token, "file.revalidate", String.valueOf(id), b.operator());
-        SettlementIngest.Result r = ingest.revalidate(id, b.operator(), a.subject(), a.jti());
+                                             @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op,
+                                             @RequestBody(required = false) Revalidation b) {
+        String operator = approvals.verifyOperator(op, "file.revalidate", String.valueOf(id)).subject();
+        ApprovalVerifier.Approval a = approvals.verify(token, "file.revalidate", String.valueOf(id), operator);
+        SettlementIngest.Result r = ingest.revalidate(id, operator, a.subject(), a.jti());
         if (r.status() >= 400) return Problems.of(r.status(), r.outcome(), r.reason(), null);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("file_id", id);

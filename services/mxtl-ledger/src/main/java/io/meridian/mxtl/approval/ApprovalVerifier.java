@@ -33,6 +33,8 @@ public class ApprovalVerifier {
     private static final Logger log = LoggerFactory.getLogger(ApprovalVerifier.class);
 
     public static final String HEADER = "X-MX-Approval";
+    public static final String OPERATOR_HEADER = "X-MX-Operator";
+    public static final String OPERATOR = "ops-operator";
     public static final String HEADER_2 = "X-MX-Approval-2";
     public static final String OPS = "ops-approver";
     public static final String FINANCE = "finance-approver";
@@ -43,6 +45,12 @@ public class ApprovalVerifier {
             Map.entry("reversal.request", OPS), Map.entry("reversal.refusal", OPS),
             Map.entry("reversal.confirmation", OPS), Map.entry("refund.release", FINANCE),
             Map.entry("saga.resolve", OPS), Map.entry("file.revalidate", OPS));
+
+    /** Operations actions an operator performs (M9): each needs the operator's own signed token (use=operator). */
+    public static final Set<String> OPERATOR_ACTIONS = Set.of(
+            "break.acknowledge", "break.bank-query", "break.bank-answer", "break.propose", "break.write-off-propose",
+            "reversal.request", "reversal.refusal", "reversal.confirmation", "refund.release", "saga.resolve",
+            "file.revalidate");
 
     public record Approval(String subject, String jti, List<String> roles) {}
 
@@ -70,6 +78,20 @@ public class ApprovalVerifier {
         String role = ROLE_FOR.get(action);
         if (role == null) throw new IllegalArgumentException("unknown approval action " + action);
         if (token == null || token.isBlank()) throw new ApprovalException(401, "approval-required", "approver token missing");
+        return check(token, "approval", role, action, target, operator);
+    }
+
+    /**
+     * Verifies the operator's own token (CH-47 TM47-03, M9): {@code use=operator}, role {@code ops-operator}, bound to
+     * {@code action} on {@code target}, single use. Returns the authenticated operator; body names are never used.
+     */
+    public Approval verifyOperator(String token, String action, String target) {
+        if (!OPERATOR_ACTIONS.contains(action)) throw new IllegalArgumentException("unknown operator action " + action);
+        if (token == null || token.isBlank()) throw new ApprovalException(401, "operator-required", "operator token missing");
+        return check(token, "operator", OPERATOR, action, target, null);
+    }
+
+    private Approval check(String token, String use, String role, String action, String target, String operator) {
         Map<String, Object> c = claims(token.trim());
         long now = clock.instant().getEpochSecond();
         long skew = seconds(props.clockSkew(), 60);
@@ -84,18 +106,20 @@ public class ApprovalVerifier {
         if (iat == null || exp == null || exp <= iat || exp - iat > maxLife) throw invalid("lifetime");
         if (iat > now + skew) throw invalid("issued in the future");
         if (exp + skew < now) throw invalid("expired");
+        if (!use.equals(c.get("use"))) throw invalid("token is not an " + use + " token");
         if (!action.equals(c.get("act"))) throw invalid("token approves another action");
         if (!target.equals(c.get("tgt"))) throw invalid("token approves another target");
         List<String> roles = c.get("roles") instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
-        if (!roles.contains(role)) throw new ApprovalException(403, "approval-role", "approver lacks role " + role);
+        if (!roles.contains(role)) throw new ApprovalException(403, "approval-role", "token lacks role " + role);
         if (operator != null && sub.equals(operator)) {
             throw new ApprovalException(422, "four-eyes", "approver must differ from the operator");
         }
         int fresh = jdbc.sql("""
-                INSERT INTO mx_approval_use (jti, issuer, subject, roles, action, target)
-                VALUES (:j, :i, :s, :r, :a, :t) ON CONFLICT (jti) DO NOTHING""")
+                INSERT INTO mx_approval_use (jti, issuer, subject, roles, action, target, kind)
+                VALUES (:j, :i, :s, :r, :a, :t, :k) ON CONFLICT (jti) DO NOTHING""")
                 .param("j", jti).param("i", props.issuer()).param("s", sub).param("r", String.join(",", roles))
-                .param("a", action).param("t", target).update();
+                .param("a", action).param("t", target)
+                .param("k", "operator".equals(use) ? "operator" : "approver").update();
         if (fresh != 1) throw invalid("token already used");
         return new Approval(sub, jti, roles);
     }

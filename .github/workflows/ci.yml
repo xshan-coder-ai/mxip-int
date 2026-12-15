@@ -77,7 +77,7 @@ jobs:
           ./kubeconform -strict -ignore-missing-schemas -summary /tmp/rendered.yaml deploy/k8s/network-policies/*.yaml tests/k8s/namespaces.yaml tests/k8s/network-policies-lab.yaml tests/k8s/manifests/*.yaml
 
   e2e:
-    name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal, break, correction cases + oracle)
+    name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal, break, correction, lost-window cases + oracle)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -114,7 +114,9 @@ jobs:
         run: scripts/e2e/break-cases.sh
       - name: Correction and approver cases A1, C1-C4 (replaces, four-eyes revalidation, signed approver tokens)
         run: scripts/e2e/correction-cases.sh
-      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 approvers)
+      - name: Lost-window and operator cases L1-L3, A2 (missed business days, escalation, year sequence, operator tokens)
+        run: scripts/e2e/lost-window-cases.sh
+      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows)
         if: always() && steps.e2e.outcome != 'skipped'
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091
       - name: Stack logs on failure

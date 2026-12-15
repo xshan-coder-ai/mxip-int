@@ -196,6 +196,12 @@ file is re-validated four-eyes from its stored bytes. Every approval (break clos
 refund release, saga resolution, revalidation) carries a separate RS256 token from the operations IdP; MXTL verifies
 it and records its single use (`mx_approval_use`) before acting, so the approver is authenticated, not asserted.
 
+**Operator identity and lost settlement windows (M9).** The operator presents its own signed token too
+(`X-MX-Operator`, `use=operator`), so both names on every four-eyes action are verified subjects. A detector opens a
+P1 LOST_WINDOW break for each NGB business day without a reconciled file past its 06:00 deadline and for each
+sequence gap within a business year; it escalates like any break and closes itself when the file is reconciled.
+NGB's sequence restarts every business year; one regular file per (year, sequence).
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

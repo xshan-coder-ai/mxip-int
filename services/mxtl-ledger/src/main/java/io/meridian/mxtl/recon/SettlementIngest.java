@@ -137,6 +137,15 @@ public class SettlementIngest {
                                  AND file_id IS DISTINCT FROM CAST(:self AS bigint))""")
                 .param("i", p.ngbFileId()).param("self", self).query(Boolean.class).single();
         if (idSeen) return "same NGB file ID, other bytes";
+        if (p.replaces() == null) {            // T40-24: one regular file per (business year, sequence), staged once
+            String used = jdbc.sql("""
+                    SELECT ngb_file_id FROM mx_settlement_file
+                     WHERE replaces IS NULL AND status <> 'QUARANTINED' AND file_seq = :s
+                       AND EXTRACT(YEAR FROM business_date) = :y AND file_id IS DISTINCT FROM CAST(:self AS bigint)""")
+                    .param("s", p.seq()).param("y", p.businessDate().getYear()).param("self", self)
+                    .query(String.class).optional().orElse(null);
+            if (used != null) return "sequence " + p.seq() + " of " + p.businessDate().getYear() + " already used by " + used;
+        }
         if (p.replaces() != null) {
             String original = jdbc.sql("""
                     SELECT status FROM mx_settlement_file WHERE ngb_file_id = :r AND status <> 'QUARANTINED'""")
@@ -161,10 +170,17 @@ public class SettlementIngest {
         if (parsed.replaces() != null) {
             status = "STAGED";
         } else {
+            // The sequence restarts at 1 each business year (T40-24): contiguity is checked within the year.
+            int year = parsed.businessDate().getYear();
             Integer last = jdbc.sql("""
-                    SELECT max(file_seq) FROM mx_settlement_file WHERE status IN ('STAGED','DONE') AND replaces IS NULL""")
-                    .query(Integer.class).optional().orElse(null);
-            status = last == null || parsed.seq() == last + 1 ? "STAGED" : "HELD";
+                    SELECT max(file_seq) FROM mx_settlement_file
+                     WHERE status IN ('STAGED','DONE') AND replaces IS NULL AND EXTRACT(YEAR FROM business_date) = :y""")
+                    .param("y", year).query(Integer.class).optional().orElse(null);
+            boolean anyRegular = jdbc.sql("""
+                    SELECT EXISTS (SELECT 1 FROM mx_settlement_file WHERE status IN ('STAGED','DONE') AND replaces IS NULL)""")
+                    .query(Boolean.class).single();
+            boolean contiguous = last == null ? (parsed.seq() == 1 || !anyRegular) : parsed.seq() == last + 1;
+            status = contiguous ? "STAGED" : "HELD";
         }
         jdbc.sql("""
                 UPDATE mx_settlement_file
@@ -184,7 +200,7 @@ public class SettlementIngest {
                     .param("d", r.debit()).param("cr", r.creditor()).param("b", r.booking()).param("v", r.value())
                     .update();
         }
-        if ("STAGED".equals(status) && parsed.replaces() == null) promoteHeld(parsed.seq());
+        if ("STAGED".equals(status) && parsed.replaces() == null) promoteHeld(parsed.businessDate().getYear(), parsed.seq());
         return status;
     }
 
@@ -245,11 +261,13 @@ public class SettlementIngest {
 
     record Parsed(String ngbFileId, LocalDate businessDate, int seq, OffsetDateTime created, String replaces, List<Rec> recs) {}
 
-    /** Promotes HELD files that became contiguous after `seq` was staged. */
-    private void promoteHeld(int seq) {
+    /** Promotes HELD files of the same business year that became contiguous after `seq` was staged. */
+    private void promoteHeld(int year, int seq) {
         int next = seq + 1;
-        while (jdbc.sql("UPDATE mx_settlement_file SET status = 'STAGED' WHERE status = 'HELD' AND file_seq = :s")
-                .param("s", next).update() > 0) {
+        while (jdbc.sql("""
+                UPDATE mx_settlement_file SET status = 'STAGED'
+                 WHERE status = 'HELD' AND file_seq = :s AND EXTRACT(YEAR FROM business_date) = :y""")
+                .param("s", next).param("y", year).update() > 0) {
             next++;
         }
     }

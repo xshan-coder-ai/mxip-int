@@ -65,6 +65,14 @@ mxtl:
     late-registration: ${MXTL_SAGA_LATE_REGISTRATION:false}      # Q-066 (6): off until CPR confirms the operation
     listed-refusal-codes: ${MXTL_SAGA_LISTED_REFUSALS:}          # Q-069: none listed until CPR writes them
     refund-creditor-account: ${MXTL_SAGA_REFUND_CREDITOR:}       # test profiles only; Q-050 blocks go-live
+  lost-window:                   # lost settlement windows (CH-40 §4.2); NGB calendar values are placeholders (Q-058)
+    enabled: ${MXTL_LOST_WINDOW_ENABLED:true}
+    business-days: [SUNDAY, MONDAY, TUESDAY, WEDNESDAY, THURSDAY]
+    deliver-by: "06:00"
+    zone: "+03:00"
+    from: ${MXTL_LOST_WINDOW_FROM:}                     # empty = earliest regular file's business date
+    seq-grace: 2h
+    horizon-days: 62
   approvals:                     # approver identity (CH-47 TM47-03/04, G-02); key from Vault via ESO
     issuer: ${MXTL_APPROVALS_ISSUER:mx-ops-idp}
     audience: mxtl-approvals

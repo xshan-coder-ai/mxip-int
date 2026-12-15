@@ -37,13 +37,20 @@ Checks implemented here:
       file was four-eyes
   O17 approver identity (CH-47 TM47-03/TM47-04, G-02): every closure, write-off, operator reversal action, refund
       release, saga resolution and file revalidation names an approver that presented a verified, single-use token
-      for that action and target (mx_approval_use), distinct from the operator
+      for that action and target (mx_approval_use), distinct from the operator; since M9 every operator action
+      (break acknowledge, bank query/answer, proposal, write-off proposal, reversal actions, refund release, saga
+      resolution, revalidation) names an operator that presented a verified operator token for it
+  O18 lost settlement windows (CH-40 §4.2, M9): every NGB business day (Sunday-Thursday) from the first regular
+      file's business date whose deadline (06:00 +03:00 next business day) has passed has a DONE regular file or an
+      open LOST_WINDOW break; no LOST_WINDOW break names a non-business day; one accepted regular file per
+      (business year, sequence) (T40-24)
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
                            [--orbitpay http://localhost:8090] [--cpr http://localhost:8091] [--drain-seconds 120]
 """
 import argparse
+import datetime as dt
 import json
 import re
 import subprocess
@@ -272,8 +279,8 @@ def load_recon(compose_dir: str):
 def load_breaks(compose_dir: str):
     rows = psql_json(compose_dir, """
         SELECT coalesce(json_agg(b ORDER BY b.break_id), '[]') FROM (
-          SELECT break_id, break_type, status, mx_txn_id, e2e_id, resolution, operator, approver, approver2, evidence
-            FROM mx_recon_break) b""")
+          SELECT break_id, break_key, break_type, status, mx_txn_id, e2e_id, resolution, operator, approver, approver2,
+                 evidence FROM mx_recon_break) b""")
     events = psql_json(compose_dir, """
         SELECT coalesce(json_agg(e ORDER BY e.id), '[]') FROM (
           SELECT id, break_id, from_status, to_status, actor FROM mx_break_event) e""")
@@ -283,7 +290,7 @@ def load_breaks(compose_dir: str):
 def load_m8(compose_dir: str):
     files = psql_json(compose_dir, """
         SELECT coalesce(json_agg(f ORDER BY f.file_id), '[]') FROM (
-          SELECT file_id, ngb_file_id, replaces, status FROM mx_settlement_file) f""")
+          SELECT file_id, ngb_file_id, replaces, status, business_date, file_seq FROM mx_settlement_file) f""")
     full = psql_json(compose_dir, """
         SELECT coalesce(json_agg(r), '[]') FROM (
           SELECT file_id, rec_no, rec_type, e2e_id, ngb_ref, outcome FROM mx_settlement_record) r""")
@@ -291,7 +298,7 @@ def load_m8(compose_dir: str):
         SELECT coalesce(json_agg(v), '[]') FROM (
           SELECT file_id, operator, approver, approval_jti, outcome FROM mx_file_revalidation) v""")
     uses = psql_json(compose_dir, """
-        SELECT coalesce(json_agg(u), '[]') FROM (SELECT jti, subject, action, target FROM mx_approval_use) u""")
+        SELECT coalesce(json_agg(u), '[]') FROM (SELECT jti, subject, action, target, kind FROM mx_approval_use) u""")
     return files, full, revals, uses
 
 
@@ -338,10 +345,26 @@ def check_corrections(journal, files, records, rbreaks, revals):
     return breaks
 
 
-def check_approvals(journal, sjournal, brks, revals, uses):
+OPERATOR_EVENTS = {("OPEN", "INVESTIGATING"): "break.acknowledge", ("ESCALATED", "INVESTIGATING"): "break.acknowledge",
+                   ("INVESTIGATING", "BANK_QUERY"): "break.bank-query", ("BANK_QUERY", "INVESTIGATING"): "break.bank-answer",
+                   ("INVESTIGATING", "PROPOSED"): "break.propose",
+                   ("INVESTIGATING", "WRITE_OFF_PROPOSED"): "break.write-off-propose"}
+
+
+def check_approvals(journal, sjournal, brks, revals, uses, events=(), operators=True):
     breaks = []
-    have = {(u["action"], u["target"], u["subject"]) for u in uses}
+    have = {(u["action"], u["target"], u["subject"]) for u in uses if u.get("kind", "approver") == "approver"}
+    ops = {(u["action"], u["target"], u["subject"]) for u in uses if u.get("kind") == "operator"}
     by_jti = {u["jti"]: u for u in uses}
+
+    def need_op(action, target, who, what):
+        if operators and (action, str(target), who) not in ops:
+            breaks.append(f"O17 {what}: operator {who} presented no verified {action} operator token for {target}")
+
+    for e in events:
+        act = OPERATOR_EVENTS.get((e["from_status"], e["to_status"]))
+        if act and e["actor"] != "reconciliation":
+            need_op(act, e["break_id"], e["actor"], f"break {e['break_id']} {e['from_status']}->{e['to_status']}")
 
     def need(action, target, who, operator, what):
         if not who:
@@ -366,18 +389,59 @@ def check_approvals(journal, sjournal, brks, revals, uses):
         act = actions.get(r["entry_type"])
         if act and ev.get("operator"):          # NGB's REV record confirms with no operator: no approval
             need(act, r["mx_txn_id"], ev.get("approver"), ev.get("operator"), f"{r['entry_type']} on {r['mx_txn_id']}")
+            need_op(act, r["mx_txn_id"], ev.get("operator"), f"{r['entry_type']} on {r['mx_txn_id']}")
     for r in sjournal:
         if r["entry_type"] == "REFUND_RELEASED":
             who = (r.get("actor") or "").split("+")
             need("refund.release", r["saga_id"], who[1] if len(who) == 2 else None, who[0],
                  f"refund release of saga {r['saga_id']}")
+            need_op("refund.release", r["saga_id"], who[0], f"refund release of saga {r['saga_id']}")
         if r["entry_type"].startswith("RESOLVED_"):
             ev = r.get("evidence") or {}
             need("saga.resolve", r["saga_id"], ev.get("approver"), ev.get("operator"), f"resolution of saga {r['saga_id']}")
+            need_op("saga.resolve", r["saga_id"], ev.get("operator"), f"resolution of saga {r['saga_id']}")
     for v in revals:
         u = by_jti.get(v["approval_jti"])
         if u is None or u["action"] != "file.revalidate" or u["target"] != str(v["file_id"]) or u["subject"] != v["approver"]:
             breaks.append(f"O17 revalidation of file {v['file_id']}: token {v['approval_jti']} does not match")
+        need_op("file.revalidate", v["file_id"], v["operator"], f"revalidation of file {v['file_id']}")
+    return breaks
+
+
+BUSINESS_DAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 ... Thursday=3 (NGB placeholder, Q-058)
+NGB_TZ = dt.timezone(dt.timedelta(hours=3))
+
+
+def lost_window_due(day):
+    nxt = day + dt.timedelta(days=1)
+    while nxt.weekday() not in BUSINESS_DAYS:
+        nxt += dt.timedelta(days=1)
+    return dt.datetime.combine(nxt, dt.time(6, 0), NGB_TZ)
+
+
+def check_lost_windows(files, brks, now=None, margin_s=300):
+    breaks = []
+    now = now or dt.datetime.now(dt.timezone.utc)
+    regular = [f for f in files if not f.get("replaces") and f["status"] != "QUARANTINED" and f.get("business_date")]
+    seqs = Counter((str(f["business_date"])[:4], f.get("file_seq")) for f in regular if f.get("file_seq") is not None)
+    for (year, seq), n in seqs.items():
+        if n > 1:
+            breaks.append(f"O18 {n} accepted regular files for sequence {seq} of {year}")
+    lw = {b["break_key"][16:]: b for b in brks if (b.get("break_key") or "").startswith("LOST_WINDOW:DAY:")}
+    for day, b in lw.items():
+        if dt.date.fromisoformat(day).weekday() not in BUSINESS_DAYS:
+            breaks.append(f"O18 lost-window break {b['break_id']} on non-business day {day}")
+    if not regular:
+        return breaks
+    done = {str(f["business_date"]) for f in regular if f["status"] == "DONE"}
+    day = min(dt.date.fromisoformat(str(f["business_date"])) for f in regular)
+    today = now.astimezone(NGB_TZ).date()
+    while day < today:
+        if day.weekday() in BUSINESS_DAYS and lost_window_due(day) < now - dt.timedelta(seconds=margin_s):
+            b = lw.get(day.isoformat())
+            if day.isoformat() not in done and (b is None or b["status"] == "CLOSED"):
+                breaks.append(f"O18 business day {day} has neither a DONE file nor an open lost-window break")
+        day += dt.timedelta(days=1)
     return breaks
 
 
@@ -509,7 +573,10 @@ def check_breaks(txns, journal, records, brks, events):
         chains[e["break_id"]].append(e)
     for b in brks:
         if b["status"] == "CLOSED":
-            if b.get("resolution") == "AUTO_MATCHED":
+            if b.get("resolution") == "AUTO_MATCHED" and b.get("break_type") == "LOST_WINDOW":
+                if not (b.get("evidence") or {}).get("matched_file"):
+                    breaks.append(f"O14 lost-window break {b['break_id']} AUTO_MATCHED without the file it cites")
+            elif b.get("resolution") == "AUTO_MATCHED":
                 m = (b.get("evidence") or {}).get("matched_record") or {}
                 rec = rec_by_key.get((m.get("file_id"), m.get("rec_no")))
                 if rec is None or rec["outcome"] != "MATCH" or rec["e2e_id"] != b.get("e2e_id"):
@@ -523,7 +590,9 @@ def check_breaks(txns, journal, records, brks, events):
         chain = chains.get(b["break_id"], [])
         prev = None
         for i, e in enumerate(chain):
-            if (e["from_status"], e["to_status"]) not in BREAK_MOVES:
+            auto_close = (b.get("break_type") == "LOST_WINDOW" and e["to_status"] == "CLOSED"
+                          and e["actor"] == "reconciliation" and e["from_status"] not in (None, "CLOSED"))
+            if (e["from_status"], e["to_status"]) not in BREAK_MOVES and not auto_close:
                 breaks.append(f"O14 break {b['break_id']} moved {e['from_status']} -> {e['to_status']} (not in FIG-CH40-02)")
             if i > 0 and e["from_status"] != prev:
                 breaks.append(f"O14 break {b['break_id']} event chain broken at {e['from_status']} (was {prev})")
@@ -568,7 +637,8 @@ def main() -> int:
               + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks)
               + check_reversals(txns, journal, records, rbreaks) + check_breaks(txns, journal, records, brks, bevents)
               + check_corrections(journal, files, full_records, rbreaks, revals)
-              + check_approvals(journal, sjournal, brks, revals, uses))
+              + check_approvals(journal, sjournal, brks, revals, uses, bevents)
+              + check_lost_windows(files, brks))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

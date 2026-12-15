@@ -50,7 +50,7 @@ wait_state() {
   local t=0; until [[ "$(state "$1")" == "$2" ]]; do
     t=$((t+5)); (( t > $3 )) && fail "$1 not $2 within $3 s (is $(state "$1"))"; sleep 5; done; echo "  $1 $2 after ${t}s"
 }
-uses() { sql "SELECT count(*) FROM mx_approval_use WHERE action = '$1' AND target = '$2'"; }
+uses() { sql "SELECT count(*) FROM mx_approval_use WHERE kind = 'approver' AND action = '$1' AND target = '$2'"; }
 
 log "A1 approver identity on revalidate (truncated file 2 stays quarantined)"
 QF=$(sql "SELECT file_id FROM mx_settlement_file WHERE status = 'QUARANTINED' AND reason LIKE 'trailer%' ORDER BY file_id LIMIT 1")
@@ -58,24 +58,25 @@ QF=$(sql "SELECT file_id FROM mx_settlement_file WHERE status = 'QUARANTINED' AN
 [[ -n "$QF" ]] || fail "no quarantined file from the saga-recon cases"
 BODY='{"operator":"ops.a"}'
 H="X-MX-Approval"
-expect 401 "no approver token" "/v1/settlement-files/$QF/revalidate" "$BODY"
-expect 401 "token from a foreign key" "/v1/settlement-files/$QF/revalidate" "$BODY" \
+OPH() { printf 'X-MX-Operator: %s' "$(operator_jwt ops.a file.revalidate "$QF")"; }   # M9: the operator's own token
+expect 401 "no approver token" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)"
+expect 401 "token from a foreign key" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" \
   -H "$H: $(approval_jwt ops.b ops-approver file.revalidate "$QF" 300 "$APPROVAL_DIR/foreign.key.pem")"
-expect 401 "expired token" "/v1/settlement-files/$QF/revalidate" "$BODY" \
+expect 401 "expired token" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" \
   -H "$H: $(approval_jwt ops.b ops-approver file.revalidate "$QF" 300 "$APPROVAL_DIR/issuer.key.pem" -900)"
-expect 401 "token for another file" "/v1/settlement-files/$QF/revalidate" "$BODY" \
+expect 401 "token for another file" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" \
   -H "$H: $(approval_jwt ops.b ops-approver file.revalidate 999999)"
-expect 401 "token for another action" "/v1/settlement-files/$QF/revalidate" "$BODY" \
+expect 401 "token for another action" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" \
   -H "$H: $(approval_jwt ops.b ops-approver break.approve "$QF")"
-expect 403 "approver without the ops role" "/v1/settlement-files/$QF/revalidate" "$BODY" \
+expect 403 "approver without the ops role" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" \
   -H "$H: $(approval_jwt ops.b finance-approver file.revalidate "$QF")"
-[[ "$(uses file.revalidate "$QF")" == 0 ]] || fail "a refused token was recorded as used"
-expect 422 "approver is the operator" "/v1/settlement-files/$QF/revalidate" "$BODY" \
+[[ "$(uses file.revalidate "$QF")" == 0 ]] || fail "a refused approver token was recorded as used"
+expect 422 "approver is the operator" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" \
   -H "$H: $(approval_jwt ops.a ops-approver file.revalidate "$QF")"
 TOK=$(approval_jwt ops.b ops-approver file.revalidate "$QF")
-expect 422 "four-eyes revalidation of a truncated file" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$H: $TOK"
+expect 422 "four-eyes revalidation of a truncated file" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" -H "$H: $TOK"
 [[ "$(jq -r .type /tmp/cor.body)" == *still-quarantined* ]] || fail "expected still-quarantined"
-expect 401 "the same token again (replay)" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$H: $TOK"
+expect 401 "the same token again (replay)" "/v1/settlement-files/$QF/revalidate" "$BODY" -H "$(OPH)" -H "$H: $TOK"
 [[ "$(sql "SELECT status FROM mx_settlement_file WHERE file_id = $QF")" == QUARANTINED ]] || fail "file $QF left quarantine"
 [[ "$(sql "SELECT count(*) FROM mx_file_revalidation WHERE file_id = $QF AND outcome = 'STILL_QUARANTINED' AND approver = 'ops.b'")" == 1 ]] \
   || fail "revalidation attempt not recorded"

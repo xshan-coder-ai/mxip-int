@@ -4,8 +4,6 @@ import io.meridian.mxtl.approval.ApprovalVerifier;
 import java.util.List;
 
 import io.meridian.mxtl.web.Problems;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -34,10 +32,11 @@ public class BreakController {
         this.approvals = approvals;
     }
 
-    public record Actor(@NotBlank String actor, String note) {}
+    /** The operator is the X-MX-Operator token's subject (M9); body {@code actor}/{@code operator} names are ignored. */
+    public record Actor(String actor, String note) {}
 
     /** {@code record_file_id}/{@code record_no} cite one of the payment's settlement records (POST or REV). */
-    public record Proposal(@NotBlank String operator, String resolution, String target, String ngbLetter,
+    public record Proposal(String operator, String resolution, String target, String ngbLetter,
                            Long recordFileId, Integer recordNo, String note) {
         BreakService.Evidence evidence() {
             return new BreakService.Evidence(ngbLetter, recordFileId, recordNo, note);
@@ -58,24 +57,24 @@ public class BreakController {
     }
 
     @PostMapping("/{id}/acknowledge")
-    public ResponseEntity<byte[]> acknowledge(@PathVariable long id, @Valid @RequestBody Actor a) {
-        return answer(breaks.acknowledge(id, a.actor()));
+    public ResponseEntity<byte[]> acknowledge(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @RequestBody(required = false) Actor a) {
+        return answer(breaks.acknowledge(id, operator(op, "break.acknowledge", id)));
     }
 
     @PostMapping("/{id}/bank-query")
-    public ResponseEntity<byte[]> bankQuery(@PathVariable long id, @Valid @RequestBody Actor a) {
-        return answer(breaks.bankQuery(id, a.actor(), a.note()));
+    public ResponseEntity<byte[]> bankQuery(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @RequestBody Actor a) {
+        return answer(breaks.bankQuery(id, operator(op, "break.bank-query", id), a.note()));
     }
 
     @PostMapping("/{id}/bank-answer")
-    public ResponseEntity<byte[]> bankAnswer(@PathVariable long id, @Valid @RequestBody Actor a) {
-        return answer(breaks.bankAnswer(id, a.actor(), a.note()));
+    public ResponseEntity<byte[]> bankAnswer(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @RequestBody Actor a) {
+        return answer(breaks.bankAnswer(id, operator(op, "break.bank-answer", id), a.note()));
     }
 
     @PostMapping("/{id}/propose")
-    public ResponseEntity<byte[]> propose(@PathVariable long id, @Valid @RequestBody Proposal p) {
+    public ResponseEntity<byte[]> propose(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @RequestBody Proposal p) {
         String resolution = p.resolution() == null ? (p.target() == null ? "NO_STATE_CHANGE" : "MANUAL_RESOLUTION") : p.resolution();
-        return answer(breaks.propose(id, p.operator(), resolution, p.target(), p.evidence()));
+        return answer(breaks.propose(id, operator(op, "break.propose", id), resolution, p.target(), p.evidence()));
     }
 
     @PostMapping("/{id}/approve")
@@ -93,8 +92,8 @@ public class BreakController {
     }
 
     @PostMapping("/{id}/write-off")
-    public ResponseEntity<byte[]> proposeWriteOff(@PathVariable long id, @Valid @RequestBody Proposal p) {
-        return answer(breaks.proposeWriteOff(id, p.operator(), p.target(), p.evidence()));
+    public ResponseEntity<byte[]> proposeWriteOff(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @RequestBody Proposal p) {
+        return answer(breaks.proposeWriteOff(id, operator(op, "break.write-off-propose", id), p.target(), p.evidence()));
     }
 
     @PostMapping("/{id}/write-off/approve")
@@ -104,6 +103,10 @@ public class BreakController {
                                                   @RequestBody(required = false) Approval a) {
         List<ApprovalVerifier.Approval> two = approvals.verifyTwo(token, token2, "break.write-off", String.valueOf(id), null);
         return answer(breaks.approveWriteOff(id, two.get(0).subject(), two.get(1).subject()));
+    }
+
+    private String operator(String token, String action, long id) {
+        return approvals.verifyOperator(token, action, String.valueOf(id)).subject();
     }
 
     private static ResponseEntity<byte[]> answer(BreakService.Result r) {

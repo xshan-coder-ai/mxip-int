@@ -28,32 +28,35 @@ public class ReversalController {
         this.approvals = approvals;
     }
 
-    public record ReversalBody(@NotBlank String operator, String approver, @NotBlank String reason) {}
+    public record ReversalBody(String operator, String approver, @NotBlank String reason) {}
 
-    public record RefuseBody(@NotBlank String operator, String approver, @NotBlank String evidence) {}
+    public record RefuseBody(String operator, String approver, @NotBlank String evidence) {}
 
     @PostMapping("/reversal-request")
     public ResponseEntity<byte[]> request(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
-                                          @Valid @RequestBody ReversalBody b) {
-        String approver = approvals.verify(token, "reversal.request", id, b.operator()).subject();
-        return answer(id, reversals.request(id, b.operator(), approver, b.reason()));
+                                          @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @Valid @RequestBody ReversalBody b) {
+        String operator = approvals.verifyOperator(op, "reversal.request", id).subject();
+        String approver = approvals.verify(token, "reversal.request", id, operator).subject();
+        return answer(id, reversals.request(id, operator, approver, b.reason()));
     }
 
-    public record ConfirmBody(@NotBlank String operator, String approver, String ngbLetter,
+    public record ConfirmBody(String operator, String approver, String ngbLetter,
                               Long recordFileId, Integer recordNo) {}
 
     @PostMapping("/reversal-confirmation")
     public ResponseEntity<byte[]> confirm(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
-                                          @Valid @RequestBody ConfirmBody b) {
-        String approver = approvals.verify(token, "reversal.confirmation", id, b.operator()).subject();
-        return answer(id, reversals.confirm(id, b.operator(), approver, b.ngbLetter(), b.recordFileId(), b.recordNo()));
+                                          @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @Valid @RequestBody ConfirmBody b) {
+        String operator = approvals.verifyOperator(op, "reversal.confirmation", id).subject();
+        String approver = approvals.verify(token, "reversal.confirmation", id, operator).subject();
+        return answer(id, reversals.confirm(id, operator, approver, b.ngbLetter(), b.recordFileId(), b.recordNo()));
     }
 
     @PostMapping("/reversal-refusal")
     public ResponseEntity<byte[]> refuse(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
-                                         @Valid @RequestBody RefuseBody b) {
-        String approver = approvals.verify(token, "reversal.refusal", id, b.operator()).subject();
-        return answer(id, reversals.refuse(id, b.operator(), approver, b.evidence()));
+                                         @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @Valid @RequestBody RefuseBody b) {
+        String operator = approvals.verifyOperator(op, "reversal.refusal", id).subject();
+        String approver = approvals.verify(token, "reversal.refusal", id, operator).subject();
+        return answer(id, reversals.refuse(id, operator, approver, b.evidence()));
     }
 
     private static ResponseEntity<byte[]> answer(String id, ReversalService.Result r) {

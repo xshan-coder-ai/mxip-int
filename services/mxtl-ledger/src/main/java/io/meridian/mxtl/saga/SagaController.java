@@ -113,25 +113,27 @@ public class SagaController {
 
     // ---------------------------------------------------------------- operations (four-eyes) and reads
 
-    public record ReleaseBody(@NotBlank String operator, String approver) {}
+    public record ReleaseBody(String operator, String approver) {}
 
     @PostMapping("/sagas/{id}/refund-release")
     public ResponseEntity<byte[]> release(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
-                                          @Valid @RequestBody ReleaseBody b) {
-        String approver = approvals.verify(token, "refund.release", id, b.operator()).subject();
-        SagaService.OpResult r = sagas.releaseRefund(id, b.operator(), approver);
+                                          @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @RequestBody(required = false) ReleaseBody b) {
+        String operator = approvals.verifyOperator(op, "refund.release", id).subject();
+        String approver = approvals.verify(token, "refund.release", id, operator).subject();
+        SagaService.OpResult r = sagas.releaseRefund(id, operator, approver);
         if (r.refundTxnId() == null) return Problems.of(r.status(), r.problem(), r.detail(), null);
         return json(r.status(), Json.object(Map.of("refund_txn_id", r.refundTxnId())));
     }
 
-    public record ResolveBody(@NotBlank String decision, @NotBlank String operator, String approver,
+    public record ResolveBody(@NotBlank String decision, String operator, String approver,
                               @NotBlank String evidence) {}
 
     @PostMapping("/sagas/{id}/resolve")
     public ResponseEntity<byte[]> resolve(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
-                                          @Valid @RequestBody ResolveBody b) {
-        String approver = approvals.verify(token, "saga.resolve", id, b.operator()).subject();
-        SagaService.OpResult r = sagas.resolve(id, b.decision(), b.operator(), approver, b.evidence());
+                                          @RequestHeader(value = ApprovalVerifier.OPERATOR_HEADER, required = false) String op, @Valid @RequestBody ResolveBody b) {
+        String operator = approvals.verifyOperator(op, "saga.resolve", id).subject();
+        String approver = approvals.verify(token, "saga.resolve", id, operator).subject();
+        SagaService.OpResult r = sagas.resolve(id, b.decision(), operator, approver, b.evidence());
         return r.status() == 200 ? ResponseEntity.noContent().build() : Problems.of(r.status(), r.problem(), r.detail(), null);
     }
 
