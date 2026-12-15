@@ -226,6 +226,11 @@ asks for a test-permit call (MI's probe task calls CPR QuoteFee for the CPR test
 clocks resumed only after an OK call completed after the window's end; past the end plus a grace the overrun resumes
 clocks and escalates while steps stay held. Windows can be cancelled or shortened four-eyes, never extended.
 
+**CPR WS-Security (M16).** MI signs every CPR request right before the call (WS-Security X.509 token, Timestamp and
+Body signed with RSA-SHA256 / exclusive C14N) using the policy key `cprWsSecPolicy`; the key and certificate are
+mounted from the secret store. In the step flow signing precedes the attempt record, so a signing failure sends
+nothing; a security fault from CPR after the attempt is ambiguous (CPR_UNKNOWN), never a refund.
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

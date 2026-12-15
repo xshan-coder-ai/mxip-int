@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M15; M1 baseline below)
+## Verification status (updated 2026-12-15, M16; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,48 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M16 CPR WS-Security (2026-12-15)
+
+The last Gap 2 item (U-100); D-011, D-015, D-016, D-021 unchanged.
+- **Signing in MI** (CH-41 §5.1): every CPR request (QuoteFee for partner quotes, RegisterFeePaid and
+  RequestLateRegistration, test-permit calls) is signed right before the call by `CprSignSeq` with the policy key
+  `cprWsSecPolicy`: WS-Security 1.0 X.509 token profile, a Timestamp (TTL 300 s) and an XML Signature (RSA-SHA256,
+  exclusive C14N, SHA-256) over the Timestamp and the Body. The signer is a JDK XML Signature extension
+  (`io.meridian.mi.wssec`, P-013, proposed in place of Rampart `enableSec`) with unit tests (sign/verify, tampered Body
+  or Timestamp, foreign key, fail closed). In the step flow it signs before the attempt record, so a missing key is a
+  log line and a re-drive, never an ambiguous call; without a key nothing is sent unsigned.
+- **Keys:** PKCS#8 key and the certificate CPR registered, mounted read-only from a Secret named by
+  `mi.cprWsSec.keySecret`; with `global.externalSecrets` an ExternalSecret syncs it from Vault (`mxip/cpr-wssec`).
+  Compose and kind generate a dev-only pair per run. Key files are re-read when they change.
+- **CPR mock** verifies with lxml + cryptography against the registered certificate (compose installs pinned binary
+  wheels at start): missing → `wsse:InvalidSecurity`, changed or foreign → `wsse:FailedAuthentication`, stale →
+  `wsse:MessageExpired`. Each journalled call records `signature` and `signature_valid`; `/__admin/trust` simulates
+  CPR holding a different key ("unregistered key").
+- **Architecture lint:** class mediators are allowed only from an allow-list of unit-tested extensions (this one).
+- **Tests:** `WsSecuritySignerTest` (3); `scripts/e2e/cpr-wssec-cases.sh` S1–S4; oracle O30 (every CPR call MX made
+  carried a valid signature with MX's registered key; the lab's direct negative calls excluded, also from O11).
+
+**Verified: run 49529278153 (ef8ecc4), all 7 jobs green** (MI extensions 7 tests incl. `WsSecuritySignerTest` 3, lint 42 artifacts; ledger; compose e2e with every case script, the oracle on DC1 (884 transactions), the DR drill and the oracle on DC2 (889 transactions), O1–O30 PASS; k8s-e2e with MI signing every CPR call from the per-run Secret; images).
+- S1: unsigned request → 500 `wsse:InvalidSecurity`.
+- S2: a request MI signed, with its Body (PermitId) or its Timestamp (Expires) changed → 500 `wsse:FailedAuthentication`.
+- S3: fee through MI: QuoteFee and RegisterFeePaid both verified (`signature valid`), saga REGISTERED.
+- S4: CPR holding a different key for MX: one RegisterFeePaid (validly signed by MX, untrusted by CPR) → security
+  fault → CPR_UNKNOWN; no refund, no compensation, no retry.
+
+### Defects found in M16
+59. MI 4.6.0 runs axiom 1.2.11.wso2v36: compiled against axiom-api 1.2.22 the signer failed at run time
+    (`NoSuchMethodError OMElement.getNamespaceURI`). The extension now compiles against the image's own axiom bundle.
+60. Inside MI (Equinox) `javax.xml.crypto` comes from an OSGi bundle, so the JDK's default XML Signature provider
+    failed with a ClassCastException. The signer uses the provider shipped with the API classes it sees.
+61. The saga-recon diagnostic probe called the CPR mock directly without a signature; it is now marked lab-direct and
+    expects the security fault.
+
+### M16 limits
+- In kind the CPR mock has no lxml/cryptography (stock image, no egress): MI signs with the per-run key and the fee
+  saga passes, but the mock does not verify; verification is proven in compose.
+- No replay cache in the mock beyond the Timestamp window; CPR deduplicates on the business reference (Q-062 (5)).
+- Responses from CPR are not signature-checked (CPR's signing of responses is not specified, U-100).
 
 ## M15 CPR quote cut-off and overrun alerting (2026-12-15)
 
@@ -651,7 +693,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 ## Gaps (not implemented in v0.1)
 
 1. ~~Webhook delivery~~ done in M3; operator re-delivery and partner "not before" done in M13.
-2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; quote cut-off and overrun alerting in M15; remaining: WS-Security.
+2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; quote cut-off and overrun alerting in M15; WS-Security signing in M16.
 3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; remaining: corrections, lost-window register, ops UI.
 4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
@@ -674,3 +716,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M13 Webhook and CPR remainders | Re-delivery marking, partner not-before, CPR windows with paused clocks | **Done 2026-12-15** (H1–H3, K1–K3, O25/O26; run 49501608047) |
 | M14 CPR window completion | Quote 503 in a window, test-permit release, overrun, cancel/shorten | **Done 2026-12-15** (K1–K5, O27/O28; run 49510358486) |
 | M15 CPR quote cut-off + overrun alerting | Cut-off at validity + resolution bound, overrun gauges and alerts | **Done 2026-12-15** (K6, K7, O29, promtool; run 49515554761) |
+| M16 CPR WS-Security | MI signs every CPR call (Timestamp + Body), mock verifies, key from Vault via ESO | **Done 2026-12-15** (S1–S4, O30; run 49529278153) |
