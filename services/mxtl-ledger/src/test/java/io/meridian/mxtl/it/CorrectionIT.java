@@ -134,13 +134,13 @@ class CorrectionIT {
 
     @Test
     void correctionRepeatsBreaksAndWithdrawsNeverUndoes() throws Exception {      // T40-05
-        String p = completed("10.000", "NGBCORP0001");
-        String q = completed("20.000", "NGBCORQ0001");
-        String r = completed("30.000", "NGBCORR0001");
+        String p = completed("10", "NGBCORP0001");
+        String q = completed("20", "NGBCORQ0001");
+        String r = completed("30", "NGBCORR0001");
         int seq = nextSeq();
         String id = "NGB-STL-COR-" + seq;
         SettlementIngest.Result o = put(raw(id, seq, null, false,
-                post(p, "NGBCORP0001", "10.000"), post(q, "NGBCORQ0001", "20.000"), post(r, "NGBCORR0001", "30.000")));
+                post(p, "NGBCORP0001", "10"), post(q, "NGBCORQ0001", "20"), post(r, "NGBCORR0001", "30")));
         assertEquals(201, o.status(), o.reason());
         recon.run();
         assertEquals("SETTLED", state(p));
@@ -148,7 +148,7 @@ class CorrectionIT {
         assertEquals("SETTLED", state(r));
 
         SettlementIngest.Result c = put(raw(id + "-C1", seq, id, false,
-                post(p, "NGBCORP0001", "10.000"), post(q, "NGBCORQ0001", "21.000")));   // r dropped, q changed
+                post(p, "NGBCORP0001", "10"), post(q, "NGBCORQ0001", "21")));   // r dropped, q changed
         assertEquals(201, c.status(), c.reason());
         recon.run();
         assertEquals("DONE", fileStatus(c.fileId()));
@@ -168,23 +168,23 @@ class CorrectionIT {
         assertEquals(1, breaks(r, "WITHDRAWN_IN_CORRECTION"));
 
         // Corrections stand outside the sequence: the next regular file is contiguous.
-        String s = completed("40.000", "NGBCORS0001");
-        SettlementIngest.Result next = put(raw("NGB-STL-COR-" + (seq + 1), seq + 1, null, false, post(s, "NGBCORS0001", "40.000")));
+        String s = completed("40", "NGBCORS0001");
+        SettlementIngest.Result next = put(raw("NGB-STL-COR-" + (seq + 1), seq + 1, null, false, post(s, "NGBCORS0001", "40")));
         assertEquals(201, next.status(), next.reason());
 
         // A second correction of the same file is refused into quarantine.
-        SettlementIngest.Result again = put(raw(id + "-C2", seq, id, false, post(p, "NGBCORP0001", "10.000")));
+        SettlementIngest.Result again = put(raw(id + "-C2", seq, id, false, post(p, "NGBCORP0001", "10")));
         assertEquals("quarantined", again.outcome());
         assertTrue(again.reason().contains("already accepted"), again.reason());
     }
 
     @Test
     void quarantinedCorrectionRevalidatedFourEyesStagedOnce() throws Exception {   // T40-24
-        String p = completed("11.000", "NGBREVP0001");
-        String q = completed("12.000", "NGBREVQ0001");
+        String p = completed("11", "NGBREVP0001");
+        String q = completed("12", "NGBREVQ0001");
         int seq = nextSeq();
         String id = "NGB-STL-RV-" + seq;
-        SettlementIngest.Result c = put(raw(id + "-C1", seq, id, false, post(p, "NGBREVP0001", "11.000")));
+        SettlementIngest.Result c = put(raw(id + "-C1", seq, id, false, post(p, "NGBREVP0001", "11")));
         assertEquals("quarantined", c.outcome());
         assertTrue(c.reason().contains("unknown file"), c.reason());
 
@@ -193,7 +193,7 @@ class CorrectionIT {
         assertEquals("QUARANTINED", fileStatus(c.fileId()));
 
         assertEquals(201, put(raw(id, seq, null, false,
-                post(p, "NGBREVP0001", "11.000"), post(q, "NGBREVQ0001", "12.000"))).status());
+                post(p, "NGBREVP0001", "11"), post(q, "NGBREVQ0001", "12"))).status());
         recon.run();
 
         assertEquals(422, ingest.revalidate(c.fileId(), "ops.a", "ops.a", "jti-self").status());   // four-eyes
@@ -214,9 +214,9 @@ class CorrectionIT {
 
     @Test
     void truncatedFileStaysQuarantined() throws Exception {
-        String p = completed("13.000", "NGBTRUP0001");
+        String p = completed("13", "NGBTRUP0001");
         int seq = nextSeq();
-        SettlementIngest.Result t = put(raw("NGB-STL-TR-" + seq, seq, null, true, post(p, "NGBTRUP0001", "13.000")));
+        SettlementIngest.Result t = put(raw("NGB-STL-TR-" + seq, seq, null, true, post(p, "NGBTRUP0001", "13")));
         assertEquals("quarantined", t.outcome());
         SettlementIngest.Result r = ingest.revalidate(t.fileId(), "ops.a", "ops.b", "jti-trunc");
         assertEquals(422, r.status());
