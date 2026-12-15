@@ -11,7 +11,7 @@ def ramp_lines(r, sp):
     if r and not r.get("skipped"):
         k = r.get("knee") or {}
         out += ["", f"### Ramp (NGB latency {r.get('ngb_latency')}; {r.get('payments')} payments, all COMPLETED; "
-                f"NGB max in flight {r.get('ngb_max_in_flight')}; dropped {r.get('dropped_iterations')}; "
+                f"NGB max in flight {r.get('ngb_max_in_flight')} of L {r.get('ngb_limit')}; gate refusals {r.get('dispatch_saturated')}; dropped {r.get('dropped_iterations')}; "
                 f"error rate {r.get('error_rate')})", "",
                 "| Step | % of target | Offered /s | Accepted /s | Completed /s | Accept p95 ms |", "|---|---|---|---|---|---|"]
         out += [f"| {x['step']} | {x['pct']} | {x['offered_per_s']} | {x['accepted_per_s']} | {x['completed_per_s']} | "
@@ -21,7 +21,8 @@ def ramp_lines(r, sp):
     if sp and not sp.get("skipped"):
         ph = sp.get("phases", {})
         out += ["", f"### Spike {sp.get('base_per_s')}/s -> {sp.get('spike_per_s')}/s for {sp.get('spike_s')} s "
-                f"({sp.get('payments')} payments, all COMPLETED; NGB max in flight {sp.get('ngb_max_in_flight')}; "
+                f"({sp.get('payments')} payments, all COMPLETED; NGB max in flight {sp.get('ngb_max_in_flight')} of L {sp.get('ngb_limit')}; "
+                f"gate refusals {sp.get('dispatch_saturated')}; "
                 f"dropped {sp.get('dropped_iterations')}; error rate {sp.get('error_rate')})", "",
                 "| Phase | Accepted | Accept p95 ms | Accept p99 ms |", "|---|---|---|---|"]
         out += [f"| {n} | {ph.get(n, {}).get('accepted')} | {ph.get(n, {}).get('accept_p95_ms')} | "

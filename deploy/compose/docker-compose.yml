@@ -82,6 +82,7 @@ services:
       # Inquiry timing (CH-38): production values unless the shell sets them; the nightly finality job shortens the
       # finality window so NOT_FOUND -> FAILED is exercised end to end (M18)
       MXTL_INQUIRY_FINALITYWINDOW: ${MXTL_INQUIRY_FINALITYWINDOW:-10m}
+      MXTL_DISPATCH_MAXINFLIGHT: ${MXTL_DISPATCH_MAXINFLIGHT:-8}   # M20 dispatch gate (lab L = 8 SubmitTransfer calls in flight)
       MXTL_INQUIRY_FIRSTDELAY: ${MXTL_INQUIRY_FIRSTDELAY:-30s}
       MXTL_INQUIRY_BACKOFFMAX: ${MXTL_INQUIRY_BACKOFFMAX:-5m}
       MXTL_SAGA_CPRDRAINMARGIN: 0s           # lab: CPR windows start exactly at starts_at (production 15 min)

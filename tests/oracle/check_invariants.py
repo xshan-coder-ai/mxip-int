@@ -68,6 +68,7 @@ Checks implemented here:
   O29 no quote recorded with an announced CPR window inside its validity plus the resolution bound (CH-45 §3, M15)
   O30 every CPR call MX made carried a valid WS-Security signature with MX's registered key (CH-41 §5.1, M16)
   O31 UNKNOWN -> FAILED by inquiry only on NOT_FOUND past the finality window, by evidence and by journal time (M18)
+  O32 the NGB mock never had more SubmitTransfer calls in flight than L (--ngb-limit; CH-32 §6, M20)
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -744,6 +745,23 @@ def load_cpr_calls(cpr: str):
         return json.load(r).get("calls", [])
 
 
+def check_ngb_concurrency(stats, limit):
+    """O32 (CH-32 §6 2 x C + R <= L, D-CH52-1, M20): the NGB mock never saw more SubmitTransfer calls in flight than
+    the configured limit (the mock's maximum since its last stats reset)."""
+    if not limit or stats is None:
+        return []
+    m = int(stats.get("max_in_flight") or 0)
+    return [f"O32 {m} SubmitTransfer calls in flight at NGB, above the limit {limit}"] if m > limit else []
+
+
+def load_ngb_stats(wiremock):
+    try:
+        with urllib.request.urlopen(f"{wiremock}/__admin/stats", timeout=10) as r:
+            return json.load(r)
+    except Exception:
+        return None
+
+
 def check_finality(journal, finality_s=600, tolerance_ms=2000):
     """O31 (CH-38 I1, M18): an UNKNOWN payment becomes FAILED by inquiry only on NGB's NOT_FOUND past the finality
     window: evidence NGB_NOT_FOUND_AFTER_FINALITY with unknown_for_s >= the window, and the journal itself shows the
@@ -956,6 +974,7 @@ def main() -> int:
     ap.add_argument("--ngb-holidays", default="", help="NGB holidays (ISO dates, space or comma separated)")
     ap.add_argument("--dr-finality-hours", type=int, default=24, help="DR finality window (lab: 24)")
     ap.add_argument("--cpr-quote-bound-s", type=int, default=0, help="quote cut-off resolution bound in seconds (lab: 120)")
+    ap.add_argument("--ngb-limit", type=int, default=0, help="NGB concurrency limit L for SubmitTransfer (O32; 0 skips; lab: 8)")
     ap.add_argument("--finality-s", type=int, default=600, help="inquiry finality window in seconds (default 10 min; nightly finality job: 90)")
     ap.add_argument("--pg-service", default="postgres", help="ledger database service (postgres-dc2 after the drill)")
     ap.add_argument("--pg-compose", default="", help="extra compose args to reach it, e.g. '--profile dr'")
@@ -1010,7 +1029,8 @@ def main() -> int:
               + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal)
               + check_cpr_release(cpr_windows, cpr_probes, quotes, sjournal)
               + check_quote_cutoff(cpr_windows, quotes, a.cpr_quote_bound_s * 1000)
-              + check_cpr_signatures(cpr_calls) + check_finality(journal, a.finality_s))
+              + check_cpr_signatures(cpr_calls) + check_finality(journal, a.finality_s)
+              + check_ngb_concurrency(load_ngb_stats(a.wiremock) if a.ngb_limit else None, a.ngb_limit))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

@@ -5,6 +5,8 @@ import io.meridian.mxtl.domain.DispatchOutcome;
 import io.meridian.mxtl.domain.TxnState;
 import io.meridian.mxtl.repo.LedgerRepository;
 import io.meridian.mxtl.domain.Json;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,17 +25,46 @@ public class DispatchService {
     private final MxtlProperties props;
     private final SagaService sagas;
 
-    public DispatchService(LedgerRepository repo, MxtlProperties props, SagaService sagas) {
+    private final Counter saturated;
+
+    public DispatchService(LedgerRepository repo, MxtlProperties props, SagaService sagas, MeterRegistry registry) {
         this.repo = repo;
         this.props = props;
         this.sagas = sagas;
+        this.saturated = Counter.builder("mx_dispatch_saturated_total")
+                .description("Claims refused because max-in-flight SubmitTransfer calls were open (M20)").register(registry);
     }
 
-    /** claim is empty when refused; quoteExpired then says whether the refusal was an expired quote (409 quote-expired). */
-    public record ClaimResult(Optional<LedgerRepository.Claim> claim, boolean quoteExpired) {}
+    /**
+     * claim is empty when refused; quoteExpired then says whether the refusal was an expired quote (409 quote-expired);
+     * saturated that the dispatch gate was full (429 dispatch-saturated, nothing journalled, retried by the ledger).
+     */
+    public record ClaimResult(Optional<LedgerRepository.Claim> claim, boolean quoteExpired, boolean saturated) {
+
+        public ClaimResult(Optional<LedgerRepository.Claim> claim, boolean quoteExpired) {
+            this(claim, quoteExpired, false);
+        }
+    }
 
     @Transactional
     public ClaimResult claim(String mxTxnId, String correlationId) {
+        int max = props.dispatch().maxInFlight();
+        if (max > 0) {
+            // Dispatch gate (M20, CH-32 §6 2 x C + R <= L): at most max payments between claim and outcome, across every
+            // MI node. A refused claim changes nothing (no ATTEMPT_STARTED, still RECEIVED): it is not an attempt, so
+            // NOT_SENT/UNKNOWN keep their meaning; the ledger re-triggers it through payment.retry (5 s TTL) as for
+            // NOT_SENT, and D-021's re-drive stays the backstop.
+            repo.lockDispatchGate();
+            if (repo.countSubmitting() >= max && repo.claimable(mxTxnId)) {
+                saturated.increment();
+                Map<String, Object> event = new LinkedHashMap<>();
+                event.put("mx_txn_id", mxTxnId);
+                event.put("correlation_id", correlationId);
+                event.put("reason", "dispatch-saturated");
+                repo.outbox(mxTxnId, "payment.retry", Json.objectString(event));
+                return new ClaimResult(Optional.empty(), false, true);
+            }
+        }
         Optional<LedgerRepository.Claim> claim = repo.claim(mxTxnId);
         claim.ifPresent(c -> repo.journal(mxTxnId, "ATTEMPT_STARTED", TxnState.RECEIVED, TxnState.SUBMITTING,
                 c.claimVersion(), Json.objectString(Map.of("e2e_id", c.e2eId())), correlationId));

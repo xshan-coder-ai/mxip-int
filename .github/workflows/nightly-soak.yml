@@ -77,7 +77,7 @@ jobs:
           set -o pipefail; mkdir -p soak-out
           python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 \
             --orbitpay http://localhost:8090 --cpr http://localhost:8091 \
-            --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 \
+            --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8 \
             | tee soak-out/oracle.txt
       - name: Summary
         if: always()
@@ -131,7 +131,7 @@ jobs:
         run: |
           python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 \
             --orbitpay http://localhost:8090 --cpr http://localhost:8091 \
-            --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 \
+            --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8 \
             --finality-s 90
       - name: Stack logs on failure
         if: failure()

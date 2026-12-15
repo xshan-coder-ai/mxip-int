@@ -27,6 +27,11 @@
       <property name="currency" expression="json-eval($.currency)"/>
       <property name="creditor" expression="json-eval($.creditor_ngb_account)"/>
     </case>
+    <case regex="429">
+      <!-- M20 dispatch gate full (2 x C + R <= L): nothing claimed, nothing sent; the ledger re-triggers it. Ack. -->
+      <log category="INFO"><property name="event" value="dispatch-saturated"/><property name="mx_txn_id" expression="$ctx:mx_txn_id"/></log>
+      <drop/>
+    </case>
     <case regex="409">
       <!-- Duplicate delivery or already dispatched: ack and stop. -->
       <log category="INFO"><property name="event" value="dispatch-not-claimable"/><property name="mx_txn_id" expression="$ctx:mx_txn_id"/></log>

@@ -61,6 +61,11 @@ public class TransactionController {
     public ResponseEntity<byte[]> claim(@PathVariable String id,
                                         @RequestHeader(name = "X-Correlation-ID", required = false) String corr) {
         DispatchService.ClaimResult result = dispatch.claim(id, corr);
+        if (result.saturated()) {
+            // M20 dispatch gate full: nothing was claimed or sent; the ledger re-triggers the payment (payment.retry).
+            ResponseEntity<byte[]> p = Problems.of(429, "dispatch-saturated", "too many SubmitTransfer calls in flight", id);
+            return ResponseEntity.status(429).headers(p.getHeaders()).header("Retry-After", "5").body(p.getBody());
+        }
         if (result.quoteExpired()) {
             // Cancelled in the claim's transaction (CANCELLED_BEFORE_DISPATCH, QUOTE_EXPIRED); MI acks, no send.
             return Problems.of(409, "quote-expired", "the fee quote expired before dispatch", id);

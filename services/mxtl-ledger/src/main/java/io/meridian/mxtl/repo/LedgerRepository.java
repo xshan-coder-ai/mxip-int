@@ -272,6 +272,25 @@ public class LedgerRepository {
                 .optional();
     }
 
+    /**
+     * Dispatch gate (M20): serialises claims for the rest of the transaction so the in-flight count cannot be
+     * overtaken by a concurrent claim. A transaction-scoped advisory lock: released at commit or rollback.
+     */
+    public void lockDispatchGate() {
+        jdbc.sql("SELECT pg_advisory_xact_lock(4995138123776327681)").query(Object.class).list();
+    }
+
+    /** Payments claimed and not yet given an outcome: the SubmitTransfer calls NGB may be handling now. */
+    public int countSubmitting() {
+        return jdbc.sql("SELECT count(*) FROM mx_transaction WHERE state = 'SUBMITTING'").query(Integer.class).single();
+    }
+
+    /** True when the row could be claimed now apart from the gate (RECEIVED and not flagged). */
+    public boolean claimable(String mxTxnId) {
+        return jdbc.sql("SELECT count(*) FROM mx_transaction WHERE mx_txn_id = :id AND state = 'RECEIVED' AND flagged IS NULL")
+                .param("id", mxTxnId).query(Integer.class).single() == 1;
+    }
+
     /** Compare-and-set transition; returns false on a stale claim_version or unexpected state (L1, L2). */
     public boolean transition(String mxTxnId, int claimVersion, TxnState from, TxnState to, String ngbRef,
                               Duration nextInquiryIn) {

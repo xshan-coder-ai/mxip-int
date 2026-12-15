@@ -105,3 +105,23 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   signing (encryption, SAML) would need Rampart or more code.
 - **Needs confirmation** because CH-41 names `enableSec`; switching back changes only `CprSignSeq`.
 
+
+### P-014 Bound NGB dispatch concurrency with a gate on the MXTL claim (extends D-021) — Adopted (M20, finding F47)
+- **Problem:** CH-32 §6 requires 2 × C + R ≤ L, assuming C consumers bound the SubmitTransfer calls. MI dispatches with
+  non-blocking calls and acks on hand-off (F1), so in-flight calls follow arrival rate × NGB latency: 14 in the M19
+  spike with C = 1.
+- **Options:** (a) blocking dispatch call: C then bounds calls per node, but it changes the fault path (synchronous
+  faults instead of the inbound `onError` classification that NOT_SENT/AMBIGUOUS rely on), needs more consumers per
+  node to keep throughput, and still bounds per node, not across nodes; (b) Synapse throttle mediator (concurrency
+  policy): node-local counters, a release on the response path that a fault can miss, and a reject branch to invent;
+  (c) **a gate on the MXTL claim:** the claim refuses (429 `dispatch-saturated`) when `mxtl.dispatch.max-in-flight`
+  payments are already SUBMITTING (claim to outcome, a superset of the NGB call), counted under a transaction-scoped
+  advisory lock so concurrent claims cannot overshoot.
+- **Choice:** (c). Exact across every MI node (one database), no MI fault-path change, no broker change.
+- **Effect on D-021:** the claim gains a refusal reason. A refused claim is not an attempt: no ATTEMPT_STARTED, the
+  row stays RECEIVED, the ledger re-triggers it through `payment.retry` (the 5 s TTL path NOT_SENT uses), and the
+  re-drive of stale RECEIVED rows stays the backstop. NOT_SENT and UNKNOWN keep their meaning; D-011, D-015, D-016
+  unchanged. MI acks a 429 and logs `dispatch-saturated`.
+- **Cost:** claims are serialised for the length of the claim transaction (a short UPDATE); saturated payments wait
+  in 5 s steps; `max-in-flight` must be set per environment (chart default 16, compose 8, 0 = off) from L − R
+  (placeholder until Q-041). Metric `mx_dispatch_saturated_total`; oracle O32 checks the NGB mock's in-flight maximum.

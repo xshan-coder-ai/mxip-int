@@ -31,7 +31,7 @@ OPEN_GET_RATE="${OPEN_GET_RATE:-$(( OPEN_RATE / 2 > 0 ? OPEN_RATE / 2 : 1 ))}"
 RAMP_TARGET="${RAMP_TARGET:-16}"
 SPIKE_RATE="${SPIKE_RATE:-$(( RAMP_TARGET * 2 ))}"
 NGB_LATENCY="${NGB_LATENCY:-lognormal:150:0.6}"
-NGB_L="${NGB_L:-20}"
+NGB_L="${NGB_L:-8}"   # M20: the compose dispatch gate (MXTL_DISPATCH_MAXINFLIGHT) enforces it
 WM="http://localhost:8089"
 GW="https://localhost:8243"
 MXTL="http://localhost:8080"
@@ -121,9 +121,11 @@ latency_json() {  # NGB_LATENCY spec -> mock JSON
     *) fail "NGB_LATENCY '$1': none | fixed:MS | uniform:MIN:MAX | lognormal:MEDIAN:SIGMA" ;;
   esac
 }
+metric() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" '$1 == m || index($1, m "{") == 1 {print int($2); exit}'; }
 load_phase() {  # mode prefix extra-k6-env... -> sets LOAD_JSON
   local mode="$1" prefix="$2"; shift 2
   token
+  local sat0; sat0=$(metric mx_dispatch_saturated_total); sat0=${sat0:-0}
   curl -sf -X POST "$WM/__admin/stats/reset" >/dev/null
   docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" -v "$OUT:/out" grafana/k6:latest run /scripts/payments-ramp.js \
     -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1 -e MODE="$mode" -e REF_PREFIX="$prefix" "$@" \
@@ -144,7 +146,9 @@ load_phase() {  # mode prefix extra-k6-env... -> sets LOAD_JSON
   local maxf; maxf=$(jq '.max_in_flight' <<<"$stats")
   (( maxf <= NGB_L )) || fail "$mode: $maxf SubmitTransfer calls in flight at NGB, above L=$NGB_L (D-CH52-1)"
   LOAD_JSON=$(python3 "$ROOT/scripts/e2e/load_report.py" "$mode" "$OUT/k6-$mode-summary.json" "$OUT/$mode-payments.csv" "$t0" "$LOAD_PARAMS" \
-    | jq -c --argjson n "$n" --argjson maxf "$maxf" --arg lat "$NGB_LATENCY" '. + {payments: $n, all_completed: true, ngb_max_in_flight: $maxf, ngb_latency: $lat}')
+    | jq -c --argjson n "$n" --argjson maxf "$maxf" --arg lat "$NGB_LATENCY" --argjson l "$NGB_L" \
+        --argjson sat "$(( $(metric mx_dispatch_saturated_total || echo 0) - sat0 ))" \
+        '. + {payments: $n, all_completed: true, ngb_max_in_flight: $maxf, ngb_limit: $l, dispatch_saturated: $sat, ngb_latency: $lat}')
 }
 RAMP_JSON='{"skipped": true}'; SPIKE_JSON='{"skipped": true}'
 if (( RAMP_TARGET > 0 )); then
@@ -155,14 +159,14 @@ if (( RAMP_TARGET > 0 )); then
   load_phase ramp "RAMP-$RUN" -e TARGET="$RAMP_TARGET" -e STEPS=25,50,75,100,120 -e RAMP_UP_S=10 -e STEP_S=60 -e WARMUP_S=15
   RAMP_JSON="$LOAD_JSON"
   jq -r '.steps[] | "  \(.step) \(.pct)%: offered \(.offered_per_s)/s accepted \(.accepted_per_s)/s completed \(.completed_per_s)/s p95 \(.accept_p95_ms) ms"' <<<"$RAMP_JSON"
-  echo "  knee: $(jq -c .knee <<<"$RAMP_JSON"); NGB max in flight $(jq .ngb_max_in_flight <<<"$RAMP_JSON")"
+  echo "  knee: $(jq -c .knee <<<"$RAMP_JSON"); NGB max in flight $(jq .ngb_max_in_flight <<<"$RAMP_JSON") (L $NGB_L); gate refusals $(jq .dispatch_saturated <<<"$RAMP_JSON")"
 
   BASE_RATE=$(( RAMP_TARGET / 4 > 0 ? RAMP_TARGET / 4 : 1 ))
   log "1d spike: ${BASE_RATE}/s -> ${SPIKE_RATE}/s for 30 s -> ${BASE_RATE}/s"
   LOAD_PARAMS=$(jq -nc --argjson b "$BASE_RATE" --argjson s "$SPIKE_RATE" '{base: $b, spike: $s, base_s: 60, spike_s: 30}')
   load_phase spike "SPIKE-$RUN" -e TARGET="$RAMP_TARGET" -e BASE="$BASE_RATE" -e SPIKE="$SPIKE_RATE" -e BASE_S=60 -e SPIKE_S=30
   SPIKE_JSON="$LOAD_JSON"
-  echo "  spike p95 $(jq '.phases.spike.accept_p95_ms' <<<"$SPIKE_JSON") ms (base $(jq '.phases.base1.accept_p95_ms' <<<"$SPIKE_JSON") ms); recovery $(jq .recovery_s <<<"$SPIKE_JSON") s; NGB max in flight $(jq .ngb_max_in_flight <<<"$SPIKE_JSON")"
+  echo "  spike p95 $(jq '.phases.spike.accept_p95_ms' <<<"$SPIKE_JSON") ms (base $(jq '.phases.base1.accept_p95_ms' <<<"$SPIKE_JSON") ms); recovery $(jq .recovery_s <<<"$SPIKE_JSON") s; NGB max in flight $(jq .ngb_max_in_flight <<<"$SPIKE_JSON") (L $NGB_L); gate refusals $(jq .dispatch_saturated <<<"$SPIKE_JSON")"
   curl -sf -X POST "$WM/__admin/latency" -d '{"dist":"none"}' >/dev/null
 fi
 

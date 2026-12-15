@@ -30,6 +30,9 @@ mxtl:
   # NGB settlement profile (CH-40): reversalMechanism stays "unknown" until Q-051 (every REVERSAL_REQUESTED is then
   # refused, D-CH40-3); debitAccount from Q-050 (empty only in test profiles).
   recon: { reversalMechanism: unknown, missingToleranceDays: "2", debitAccount: "" }
+  # M20 dispatch gate (CH-32 §6, 2 x C + R <= L): payments between claim and outcome across all MI nodes, i.e. the
+  # SubmitTransfer calls NGB may see at once. L minus the inquiry budget R; placeholder until NGB states L (Q-041).
+  dispatch: { maxInFlight: "16" }
   # Approver identity (CH-47 TM47-03/04, G-02): name of the ESO-synced Secret holding the operations IdP's public key
   # (key issuer.pub.pem). Empty: every approval is refused (503, fail closed).
   approvals: { issuer: mx-ops-idp, publicKeySecret: "" }

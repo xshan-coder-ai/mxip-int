@@ -20,7 +20,12 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
 
     public record Inquiry(Duration firstDelay, Duration backoffMax, Duration lease, Duration finalityWindow) {}
 
-    public record Dispatch(int maxNotSentRetries) {}
+    /**
+     * maxInFlight (M20, CH-32 §6: 2 x C + R <= L): the most payments in SUBMITTING at once across every MI node, i.e.
+     * the SubmitTransfer calls NGB may see in parallel (claim to outcome, a superset of the call itself). 0 = no gate.
+     * Production: L minus the inquiry budget R (placeholder until Q-041 gives L).
+     */
+    public record Dispatch(int maxNotSentRetries, int maxInFlight) {}
 
     /**
      * targets: client_id -> registered HTTPS URL (only registered URLs are ever posted to: SSRF guard,

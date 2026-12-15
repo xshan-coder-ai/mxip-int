@@ -78,6 +78,7 @@ spec:
               valueFrom: { secretKeyRef: { name: mxtl-app, key: rabbit_password } }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ .Values.global.otlpEndpoint | quote }} }
             - { name: MXTL_WEBHOOK_SIGNER_URL, value: {{ $v.webhookSignerUrl | quote }} }
+            - { name: MXTL_DISPATCH_MAXINFLIGHT, value: {{ $v.dispatch.maxInFlight | quote }} }
             {{- with $v.webhookDefaultTarget }}
             - { name: MXTL_WEBHOOK_DEFAULT_TARGET, value: {{ . | quote }} }
             {{- end }}

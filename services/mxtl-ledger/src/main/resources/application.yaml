@@ -58,6 +58,7 @@ mxtl:
     not-before-max: 24h                                  # longer values are capped (CH-27 §5.1)
   dispatch:
     max-not-sent-retries: 120 # ~10 min at the 5 s retry TTL; then the D-021 re-drive takes over
+    max-in-flight: ${MXTL_DISPATCH_MAXINFLIGHT:0}   # M20: SubmitTransfer calls in flight, all nodes (L - R); 0 = no gate; set per environment (chart, compose)
   saga:
     quote-validity: 30m          # CPR's expiry when it gives none (fictional, CH-45 TBL-CH45-02)
     cpr-drain-margin: ${MXTL_SAGA_CPRDRAINMARGIN:15m}   # no CPR step event from this long before a window (D-CH43-2)
