@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M14; M1 baseline below)
+## Verification status (updated 2026-12-15, M15; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,35 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M15 CPR quote cut-off and overrun alerting (2026-12-15)
+
+M14 limits; D-011, D-015, D-016, D-021 unchanged.
+- **Quote cut-off** (CH-45 §3, D-CH43-2): a new fee quote is refused (503 `cpr-window`, `Retry-After` until no window
+  falls within a new quote's horizon) when an announced window's drain margin starts before the quote's validity plus
+  the payment's resolution bound (`mxtl.saga.cpr-quote-resolution-bound`, placeholder 15 min; lab 2 min). The lookup
+  uses `quote-validity`; recording uses CPR's own expiry when shorter. An unexpired quote is still reused.
+- **Overrun alerting** (CH-50): gauges `mx_cpr_window_overrun` (1 while past a window's end plus the grace without an
+  OK test-permit call) and `mx_cpr_held_steps` (steps held for a window), refreshed each saga timer tick; alerts
+  `CprWindowOverrun` (page, immediate) and `CprStepsHeldLong` (ticket, held > 2 h) in `deploy/observability/alerts.yml`,
+  checked and unit-tested with promtool in CI (`tests/alerts/cpr-overrun.test.yml`).
+- **Fix:** the "last window end" for release counts only windows that closed CPR; a window cancelled before its start
+  (drain margin included) never did.
+- **Tests:** `CprProbeIT` (gauges in the overrun; cut-off: a window in 40 min refuses a 30 min quote, accepts a 20 min
+  one, cancel lifts it); `scripts/e2e/cpr-window-cases.sh` K6 (cut-off) and K7 (overrun, lab grace 20 s); oracle O29
+  (no quote recorded with an announced window inside its validity plus the resolution bound, `--cpr-quote-bound-s`).
+
+**Verified: run 49515554761 (22d900c), all 7 jobs green** (ledger 56 tests incl. `CprProbeIT`; promtool: 13 rules, unit tests SUCCESS; compose e2e with every case script, the oracle on DC1 (882 transactions), the DR drill and the oracle on DC2 (887 transactions), O1–O29 PASS; k8s-e2e; images).
+- K6: a window starting in 20 min → quote 503 `cpr-window`, Retry-After 1800 s, no QuoteFee; after the four-eyes
+  cancel the quote is given.
+- K7: every test-permit call failing → CPR_WINDOW_OVERRUN, `mx_cpr_window_overrun` 1, `mx_cpr_held_steps` 1, step
+  HELD, clock running; CPR answers again → released once, REGISTERED, both gauges 0.
+- K4 still passes with the 20 s lab grace (the overrun may resume the clock before the OK call; release still waits).
+
+### M15 limits
+- The resolution bound is a single placeholder, not derived per payment from the NGB resolution SLO.
+- The compose stack does not run Prometheus; the alert expressions are proven by promtool unit tests and the gauge
+  values by K7.
 
 ## M14 CPR window completion (2026-12-15)
 
@@ -75,12 +104,10 @@ Remainders of Gap 2 and the M13 limits; D-011, D-015, D-016, D-021 unchanged.
     unless `BLOCKING_SENDER_PRESERVE_REQ_HEADERS` is false (F10); the K2 case caught it.
 
 ### M14 limits
-- The quote cut-off (no quote whose validity plus the resolution bound would reach into a window, CH-45 §3) is not
-  built: quotes are refused only from the drain margin.
+- (Quote cut-off built in M15.)
 - The probe is a QuoteFee on the test permit; a non-locking health operation (the Q-065 (3) alternative) is not
   modelled. In Kubernetes no test permit is configured, so release happens at the window's end.
-- Overrun escalation is a journal entry per saga (`CPR_WINDOW_OVERRUN`) and the review timer running again; no
-  separate alert rule yet.
+- (Overrun alert rule added in M15.)
 
 ## M13 Webhook and CPR remainders (2026-12-15)
 
@@ -624,7 +651,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 ## Gaps (not implemented in v0.1)
 
 1. ~~Webhook delivery~~ done in M3; operator re-delivery and partner "not before" done in M13.
-2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; remaining: quote cut-off before a window, WS-Security.
+2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; quote cut-off and overrun alerting in M15; remaining: WS-Security.
 3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; remaining: corrections, lost-window register, ops UI.
 4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
@@ -646,3 +673,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M7 Break workflow | Four-eyes mx_resolve, write-off, letters, escalation, pull-fault metric | **Done 2026-12-15** (X1–X8, O14/O15; run 49452072001) |
 | M13 Webhook and CPR remainders | Re-delivery marking, partner not-before, CPR windows with paused clocks | **Done 2026-12-15** (H1–H3, K1–K3, O25/O26; run 49501608047) |
 | M14 CPR window completion | Quote 503 in a window, test-permit release, overrun, cancel/shorten | **Done 2026-12-15** (K1–K5, O27/O28; run 49510358486) |
+| M15 CPR quote cut-off + overrun alerting | Cut-off at validity + resolution bound, overrun gauges and alerts | **Done 2026-12-15** (K6, K7, O29, promtool; run 49515554761) |
