@@ -79,6 +79,8 @@ public class WsSecuritySignMediator extends AbstractMediator {
             c = new Cached(keyPath, certPath, km, cm, ttl, new WsSecuritySigner(WsSecurityKeys.privateKey(Path.of(keyPath)),
                     WsSecurityKeys.certificate(Path.of(certPath)), ttl, Clock.systemUTC()));
             cached = c;
+            log.info("CPR WS-Security signer loaded (XML Signature provider " + WsSecuritySigner.providerName()
+                    + ", certificate " + c.signer().subject() + ")");
         }
         return c.signer();
     }

@@ -108,7 +108,7 @@ public final class WsSecuritySigner {
         ts.appendChild(e);
         sec.appendChild(ts);
 
-        XMLSignatureFactory fac = XMLSignatureFactory.getInstance("DOM");
+        XMLSignatureFactory fac = factory();
         DigestMethod sha256 = fac.newDigestMethod(DigestMethod.SHA256, null);
         List<Transform> exc = List.of(fac.newTransform(CanonicalizationMethod.EXCLUSIVE, (TransformParameterSpec) null));
         List<Reference> refs = List.of(
@@ -129,6 +129,32 @@ public final class WsSecuritySigner {
         ctx.setDefaultNamespacePrefix("ds");
         fac.newXMLSignature(si, ki).sign(ctx);
         return serialize(doc);
+    }
+
+    /**
+     * Inside MI (Equinox) javax.xml.crypto is exported by an OSGi bundle (Apache Santuario), not the JDK; the JDK's
+     * default "DOM" provider then fails with a ClassCastException (lab finding F45). Use the provider that ships with
+     * the API classes actually loaded; on a plain JDK that class is absent and the default provider is right.
+     */
+    public String subject() {
+        return cert.getSubjectX500Principal().getName();
+    }
+
+    public static String providerName() {
+        return factory().getProvider().getName();
+    }
+
+    static XMLSignatureFactory factory() {
+        ClassLoader cl = XMLSignatureFactory.class.getClassLoader();
+        if (cl != null) {
+            try {
+                Class<?> ri = Class.forName("org.apache.jcp.xml.dsig.internal.dom.XMLDSigRI", true, cl);
+                return XMLSignatureFactory.getInstance("DOM", (java.security.Provider) ri.getDeclaredConstructor().newInstance());
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                // not Santuario's API bundle: fall through to the platform provider
+            }
+        }
+        return XMLSignatureFactory.getInstance("DOM");
     }
 
     static Document parse(String xml) throws Exception {
