@@ -37,6 +37,20 @@ CREATE FUNCTION mx_seed_partner_profiles() RETURNS integer LANGUAGE sql AS $$
 $$;
 SELECT mx_seed_partner_profiles();
 
+-- Pre-existing defect found by M12: a payment in an unsupported currency is a stored ledger 422 (REJECTED row, D-016),
+-- but the row's foreign key to mx_currency made that insert fail (500). REJECTED rows keep the currency as sent (like
+-- the raw quote_id); every other row must still use a known currency.
+ALTER TABLE mx_transaction DROP CONSTRAINT mx_transaction_currency_fkey;
+CREATE FUNCTION mx_transaction_known_currency() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.state <> 'REJECTED' AND NOT EXISTS (SELECT 1 FROM mx_currency WHERE code = NEW.currency) THEN
+        RAISE EXCEPTION 'currency % is not supported', NEW.currency USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER mx_transaction_known_currency BEFORE INSERT OR UPDATE OF state, currency ON mx_transaction
+    FOR EACH ROW EXECUTE FUNCTION mx_transaction_known_currency();
+
 -- Batch confirms publish only the earliest unpublished row of each aggregate (D-023 order per aggregate).
 CREATE INDEX mx_outbox_aggregate_unpublished ON mx_outbox (aggregate_id, id) WHERE published_at IS NULL;
 
