@@ -23,7 +23,9 @@ spec:
         # Keys are dev-only, generated per run by scripts/k8s-e2e/run.sh (Secret ngb-sftp-keys).
         - name: sftp
           image: atmoz/sftp:alpine
-          args: ["mx::1001:1001"]
+          # containerd's open-files limit is ~1.07e9; in the chroot (no /proc) OpenSSH closes every descriptor up to
+          # it and each SFTP session spins for minutes (Docker's 1,048,576 hides this in compose). Cap it first.
+          command: ["/bin/sh", "-c", "ulimit -n 65536 && exec /entrypoint mx::1001:1001"]
           ports: [ { containerPort: 22 } ]
           readinessProbe: { tcpSocket: { port: 22 }, periodSeconds: 3 }
           resources: { requests: { cpu: 20m, memory: 32Mi } }
