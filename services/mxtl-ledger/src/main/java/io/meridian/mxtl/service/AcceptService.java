@@ -43,9 +43,9 @@ public class AcceptService {
         public DuplicateReferenceException() { super("duplicate op_payment_ref", null, false, false); }
     }
 
-    @Transactional
     public static final String DR_HOLD = "dr-hold";
 
+    @Transactional
     public AcceptOutcome accept(String clientId, UUID key, PaymentRequest req, String correlationId) {
         repo.setLocalTimeouts(props.accept().lockTimeout(), props.accept().statementTimeout());
 
