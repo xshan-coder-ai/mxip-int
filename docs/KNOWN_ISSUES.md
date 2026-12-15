@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-14, M1)
+## Verification status (updated 2026-12-15, M6; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -59,14 +59,14 @@ Bank reversals per CH-40 D-CH40-3 and CH-36 TBL-CH36-04, and the M5 production l
 - **Tests:** `ReversalIT` (7), `ReversalServiceTest` (2), `DomainRulesTest` (12); `scripts/e2e/reversal-cases.sh`
   V1–V5; oracle O13 (reversals) and O9 on the latest-sequence webhook; NGB mock REV records.
 
-**Verified: run RUN_ID (HEAD_SHA), all 7 jobs green.**
+**Verified: run 49446327812 (4f3f6f6), all 7 jobs green** (ledger incl. `ReversalIT` 7, `ReversalServiceTest` 2, `DomainRulesTest` 12, `FeeSagaReconIT` 12; MI; contracts; Helm; compose e2e; k8s-e2e; images).
 - V1 one-name request 422; two names → REVERSAL_PENDING, partner REVERSING. V2 NGB refusal → SETTLED, partner
   COMPLETED. V3 request on FAILED 409; with a linked refund 409 `refund-linked`. V4 re-sent file 2 over SFTP:
   requested reversal REVERSED (partner REVERSED); unrequested REV on SETTLED → RECON_EXCEPTION +
   UNEXPECTED_REVERSAL, partner keeps COMPLETED; REV citing another `ngb_ref` → evidence only; REV of the refunded
   fee payment → P1 REFUND_AND_REVERSAL. V5 second REV → P1 DUPLICATE_REVERSAL, state stays REVERSED.
 - Oracle PASS (O1, O2, O4, O5, O9, O10, O11, O12, O13) over 71 transactions and 73 settlement records.
-- k8s-e2e: K1 and K2 pass; earlier steps (negatives, k6, webhook) unchanged.
+- k8s-e2e: K0 MI-labelled pod reads NGB SFTP's banner through `mi-egress-ngb-sftp`; K1 quote 200 → PERMIT_FEE 202 → saga REGISTERED, one CPR call (via `mi-egress-cpr`); K2 settlement file over SFTP → DONE, fee payment SETTLED (52 MATCH), partner sees COMPLETED; negatives, k6 (350/350) and webhook unchanged.
 
 ### Defects found in M6
 45. Partner status for REVERSAL_PENDING was `REVERSED` (told the partner too early); now `REVERSING` per CH-06 §7C.
@@ -74,6 +74,11 @@ Bank reversals per CH-40 D-CH40-3 and CH-36 TBL-CH36-04, and the M5 production l
     REVERSING → REVERSED) broke it. Only the highest-sequence accepted webhook must match.
 47. CI: `azure/setup-kubectl@v4` without a version fell back to kubectl v1.15.0 (`--dry-run=client` unknown);
     pinned v1.34.2.
+48. Chart: MI's SFTP key was mounted inside the `gateway-jwt` secret volume (`/home/wso2carbon/secrets/sftp`);
+    nested mount points in atomic secret volumes are unreliable. Now its own path `/home/wso2carbon/sftp-key`.
+49. k8s lab SFTP server: under containerd `RLIMIT_NOFILE` is ~1.07e9 and OpenSSH, chrooted without `/proc`, closes
+    every descriptor up to it: each SFTP session spun for minutes after a successful login. The sidecar caps
+    `ulimit -n 65536` (compose's Docker default 1,048,576 hid it).
 
 ### M6 limits
 - `reversal_mechanism` stays `unknown` in the chart until Q-051: production refuses every `REVERSAL_REQUESTED`;
@@ -81,6 +86,9 @@ Bank reversals per CH-40 D-CH40-3 and CH-36 TBL-CH36-04, and the M5 production l
   and `MANUAL_RESOLUTION` → REVERSAL_PENDING for UNEXPECTED_REVERSAL are not built (break register UI, Gap 3).
 - Break closure (four-eyes `mx_resolve`, write-off) is still not built; breaks stay OPEN.
 - Production egress CIDRs for NGB SFTP and CPR are not known (Q-058, CH-46): the values ship disabled.
+- **File connector 7.x has no operation timeout for a stalled SFTP server:** a session that authenticates and then
+  never answers keeps its pool connection; every later poll ends `FILE:POOL_BUSY` (700110) until MI restarts.
+  Alert on 700110 (CH-50 RC-01); a per-operation deadline needs connector support (re-check on U27+, Q-001).
 
 ## M5 CPR saga + reconciliation (2026-12-14, done)
 
@@ -284,4 +292,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M3 Webhooks | Signing service, MI webhook flow | **Done 2026-12-14** (W1–W4, O9) |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Done 2026-12-14** (k8s-e2e, run 49338829776) |
 | M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
-| M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run RUN_ID) |
+| M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run 49446327812) |
