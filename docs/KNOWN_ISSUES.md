@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M16; M1 baseline below)
+## Verification status (updated 2026-12-15, M17; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,37 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M17 Nightly soak and release readiness (2026-12-15)
+
+D-011, D-015, D-016, D-021 unchanged; no service code changed.
+- **Nightly soak:** `.github/workflows/nightly-soak.yml` (21:17 UTC daily and `workflow_dispatch`: payments, fee
+  sagas, fault rounds, VUs) brings the compose stack up with `run.sh`, then `scripts/e2e/soak.sh` runs N payments
+  through the gateway with k6 (accept, byte-identical replay, key reuse 422, missing key 400, each COMPLETED), N/50 fee
+  sagas (quote, pay, REGISTERED, one QuoteFee each) and N/200 rounds of fault cases A–D, then the oracle O1–O30.
+  `scripts/e2e/soak_summary.py` writes the job summary and the `soak-summary` artifact (summary.json, k6 summary,
+  oracle output, fault-round logs). `payments-smoke.js` takes VUS, ITERATIONS, POLL_SECONDS, REF_PREFIX and tags the
+  accept call (defaults unchanged for the main e2e). `run.sh` keeps the dev-only per-run partner client so long runs
+  re-mint tokens.
+- **Release checklist:** `docs/DEVELOPMENT.md` (images by digest and cosign verification, chart version, migration
+  order V1–V13, Vault paths incl. `mxip/cpr-wssec`, lab values that must change, open approvals P-005/P-013, release
+  order and rollback).
+
+**Verified:** main CI run 49552712236 (c98bff5) all 7 jobs green; **nightly soak run 49552775030 green** (after one
+Maven Central transfer failure in the image build, rerun):
+- 1,000 payments accepted and COMPLETED in 111 s (10 VUs), 0 failed k6 checks; accept p95 54.4 ms (mean 21.6 ms);
+  9.0 accepted/s and 9.2 completed/s (the k6 iteration polls each payment to COMPLETED, so this is a closed-model
+  rate, not capacity).
+- 20 fee sagas REGISTERED (one QuoteFee each); 5 fault rounds A–D (756 s), each with one SubmitTransfer per e2e_id.
+- UNKNOWN entered 10, resolved 10: p50 52.2 s, p95 59.7 s, max 59.7 s (inquiry cadence in the lab).
+- Oracle O1–O30 PASS over 1,093 transactions (1,088 COMPLETED, 5 FAILED by Case D), 1,093 SubmitTransfer calls,
+  1,093 webhooks DELIVERED, 20 sagas REGISTERED.
+
+### M17 limits
+- The soak is a closed model (each VU waits for its payment); the open-model load profile (CH-52) stays with k6
+  scenarios still to write. Reconciliation, DR and window cases are not looped (they are in every main CI run).
+- The soak has no settlement files, so O12/O18 are vacuous in it.
+- NOT_FOUND → FAILED after the finality window is still not exercised end to end (needs a short-window nightly variant).
 
 ## M16 CPR WS-Security (2026-12-15)
 
@@ -707,7 +738,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | Milestone | Content | Exit criteria |
 |---|---|---|
 | M1 Build green | CI green on GitHub; compose stack up; API imported; smoke passes | **Done 2026-12-14** (images job: see run status) |
-| M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | **Cases A–D and oracle green 2026-12-14**; 1,000-run soak still to do (nightly) |
+| M2 LAB-3 parity | Toxiproxy faults; Case A/B/C drills; oracle job | **Cases A–D and oracle green 2026-12-14**; 1,000-payment nightly soak green 2026-12-15 (M17, run 49552775030) |
 | M3 Webhooks | Signing service, MI webhook flow | **Done 2026-12-14** (W1–W4, O9) |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Done 2026-12-14** (k8s-e2e, run 49338829776) |
 | M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
@@ -717,3 +748,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M14 CPR window completion | Quote 503 in a window, test-permit release, overrun, cancel/shorten | **Done 2026-12-15** (K1–K5, O27/O28; run 49510358486) |
 | M15 CPR quote cut-off + overrun alerting | Cut-off at validity + resolution bound, overrun gauges and alerts | **Done 2026-12-15** (K6, K7, O29, promtool; run 49515554761) |
 | M16 CPR WS-Security | MI signs every CPR call (Timestamp + Body), mock verifies, key from Vault via ESO | **Done 2026-12-15** (S1–S4, O30; run 49529278153) |
+| M17 Nightly soak + release readiness | 1,000-payment soak with fee sagas, faults and oracle; release checklist | **Done 2026-12-15** (soak run 49552775030) |
