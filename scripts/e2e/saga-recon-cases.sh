@@ -87,7 +87,7 @@ probe() { echo "--- $1"; shift; curl -sk -o /tmp/probe.body -w 'HTTP %{http_code
 probe "MXTL GET live quote, none yet (expect 404)" "$MXTL/v1/quotes/live?permit_id=PROBE-$RUN" -H 'X-MX-Client-Id: probe-client'
 probe "MXTL POST quote (expect 201)" -X POST "$MXTL/v1/quotes" -H 'X-MX-Client-Id: probe-client' -H 'Content-Type: application/json' \
   -d "{\"permit_id\":\"PROBE-$RUN\",\"cpr_quote_ref\":\"CPRQ-PROBE-$RUN\",\"amount\":\"25000.000\",\"currency\":\"IQD\",\"expires_at\":\"$(date -u -d '+20 min' +%Y-%m-%dT%H:%M:%SZ)\",\"cpr_response\":\"probe\"}"
-probe "CPR mock QuoteFee direct (expect 200)" -X POST "$CPR/cpr/fees" -H 'Content-Type: text/xml' \
+probe "CPR mock QuoteFee direct, unsigned (expect 500 wsse:InvalidSecurity since M16)" -X POST "$CPR/cpr/fees" -H 'Content-Type: text/xml' -H 'X-Lab-Direct: 1' \
   -d '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><cpr:QuoteFee xmlns:cpr="urn:example:cpr:fees:v1"><cpr:PermitId>PROBE-X</cpr:PermitId></cpr:QuoteFee></soapenv:Body></soapenv:Envelope>'
 probe "gateway GET fee (expect 200)" "$GW/permits/v1/PROBE2-$RUN/fee" -H "Authorization: Bearer $TOKEN"
 (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 2m mi) | grep -E 'permit-fee|PermitFees' | tail -5 || true
