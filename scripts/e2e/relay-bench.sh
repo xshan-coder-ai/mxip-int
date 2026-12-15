@@ -30,13 +30,13 @@ measure() {  # label -> one result line
   docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" grafana/k6:latest run --quiet /scripts/relay-throughput.js \
     -e MXTL="$MXTL" -e PREFIX="$prefix" -e N="$N" -e VUS="$VUS" >/dev/null || fail "k6 burst ($1)"
   until [[ "$(sql "SELECT count(*) FROM mx_outbox o JOIN mx_transaction t ON t.mx_txn_id = o.aggregate_id
-                    WHERE t.op_payment_ref LIKE '$prefix-%' AND o.routing_key = 'payment.received' AND o.published_at IS NOT NULL")" == "$N" ]]; do
+                    WHERE t.op_payment_ref LIKE '$prefix-%' AND o.routing_key = 'payment.received' AND o.payload->>'redrive' IS NULL AND o.published_at IS NOT NULL")" == "$N" ]]; do
     t=$((t+2)); (( t > 180 )) && fail "$1: not every outbox row published"; sleep 2; done
   sql "SELECT '$1', count(*), round(avg(ms)), round(CAST(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms) AS numeric)), round(max(ms)),
               round(count(*) / greatest(extract(epoch FROM max(published_at) - min(created_at)), 0.001))
          FROM (SELECT extract(epoch FROM o.published_at - o.created_at) * 1000 AS ms, o.created_at, o.published_at
                  FROM mx_outbox o JOIN mx_transaction t ON t.mx_txn_id = o.aggregate_id
-                WHERE t.op_payment_ref LIKE '$prefix-%' AND o.routing_key = 'payment.received') x"
+                WHERE t.op_payment_ref LIKE '$prefix-%' AND o.routing_key = 'payment.received' AND o.payload->>'redrive' IS NULL) x"
 }
 
 dispatched() {  # prefix: every bench payment out of RECEIVED/SUBMITTING/UNKNOWN (posted before the settlement file)
