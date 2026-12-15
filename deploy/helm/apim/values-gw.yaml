@@ -37,7 +37,7 @@ wso2:
         urls:
           - "apim-acp-wso2am-acp-1-service.mx-z3-core.svc"
           - "apim-acp-wso2am-acp-2-service.mx-z3-core.svc"
-      # Backend JWT to MI (CH-18 §7). MI's verifier accepts base64 and base64url (payx-int finding F7).
+      # Backend JWT to MI (CH-18 §7). MI's verifier accepts base64 and base64url (lab finding F7).
       jwt:
         enabled: true
         encoding: "base64url"

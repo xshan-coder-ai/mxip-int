@@ -2,7 +2,7 @@
 <!--
   Webhook consumer (CH-27 D-CH27-2): competing consumers on webhook-dispatch, client ack, prefetch 1.
   The flow uses BLOCKING calls, so the whole attempt runs on the consumer thread and SET_ROLLBACK_ONLY set
-  in WebhookFaultSeq is seen when MI decides ack/nack (RabbitMQInjectHandler#onMessage; payx-int finding F1).
+  in WebhookFaultSeq is seen when MI decides ack/nack (RabbitMQInjectHandler#onMessage; lab finding F1).
   Rollback -> DLX -> webhook-dispatch.retry (TTL) -> back. Past the cap MI publishes to mx.webhook-error
   (without an error exchange it would DISCARD the message: RabbitMQConsumer, finding F3).
 -->

@@ -2,7 +2,7 @@
 
 ## Verification status (updated 2026-12-15, M17; M1 baseline below)
 
-Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
+Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
 | Area | Result | Evidence |
 |---|---|---|
