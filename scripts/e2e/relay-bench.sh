@@ -39,14 +39,22 @@ measure() {  # label -> one result line
                 WHERE t.op_payment_ref LIKE '$prefix-%' AND o.routing_key = 'payment.received') x"
 }
 
+dispatched() {  # prefix: every bench payment out of RECEIVED/SUBMITTING/UNKNOWN (posted before the settlement file)
+  local t=0; until [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE op_payment_ref LIKE '$1-%' AND state IN ('RECEIVED','SUBMITTING','UNKNOWN')")" == 0 ]]; do
+    t=$((t+3)); (( t > 240 )) && fail "bench payments $1 not dispatched"; sleep 3; done
+}
+
 log "Relay throughput: $N accepts, $VUS VUs, per mode"
 BATCH=$(measure batch)
+# Since M20 the dispatch gate paces the burst (max-in-flight); let it finish before MXTL restarts, or retry triggers
+# that reach the restarting ledger are dropped and wait for the D-021 re-drive (15 min; KNOWN_ISSUES M20).
+dispatched "RB-batch-$S"
 restart false
 SINGLE=$(measure single)
+dispatched "RB-single-$S"
 restart true
-for p in "RB-batch-$S" "RB-single-$S"; do                 # all bench payments posted before the settlement file
-  t=0; until [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE op_payment_ref LIKE '$p-%' AND state IN ('RECEIVED','SUBMITTING','UNKNOWN')")" == 0 ]]; do
-    t=$((t+3)); (( t > 240 )) && fail "bench payments $p not dispatched"; sleep 3; done
+for p in "RB-batch-$S" "RB-single-$S"; do
+  dispatched "$p"
 done
 {
   printf '%-7s %6s %10s %10s %10s %12s\n' mode rows avg_ms p95_ms max_ms rows_per_s
