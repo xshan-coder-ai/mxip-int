@@ -25,7 +25,8 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 /**
  * CH-40 §4.2 lost settlement windows and T40-24 year-end sequence reset on a real PostgreSQL. NGB calendar: Sunday to
- * Thursday, files due 06:00 +03:00 on the next business day (placeholders). 2025-12-21 is a Sunday.
+ * Thursday, files due 06:00 +03:00 on the next business day (placeholders); 2025-12-24 is an NGB holiday (M10).
+ * 2025-12-21 is a Sunday.
  */
 @Testcontainers
 @SpringBootTest(properties = {
@@ -34,7 +35,8 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
         "mxtl.saga.timer-interval=1h",
         "mxtl.recon.interval=1h",
         "mxtl.lost-window.enabled=false",
-        "mxtl.lost-window.seq-grace=0s"})
+        "mxtl.lost-window.seq-grace=0s",
+        "mxtl.lost-window.holidays=2025-12-24"})
 class LostWindowIT {
 
     @Container @ServiceConnection
@@ -77,7 +79,7 @@ class LostWindowIT {
         // Sunday 28 Dec 05:00 +03: Thursday's file is not due until 06:00 today.
         lost.detect(Instant.parse("2025-12-28T02:00:00Z"));
         assertEquals("OPEN", status("LOST_WINDOW:DAY:2025-12-22"));
-        assertEquals("OPEN", status("LOST_WINDOW:DAY:2025-12-24"));
+        assertNull(status("LOST_WINDOW:DAY:2025-12-24"));                   // NGB holiday (M10): never a lost window
         assertNull(status("LOST_WINDOW:DAY:2025-12-25"));
         Instant noon = Instant.parse("2025-12-28T09:00:00Z");
         lost.detect(noon);
@@ -108,7 +110,7 @@ class LostWindowIT {
                 SELECT coalesce(e.from_status, '-') || '>' || e.to_status FROM mx_break_event e
                   JOIN mx_recon_break b ON b.break_id = e.break_id
                  WHERE b.break_key = 'LOST_WINDOW:DAY:2025-12-22' ORDER BY e.id""").query(String.class).list());
-        assertEquals("OPEN", status("LOST_WINDOW:DAY:2025-12-24"));         // others stay open
+        assertEquals("OPEN", status("LOST_WINDOW:DAY:2025-12-25"));         // others stay open
 
         // T40-24: the sequence restarts at 1 in the new business year -> staged, once.
         SettlementIngest.Result jan = file("NGB-STL-2026-01-04", "2026-01-04", 1);

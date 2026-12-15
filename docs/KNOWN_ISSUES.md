@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M9; M1 baseline below)
+## Verification status (updated 2026-12-15, M10; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -38,6 +38,37 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M10 DR lost-window register + NGB holiday calendar (2026-12-15)
+
+CH-40 §6.3 and TBL-CH40-07 (D-CH33-3; DR holds per TBL-CH36-09); the M9 holiday limit.
+- **Register** (`DrRegisterService`, V9 `mx_dr_declaration`, `mx_lost_window`, `mx_dr_hold`, `mx_lost_window_event`):
+  `POST /v1/dr/lost-window` loads Orbit Pay's list (or DC1's copied lost window, or the audit store's) as one
+  declaration, all or nothing, with operator + approver tokens (`dr.register`). Each entry holds `ROW` (listed
+  mx_txn_id) and `REF` (client + partner reference); an entry DC2 already holds is `IN_LEDGER` and holds nothing.
+- **Matching** (scheduled with reconciliation): listed mx_txn_id + a record with its derived e2e_id → `MATCHED` (the
+  record's UNMATCHED_BANK_RECORD break joins); listed without id + exactly one unmatched record of equal amount,
+  currency and creditor, booked within accepted date −1 … +3 days → `CANDIDATE` (two or more: left to people);
+  nothing by T+1 10:00 (+03:00, next NGB business day) → `ESCALATED`, holds kept. Unlisted MXE records stay
+  UNMATCHED_BANK_RECORD and are never re-sent.
+- **Release**, four-eyes with verified operator and approver tokens: `POST /{id}/present` cites the record (its
+  derived e2e_id, or an unmatched record of equal amount, currency and creditor; one record, one entry);
+  `POST /{id}/absent` needs NGB's window report or letter, the finality window passed (`mxtl.dr.finality-window`,
+  placeholder 2 days; lab 1 day) and still no record. Holds end with their entry (DB CHECKs: outcome, evidence, two
+  different names).
+- **NGB holidays** (`mxtl.lost-window.holidays`, ISO dates): never a business day, never a LOST_WINDOW break, and
+  skipped when computing the next business day's deadline (lost windows and T+1 escalation).
+- **Tests:** `DrRegisterIT` (1, end to end), `LostWindowIT` (holiday); `scripts/e2e/dr-cases.sh` G1–G4; the lab
+  holiday is generated per run (`.e2e/ngb-holidays`) and checked by `lost-window-cases.sh`; oracle O18 (holidays) and
+  O19 (DR register).
+
+### M10 limits
+- Holds are recorded, not enforced: refusing accepts (`409 dr-hold`) and claims on held keys/references extends
+  D-011/D-016 and D-021 (CH-36 TBL-CH36-09), which stay unchanged until you approve that extension (M11 with the
+  failover drill).
+- Recreating a Present row under its mx_txn_id (or NGB's e2e_id for a candidate), the DR attempt and `DR_EPOCH` are
+  runbook steps for M11; `resolved_mx_txn_id` records the identity to recreate.
+- `KEY` holds (idempotency keys) are not loaded: Orbit Pay's list format is open (Q-045).
+
 ## M9 Operator identity + lost settlement windows (2026-12-15)
 
 CH-47 TM47-03/TM47-04 (operator and approver both authenticated); CH-40 §4.2 delivery calendar; T40-24.
@@ -74,8 +105,8 @@ CH-47 TM47-03/TM47-04 (operator and approver both authenticated); CH-40 §4.2 de
 53. `ApprovalIT` built tokens inside `assertThrows` lambdas (checked exception); tokens are now built first.
 
 ### M9 limits
-- The NGB calendar has no holidays: a bank holiday opens a LOST_WINDOW break that people close (NGB letter).
-- Lost windows are detected per file, not per payment; the DR lost-window register (TBL-CH40-07) is open.
+- The NGB calendar has no holidays: a bank holiday opens a LOST_WINDOW break that people close (NGB letter). **M10: holiday calendar done.**
+- Lost windows are detected per file, not per payment; the DR lost-window register (TBL-CH40-07) is open. **M10: register done (holds not yet enforced).**
 - Roles still come only from the IdP token; no role administration in MXTL.
 
 ## M8 Settlement corrections + approver identity (2026-12-15)

@@ -3,7 +3,7 @@
 # correction-cases.sh). CH-40 §4.2 (one file per business day, by 06:00 +03:00 on the next business day; NGB calendar
 # Sunday-Thursday, placeholders Q-058), T40-24; CH-47 TM47-03/TM47-04 (operator and approver both authenticated).
 #   L1 NGB delivers a file for business day B0 (>= 10 days ago): every later business day without a reconciled file
-#      and past its deadline opens a P1 LOST_WINDOW break; Friday and Saturday never do
+#      and past its deadline opens a P1 LOST_WINDOW break; Friday, Saturday and the lab NGB holiday (M10) never do
 #   L2 the D1 break ages past its due time -> ESCALATED; NGB delivers D1's file -> DONE -> CLOSED AUTO_MATCHED citing it
 #   L3 a second regular file claiming L2's sequence number (other business date) -> QUARANTINED, nothing staged twice
 #   A2 operator identity: acknowledge without an operator token, with an approver-use token, for another break, or
@@ -43,7 +43,8 @@ wait_break() {  # key status timeout
     t=$((t+5)); (( t > $3 )) && fail "$1 not $2 within $3 s (is $(bstatus "$1"))"; sleep 5; done; echo "  $1 $2 after ${t}s"
 }
 ngb() { TZ=Etc/GMT-3 date -d "$1" +%F; }                # NGB's calendar date (+03:00)
-business() { local u; u=$(date -d "$1" +%u); [[ "$u" != 5 && "$u" != 6 ]]; }   # Sunday-Thursday
+HOLIDAYS="$(cat "$COMPOSE_DIR/.e2e/ngb-holidays" 2>/dev/null || true)"          # M10 lab NGB holiday (run.sh)
+business() { local u; u=$(date -d "$1" +%u); [[ "$u" != 5 && "$u" != 6 && " $HOLIDAYS " != *" $1 "* ]]; }   # Sun-Thu, not a holiday
 next_seq() { echo $(( $(sql "SELECT coalesce(max(file_seq), 0) FROM mx_settlement_file WHERE replaces IS NULL AND status <> 'QUARANTINED' AND EXTRACT(YEAR FROM business_date) = EXTRACT(YEAR FROM DATE '$1')") + 1 )); }
 deliver() {  # business_date seq -> file name (an empty file: posts:false)
   curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' \
@@ -65,6 +66,10 @@ wait_break "LOST_WINDOW:DAY:$D1" OPEN 60
 for d in $(seq 1 9); do
   day=$(ngb "$B0 +$d days"); business "$day" && continue
   [[ -z "$(bstatus "LOST_WINDOW:DAY:$day")" ]] || fail "lost-window break on non-business day $day"
+done
+for h in $HOLIDAYS; do
+  [[ -z "$(bstatus "LOST_WINDOW:DAY:$h")" ]] || fail "lost-window break on NGB holiday $h"
+  echo "  NGB holiday $h ($(date -d "$h" +%a)): no LOST_WINDOW break"
 done
 [[ "$(sql "SELECT owner FROM mx_recon_break WHERE break_key = 'LOST_WINDOW:DAY:$D1'")" == reconciliation-p1 ]] || fail "not P1"
 echo "  open: $(sql "SELECT count(*) FROM mx_recon_break WHERE break_type = 'LOST_WINDOW' AND status <> 'CLOSED'") lost windows (P1); none on Friday/Saturday"

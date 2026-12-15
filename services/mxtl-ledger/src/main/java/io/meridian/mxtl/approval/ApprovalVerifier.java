@@ -44,13 +44,14 @@ public class ApprovalVerifier {
             Map.entry("break.approve", OPS), Map.entry("break.reject", OPS), Map.entry("break.write-off", FINANCE),
             Map.entry("reversal.request", OPS), Map.entry("reversal.refusal", OPS),
             Map.entry("reversal.confirmation", OPS), Map.entry("refund.release", FINANCE),
-            Map.entry("saga.resolve", OPS), Map.entry("file.revalidate", OPS));
+            Map.entry("saga.resolve", OPS), Map.entry("file.revalidate", OPS),
+            Map.entry("dr.register", OPS), Map.entry("dr.present", OPS), Map.entry("dr.absent", OPS));
 
     /** Operations actions an operator performs (M9): each needs the operator's own signed token (use=operator). */
     public static final Set<String> OPERATOR_ACTIONS = Set.of(
             "break.acknowledge", "break.bank-query", "break.bank-answer", "break.propose", "break.write-off-propose",
             "reversal.request", "reversal.refusal", "reversal.confirmation", "refund.release", "saga.resolve",
-            "file.revalidate");
+            "file.revalidate", "dr.register", "dr.present", "dr.absent");
 
     public record Approval(String subject, String jti, List<String> roles) {}
 

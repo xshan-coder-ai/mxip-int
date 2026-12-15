@@ -73,6 +73,12 @@ mxtl:
     from: ${MXTL_LOST_WINDOW_FROM:}                     # empty = earliest regular file's business date
     seq-grace: 2h
     horizon-days: 62
+    holidays: ${MXTL_LOST_WINDOW_HOLIDAYS:}             # NGB holidays, ISO dates (placeholder calendar, Q-058)
+  dr:                            # DR lost-window register (CH-40 §6.3, TBL-CH40-07, D-CH33-3)
+    enabled: ${MXTL_DR_ENABLED:true}
+    finality-window: ${MXTL_DR_FINALITY_WINDOW:2d}     # Absent only after it (placeholder, CH-35)
+    plausible-days: 3                                    # candidate booking date within accepted date + 3 days
+    escalate-at: "10:00"                                 # T+1 10:00 (+03:00): unmatched entries escalate
   approvals:                     # approver identity (CH-47 TM47-03/04, G-02); key from Vault via ESO
     issuer: ${MXTL_APPROVALS_ISSUER:mx-ops-idp}
     audience: mxtl-approvals

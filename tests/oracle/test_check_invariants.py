@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_lost_windows, check_recon,
+from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_dr, check_lost_windows, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -334,6 +334,53 @@ class CorrectionApprovalTest(unittest.TestCase):
         self.assertTrue(any("sequence 2 of 2026" in x for x in check_lost_windows(dup, lw, now)))
         early = dt.datetime(2026, 12, 15, 2, 0, tzinfo=dt.timezone.utc)      # 05:00 +03: Monday's file not due yet
         self.assertEqual([], check_lost_windows(files[:1], lw, early))
+
+
+class DrRegisterTest(unittest.TestCase):
+    REC = {"file_id": 9, "rec_no": 1, "rec_type": "POST", "e2e_id": "MXE" + T, "ngb_ref": "N", "outcome": "UNMATCHED",
+           "amount_minor": 75000, "currency": "IQD", "creditor_account": "C75"}
+    PRES = {"entry_id": 1, "listed_mx_txn_id": T, "status": "PRESENT", "amount_minor": 75000, "currency": "IQD",
+            "creditor_account": "C75", "record_file_id": 9, "record_no": 1, "e2e_id": "MXE" + T, "evidence": {},
+            "operator": "ops.a", "approver": "ops.b", "accepted_ms": 0, "closed_ms": 1000}
+    HOLD = {"hold_id": 1, "entry_id": 1, "kind": "ROW", "status": "RELEASED", "outcome": "PRESENT", "evidence": {"x": 1},
+            "operator": "ops.a", "approver": "ops.b"}
+    USES = [{"action": "dr.present", "target": "1", "subject": "ops.a", "kind": "operator"},
+            {"action": "dr.present", "target": "1", "subject": "ops.b", "kind": "approver"}]
+
+    def test_present_with_tokens_passes(self):
+        self.assertEqual([], check_dr([self.PRES], [self.HOLD], [self.REC], self.USES))
+
+    def test_present_needs_both_tokens_and_the_payments_record(self):
+        self.assertTrue(any("operator ops.a presented no" in x for x in check_dr([self.PRES], [self.HOLD], [self.REC], self.USES[1:])))
+        other = dict(self.REC, e2e_id="MXE" + "Z" * 26)
+        self.assertTrue(any("another payment" in x for x in check_dr([self.PRES], [self.HOLD], [other], self.USES)))
+
+    def test_absent_rules(self):
+        ab = dict(self.PRES, status="ABSENT", evidence={"ngb_letter": "x"}, closed_ms=86_400_000 + 1)
+        uses = [dict(u, action="dr.absent") for u in self.USES]
+        hold = dict(self.HOLD, outcome="ABSENT")
+        b = check_dr([ab], [hold], [self.REC], uses)                       # file holds its record
+        self.assertTrue(any("although the file holds" in x for x in b))
+        self.assertEqual([], check_dr([ab], [hold], [], uses))
+        early = dict(ab, closed_ms=1000)
+        self.assertTrue(any("finality window" in x for x in check_dr([early], [hold], [], uses)))
+        noletter = dict(ab, evidence={})
+        self.assertTrue(any("letter" in x for x in check_dr([noletter], [hold], [], uses)))
+
+    def test_holds_end_with_entries(self):
+        held = dict(self.HOLD, status="HELD", outcome=None)
+        self.assertTrue(any("still HELD" in x for x in check_dr([self.PRES], [held], [self.REC], self.USES)))
+        apart = dict(self.HOLD, outcome="ABSENT")
+        self.assertTrue(any("apart from its entry" in x for x in check_dr([self.PRES], [apart], [self.REC], self.USES)))
+
+    def test_holiday_never_a_lost_window(self):
+        import datetime as dt
+        now = dt.datetime(2026, 12, 15, 9, 0, tzinfo=dt.timezone.utc)
+        files = [{"file_id": 1, "replaces": None, "status": "DONE", "business_date": "2026-12-13", "file_seq": 1},
+                 {"file_id": 2, "replaces": None, "status": "DONE", "business_date": "2026-12-14", "file_seq": 2}]
+        hol = [{"break_id": 1, "break_key": "LOST_WINDOW:DAY:2026-12-10", "status": "OPEN", "break_type": "LOST_WINDOW"}]
+        self.assertTrue(any("NGB holiday" in x for x in check_lost_windows(files, hol, now, holidays=["2026-12-10"])))
+        self.assertEqual([], check_lost_windows(files, [], now, holidays=["2026-12-10"]))
 
 
 if __name__ == "__main__":

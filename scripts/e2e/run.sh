@@ -36,6 +36,12 @@ docker run --rm --entrypoint sh "$APIM_IMAGE" -c \
    -keystore $APIM_HOME/repository/resources/security/wso2carbon.jks" > "$COMPOSE_DIR/mi/gateway-jwt.pem"
 grep -q 'BEGIN CERTIFICATE' "$COMPOSE_DIR/mi/gateway-jwt.pem"
 
+# Lab NGB holiday (M10): the first Sunday-Thursday at least 9 days back (NGB time), so the lost-window cases see a
+# past-due weekday that must never open a LOST_WINDOW break. Oracle O18 reads the same file.
+NGB_HOLIDAY=$(TZ=Etc/GMT-3 date -d "-9 days" +%F)
+while [[ "$(date -d "$NGB_HOLIDAY" +%u)" == 5 || "$(date -d "$NGB_HOLIDAY" +%u)" == 6 ]]; do NGB_HOLIDAY=$(date -d "$NGB_HOLIDAY +1 day" +%F); done
+echo "$NGB_HOLIDAY" > "$OUT/ngb-holidays"
+
 cat > "$OUT/docker-compose.e2e.yml" <<YAML
 services:
   apim:
@@ -44,6 +50,8 @@ services:
   mxtl:
     environment:
       MXTL_APPROVALS_PUBLIC_KEY_FILE: /run/mx-approvals/issuer.pub.pem
+      MXTL_LOST_WINDOW_HOLIDAYS: "${NGB_HOLIDAY}"
+      MXTL_DR_FINALITY_WINDOW: 1d
     volumes:
       - ./.e2e/approvals/issuer.pub.pem:/run/mx-approvals/issuer.pub.pem:ro
 YAML

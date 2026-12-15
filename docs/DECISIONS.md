@@ -66,3 +66,10 @@ The approver presents a separate RS256 JWT (issuer = operations IdP, audience `m
 closed) and writes its `jti` to `mx_approval_use` before acting: replays, a second use as the other approver and
 tokens for another action or target are refused. No JWT library: JDK `SHA256withRSA` and a strict claims reader
 keep the approval path small and version-independent. M9: the operator presents its own token (`use=operator`, role `ops-operator`) for every operations action; operator ≠ approver is checked between verified subjects.
+
+### P-010 DR holds recorded in M10, enforced only after approval — Proposed (**extends D-011/D-016/D-021**)
+CH-36 TBL-CH36-09 makes a DR hold refuse accepts (`409 dr-hold` + `Retry-After`) and claims on held keys, references
+and rows. That changes the accept (D-011/D-016) and claim (D-021) rules, which this project keeps unchanged without
+your approval, so M10 records holds and ends them four-eyes, and the enforcement waits for approval (planned with
+the M11 failover drill).
+

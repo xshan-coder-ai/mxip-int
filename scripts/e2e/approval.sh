@@ -34,6 +34,7 @@ approval_args() {
     /v1/recon/breaks/*/propose) opact=break.propose ;;
     /v1/recon/breaks/*/write-off) opact=break.write-off-propose ;;
     /v1/transactions/*/reversal-*|/v1/sagas/*/refund-release|/v1/sagas/*/resolve|/v1/settlement-files/*/revalidate) opact=x ;;
+    /v1/dr/lost-window|/v1/dr/lost-window/*/present|/v1/dr/lost-window/*/absent) opact=x ;;
   esac
   case "$path" in
     /v1/recon/breaks/*/write-off/approve) act=break.write-off; role=finance-approver ;;
@@ -45,9 +46,13 @@ approval_args() {
     /v1/sagas/*/refund-release) act=refund.release; role=finance-approver ;;
     /v1/sagas/*/resolve) act=saga.resolve ;;
     /v1/settlement-files/*/revalidate) act=file.revalidate ;;
+    /v1/dr/lost-window) act=dr.register ;;
+    /v1/dr/lost-window/*/present) act=dr.present ;;
+    /v1/dr/lost-window/*/absent) act=dr.absent ;;
     *) [[ -z "$opact" ]] && return 0 ;;
   esac
-  tgt=$(sed -E 's#^/v1/(recon/breaks|transactions|sagas|settlement-files)/([^/]+)/.*#\2#' <<<"$path")
+  tgt=$(sed -E 's#^/v1/(recon/breaks|transactions|sagas|settlement-files|dr/lost-window)/([^/]+)/.*#\2#' <<<"$path")
+  [[ "$path" == /v1/dr/lost-window ]] && tgt=$(jq -r '.declaration_id' <<<"$json")
   [[ "$opact" == x ]] && opact="$act"
   op=$(jq -r '.operator // .actor // empty' <<<"$json")
   [[ -n "$opact" && -n "$op" ]] && APPROVAL_ARGS+=(-H "X-MX-Operator: $(operator_jwt "$op" "$opact" "$tgt")")

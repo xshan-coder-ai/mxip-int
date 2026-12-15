@@ -43,7 +43,13 @@ Checks implemented here:
   O18 lost settlement windows (CH-40 §4.2, M9): every NGB business day (Sunday-Thursday) from the first regular
       file's business date whose deadline (06:00 +03:00 next business day) has passed has a DONE regular file or an
       open LOST_WINDOW break; no LOST_WINDOW break names a non-business day; one accepted regular file per
-      (business year, sequence) (T40-24)
+      (business year, sequence) (T40-24); NGB holidays (M10, --ngb-holidays) are never business days and never carry
+      a LOST_WINDOW break
+  O19 DR lost-window register (CH-40 §6.3, TBL-CH40-07, M10): every released hold ended with its entry as Present
+      (citing a settlement record that is this payment: its derived e2e_id, or equal amount, currency and creditor on
+      an unmatched record) or Absent (NGB's letter, after the finality window, no record with its e2e_id), with two
+      different verified people (operator and approver tokens for that action and entry); holds stay only on open
+      entries; IN_LEDGER entries hold nothing; no record is Present for two entries
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -293,13 +299,80 @@ def load_m8(compose_dir: str):
           SELECT file_id, ngb_file_id, replaces, status, business_date, file_seq FROM mx_settlement_file) f""")
     full = psql_json(compose_dir, """
         SELECT coalesce(json_agg(r), '[]') FROM (
-          SELECT file_id, rec_no, rec_type, e2e_id, ngb_ref, outcome FROM mx_settlement_record) r""")
+          SELECT file_id, rec_no, rec_type, e2e_id, ngb_ref, outcome, amount_minor, currency, creditor_account
+            FROM mx_settlement_record) r""")
     revals = psql_json(compose_dir, """
         SELECT coalesce(json_agg(v), '[]') FROM (
           SELECT file_id, operator, approver, approval_jti, outcome FROM mx_file_revalidation) v""")
     uses = psql_json(compose_dir, """
         SELECT coalesce(json_agg(u), '[]') FROM (SELECT jti, subject, action, target, kind FROM mx_approval_use) u""")
     return files, full, revals, uses
+
+
+def load_dr(compose_dir: str):
+    entries = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(e ORDER BY e.entry_id), '[]') FROM (
+          SELECT entry_id, listed_mx_txn_id, status, amount_minor, currency, creditor_account, record_file_id,
+                 record_no, e2e_id, evidence, operator, approver,
+                 (extract(epoch FROM accepted_at) * 1000)::bigint AS accepted_ms,
+                 (extract(epoch FROM closed_at) * 1000)::bigint AS closed_ms FROM mx_lost_window) e""")
+    holds = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(h ORDER BY h.hold_id), '[]') FROM (
+          SELECT hold_id, entry_id, kind, status, outcome, evidence, operator, approver FROM mx_dr_hold) h""")
+    return entries, holds
+
+
+def check_dr(entries, holds, records, uses, finality_ms=86_400_000):
+    breaks = []
+    by_id = {e["entry_id"]: e for e in entries}
+    rec = {(r["file_id"], r["rec_no"]): r for r in records}
+    ops = {(u["action"], u["target"], u["subject"]) for u in uses if u.get("kind") == "operator"}
+    aps = {(u["action"], u["target"], u["subject"]) for u in uses if u.get("kind", "approver") == "approver"}
+    cited = Counter()
+    for e in entries:
+        eid, st = e["entry_id"], e["status"]
+        if st not in ("PRESENT", "ABSENT"):
+            continue
+        act = "dr.present" if st == "PRESENT" else "dr.absent"
+        if not e.get("operator") or not e.get("approver") or e["operator"] == e["approver"]:
+            breaks.append(f"O19 entry {eid} {st} by {e.get('operator')}/{e.get('approver')} (four-eyes)")
+        if (act, str(eid), e.get("operator")) not in ops:
+            breaks.append(f"O19 entry {eid} {st}: operator {e.get('operator')} presented no verified {act} token")
+        if (act, str(eid), e.get("approver")) not in aps:
+            breaks.append(f"O19 entry {eid} {st}: approver {e.get('approver')} presented no verified {act} token")
+        if st == "PRESENT":
+            r = rec.get((e.get("record_file_id"), e.get("record_no")))
+            cited[(e.get("record_file_id"), e.get("record_no"))] += 1
+            if r is None:
+                breaks.append(f"O19 entry {eid} PRESENT without a settlement record")
+            elif e.get("listed_mx_txn_id"):
+                if r["e2e_id"] != "MXE" + e["listed_mx_txn_id"].strip():
+                    breaks.append(f"O19 entry {eid} PRESENT on another payment's record")
+            elif (r.get("amount_minor"), r.get("currency"), r.get("creditor_account")) != \
+                    (e["amount_minor"], e["currency"], e["creditor_account"]):
+                breaks.append(f"O19 entry {eid} PRESENT on a record of another amount or creditor")
+        else:
+            ev = e.get("evidence") or {}
+            if not ev.get("ngb_letter"):
+                breaks.append(f"O19 entry {eid} ABSENT without NGB's window report or letter")
+            if e.get("closed_ms") is None or e["closed_ms"] < e["accepted_ms"] + finality_ms:
+                breaks.append(f"O19 entry {eid} ABSENT inside the finality window")
+            if e.get("listed_mx_txn_id") and any(r["e2e_id"] == "MXE" + e["listed_mx_txn_id"].strip() for r in records):
+                breaks.append(f"O19 entry {eid} ABSENT although the file holds its record")
+    for k, n in cited.items():
+        if n > 1:
+            breaks.append(f"O19 record {k[0]}/{k[1]} PRESENT for {n} entries")
+    for h in holds:
+        e = by_id.get(h["entry_id"]) or {}
+        if h["status"] == "RELEASED":
+            if h.get("outcome") != e.get("status") or not h.get("evidence") or h.get("operator") != e.get("operator") \
+                    or h.get("approver") != e.get("approver"):
+                breaks.append(f"O19 hold {h['hold_id']} released apart from its entry ({h.get('outcome')} vs {e.get('status')})")
+        elif e.get("status") not in ("OPEN", "MATCHED", "CANDIDATE", "ESCALATED"):
+            breaks.append(f"O19 hold {h['hold_id']} still HELD on a {e.get('status')} entry")
+        if e.get("status") == "IN_LEDGER":
+            breaks.append(f"O19 hold {h['hold_id']} on an IN_LEDGER entry")
+    return breaks
 
 
 def check_corrections(journal, files, records, rbreaks, revals):
@@ -412,15 +485,20 @@ BUSINESS_DAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 
 NGB_TZ = dt.timezone(dt.timedelta(hours=3))
 
 
-def lost_window_due(day):
+def lost_window_due(day, holidays=()):
     nxt = day + dt.timedelta(days=1)
-    while nxt.weekday() not in BUSINESS_DAYS:
+    while nxt.weekday() not in BUSINESS_DAYS or nxt.isoformat() in holidays:
         nxt += dt.timedelta(days=1)
     return dt.datetime.combine(nxt, dt.time(6, 0), NGB_TZ)
 
 
-def check_lost_windows(files, brks, now=None, margin_s=300):
+def check_lost_windows(files, brks, now=None, margin_s=300, holidays=()):
     breaks = []
+    holidays = {str(h) for h in holidays}
+
+    def business(d):
+        return d.weekday() in BUSINESS_DAYS and d.isoformat() not in holidays
+
     now = now or dt.datetime.now(dt.timezone.utc)
     regular = [f for f in files if not f.get("replaces") and f["status"] != "QUARANTINED" and f.get("business_date")]
     seqs = Counter((str(f["business_date"])[:4], f.get("file_seq")) for f in regular if f.get("file_seq") is not None)
@@ -429,7 +507,9 @@ def check_lost_windows(files, brks, now=None, margin_s=300):
             breaks.append(f"O18 {n} accepted regular files for sequence {seq} of {year}")
     lw = {b["break_key"][16:]: b for b in brks if (b.get("break_key") or "").startswith("LOST_WINDOW:DAY:")}
     for day, b in lw.items():
-        if dt.date.fromisoformat(day).weekday() not in BUSINESS_DAYS:
+        if day in holidays:
+            breaks.append(f"O18 lost-window break {b['break_id']} on NGB holiday {day}")
+        elif dt.date.fromisoformat(day).weekday() not in BUSINESS_DAYS:
             breaks.append(f"O18 lost-window break {b['break_id']} on non-business day {day}")
     if not regular:
         return breaks
@@ -437,7 +517,7 @@ def check_lost_windows(files, brks, now=None, margin_s=300):
     day = min(dt.date.fromisoformat(str(f["business_date"])) for f in regular)
     today = now.astimezone(NGB_TZ).date()
     while day < today:
-        if day.weekday() in BUSINESS_DAYS and lost_window_due(day) < now - dt.timedelta(seconds=margin_s):
+        if business(day) and lost_window_due(day, holidays) < now - dt.timedelta(seconds=margin_s):
             b = lw.get(day.isoformat())
             if day.isoformat() not in done and (b is None or b["status"] == "CLOSED"):
                 breaks.append(f"O18 business day {day} has neither a DONE file nor an open lost-window break")
@@ -622,6 +702,8 @@ def main() -> int:
     ap.add_argument("--orbitpay", default="http://localhost:8090")
     ap.add_argument("--cpr", default="", help="CPR mock admin base URL; empty skips the CPR call check")
     ap.add_argument("--drain-seconds", type=int, default=120)
+    ap.add_argument("--ngb-holidays", default="", help="NGB holidays (ISO dates, space or comma separated)")
+    ap.add_argument("--dr-finality-hours", type=int, default=24, help="DR finality window (lab: 24)")
     a = ap.parse_args()
     drain(a.compose_dir, a.drain_seconds)
     txns, journal, idem = load_ledger(a.compose_dir)
@@ -633,12 +715,15 @@ def main() -> int:
     brks, bevents = load_breaks(a.compose_dir)
     cpr_calls = load_cpr_calls(a.cpr)
     files, full_records, revals, uses = load_m8(a.compose_dir)
+    dr_entries, dr_holds = load_dr(a.compose_dir)
+    holidays = [h for h in a.ngb_holidays.replace(",", " ").split() if h]
     breaks = (check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
               + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks)
               + check_reversals(txns, journal, records, rbreaks) + check_breaks(txns, journal, records, brks, bevents)
               + check_corrections(journal, files, full_records, rbreaks, revals)
               + check_approvals(journal, sjournal, brks, revals, uses, bevents)
-              + check_lost_windows(files, brks))
+              + check_lost_windows(files, brks, holidays=holidays)
+              + check_dr(dr_entries, dr_holds, full_records, uses, a.dr_finality_hours * 3_600_000))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

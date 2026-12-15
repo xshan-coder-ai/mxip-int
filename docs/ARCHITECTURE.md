@@ -202,6 +202,12 @@ P1 LOST_WINDOW break for each NGB business day without a reconciled file past it
 sequence gap within a business year; it escalates like any break and closes itself when the file is reconciled.
 NGB's sequence restarts every business year; one regular file per (year, sequence).
 
+**DR lost-window register (M10, CH-40 §6.3).** After a full-mode failover, Orbit Pay's list is loaded as entries
+holding their mx_txn_id and partner reference. Reconciliation proposes (a record with the derived e2e_id: MATCHED;
+one unmatched record of equal amount and creditor: CANDIDATE; nothing by T+1 10:00: ESCALATED); people decide,
+four-eyes with verified tokens: Present citing the record, or Absent after the finality window on NGB's letter. The
+holds end with their entry. NGB holidays are part of the calendar used by both registers.
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

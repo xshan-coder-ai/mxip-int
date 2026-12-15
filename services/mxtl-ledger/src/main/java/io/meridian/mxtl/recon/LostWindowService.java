@@ -83,15 +83,21 @@ public class LostWindowService {
         return opened;
     }
 
-    boolean isBusinessDay(LocalDate d) {
-        return props.businessDays().contains(d.getDayOfWeek());
+    /** NGB business day: a listed weekday that is not an NGB holiday (M10). */
+    public boolean isBusinessDay(LocalDate d) {
+        return props.businessDays().contains(d.getDayOfWeek()) && !props.isHoliday(d);
+    }
+
+    /** The first NGB business day after {@code d}. */
+    public LocalDate nextBusinessDay(LocalDate d) {
+        LocalDate next = d.plusDays(1);
+        while (!isBusinessDay(next)) next = next.plusDays(1);
+        return next;
     }
 
     /** NGB's deadline for business day {@code d}: {@code deliverBy} on the next business day (CH-40 §4.2). */
     ZonedDateTime dueAt(LocalDate d, ZoneId zone) {
-        LocalDate next = d.plusDays(1);
-        while (!isBusinessDay(next)) next = next.plusDays(1);
-        return ZonedDateTime.of(next, props.deliverByTime(), zone);
+        return ZonedDateTime.of(nextBusinessDay(d), props.deliverByTime(), zone);
     }
 
     // ---------------------------------------------------------------- sequences (per business year, T40-24)

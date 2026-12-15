@@ -19,13 +19,18 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param from         first business day the register covers; empty = the earliest regular file's business date
  * @param seqGrace     how long a sequence gap may stay open after a later file arrived (2 h)
  * @param horizonDays  how far back days are checked (62)
+ * @param holidays     NGB holidays (ISO dates, M10): never a business day, never a LOST_WINDOW break
  */
 @ConfigurationProperties(prefix = "mxtl.lost-window")
 public record LostWindowProperties(boolean enabled, List<DayOfWeek> businessDays, String deliverBy, String zone,
-                                   String from, Duration seqGrace, int horizonDays) {
+                                   String from, Duration seqGrace, int horizonDays, List<String> holidays) {
 
     LocalTime deliverByTime() {
         return deliverBy == null || deliverBy.isBlank() ? LocalTime.of(6, 0) : LocalTime.parse(deliverBy);
+    }
+
+    boolean isHoliday(LocalDate d) {
+        return holidays != null && holidays.stream().map(String::trim).filter(h -> !h.isEmpty()).anyMatch(h -> LocalDate.parse(h).equals(d));
     }
 
     LocalDate fromDate() {
