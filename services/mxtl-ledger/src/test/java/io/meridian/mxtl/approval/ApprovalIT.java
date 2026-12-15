@@ -184,12 +184,14 @@ class ApprovalIT {
                 SELECT count(*) FROM mx_file_revalidation v JOIN mx_approval_use u ON u.jti = v.approval_jti
                  WHERE v.file_id = :f AND u.action = 'file.revalidate' AND u.subject = v.approver""")
                 .param("f", q.fileId()).query(Integer.class).single());
-        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), null, op("ops.a", "file.revalidate", f),
-                new SettlementController.Revalidation("ops.a"))));
-        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), ok("ops.b", "ops-approver", "file.revalidate", f),
-                null, new SettlementController.Revalidation("ops.a"))));                              // no operator token
-        assertEquals(422, status(() -> settlement.revalidate(q.fileId(), ok("ops.c", "ops-approver", "file.revalidate", f),
-                op("ops.c", "file.revalidate", f), new SettlementController.Revalidation("ops.a"))));  // one person
+        String opA = op("ops.a", "file.revalidate", f);
+        String apB = ok("ops.b", "ops-approver", "file.revalidate", f);
+        String apC = ok("ops.c", "ops-approver", "file.revalidate", f);
+        String opC = op("ops.c", "file.revalidate", f);
+        SettlementController.Revalidation body = new SettlementController.Revalidation("ops.a");
+        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), null, opA, body)));          // no approver token
+        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), apB, null, body)));          // no operator token
+        assertEquals(422, status(() -> settlement.revalidate(q.fileId(), apC, opC, body)));           // one person
     }
 
     @Test
