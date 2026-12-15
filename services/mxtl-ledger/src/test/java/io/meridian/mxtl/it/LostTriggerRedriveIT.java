@@ -128,16 +128,23 @@ class LostTriggerRedriveIT {
     }
 
     @Test
-    void duplicateTriggersUnderTheGateScheduleOneRetryPerCycle() {
+    void refusedClaimsWaitInLineAndEachFreedSlotTriggersOne() {
         closeOpenClaims();
-        String a = accepted(), b = accepted();
-        assertTrue(dispatch.claim(a, null).claim().isPresent());           // gate of 1 is now full
+        jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = NULL").update();
+        String a = accepted(), b = accepted(), c = accepted();
+        DispatchService.ClaimResult ca = dispatch.claim(a, null);
+        assertTrue(ca.claim().isPresent());                                // gate of 1 is now full
         assertTrue(dispatch.claim(b, null).saturated());
-        assertTrue(dispatch.claim(b, null).saturated());                   // a duplicate trigger, same cycle
-        assertTrue(dispatch.claim(b, null).saturated());
-        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'")
+        assertTrue(dispatch.claim(b, null).saturated());                   // duplicate triggers create nothing
+        assertTrue(dispatch.claim(c, null).saturated());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id IN (:b, :c) AND routing_key = 'payment.retry'")
+                .param("b", b).param("c", c).query(Integer.class).single());
+        jdbc.sql("UPDATE mx_outbox SET published_at = now() WHERE aggregate_id IN (:b, :c)").param("b", b).param("c", c).update();
+        dispatch.recordOutcome(a, ca.claim().get().claimVersion(), DispatchOutcome.COMPLETED, "NGB-X1", Map.of(), null);
+        // b refused first: it gets the slot's trigger; c keeps waiting
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND payload->>'redrive' = 'gate'")
                 .param("id", b).query(Integer.class).single());
-        assertEquals("RECEIVED", jdbc.sql("SELECT state FROM mx_transaction WHERE mx_txn_id = :id").param("id", b)
-                .query(String.class).single());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND payload->>'redrive' = 'gate'")
+                .param("id", c).query(Integer.class).single());
     }
 }

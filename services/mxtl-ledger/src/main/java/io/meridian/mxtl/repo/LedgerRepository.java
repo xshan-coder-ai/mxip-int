@@ -256,7 +256,8 @@ public class LedgerRepository {
     /** RECEIVED -> SUBMITTING with a version fence. Empty when another consumer already claimed it. */
     public Optional<Claim> claim(String mxTxnId) {
         return jdbc.sql("""
-                UPDATE mx_transaction SET state = 'SUBMITTING', claim_version = claim_version + 1, updated_at = now()
+                UPDATE mx_transaction SET state = 'SUBMITTING', claim_version = claim_version + 1, updated_at = now(),
+                       gate_waiting_since = NULL
                  WHERE mx_txn_id = :id AND state = 'RECEIVED' AND flagged IS NULL
                    -- DR hold (D-021 extended by P-010): no claim while the site hold is on or the row is held
                    AND NOT EXISTS (SELECT 1 FROM mx_dr_site s WHERE s.mode = 'DR_HOLD')
@@ -425,12 +426,26 @@ public class LedgerRepository {
                 .update();
     }
 
-    /** A dispatch retry for this payment was already scheduled within {@code window} (or is still unpublished). */
-    public boolean retryScheduledWithin(String mxTxnId, Duration window) {
+    /** The dispatch gate refused this payment's claim: it waits in line (first refusal time kept). */
+    public void markGateWaiting(String mxTxnId) {
+        jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = coalesce(gate_waiting_since, now()) WHERE mx_txn_id = :id AND state = 'RECEIVED'")
+                .param("id", mxTxnId).update();
+    }
+
+    /**
+     * Gate pump (M21): a fresh dispatch trigger for up to {@code n} of the longest-waiting payments (RECEIVED, nothing
+     * unpublished for them). Called for each freed slot, so the gate stays full without a retry storm.
+     */
+    public int pumpGate(int n) {
+        if (n <= 0) return 0;
         return jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'
-                                  AND (published_at IS NULL OR created_at > now() - CAST(:w AS interval)))""")
-                .param("id", mxTxnId).param("w", window.toMillis() + " milliseconds").query(Boolean.class).single();
+                INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
+                SELECT t.mx_txn_id, 'payment.received', jsonb_build_object('mx_txn_id', t.mx_txn_id, 'redrive', 'gate')
+                  FROM mx_transaction t
+                 WHERE t.gate_waiting_since IS NOT NULL AND t.state = 'RECEIVED'
+                   AND NOT EXISTS (SELECT 1 FROM mx_outbox o WHERE o.aggregate_id = t.mx_txn_id AND o.published_at IS NULL)
+                 ORDER BY t.gate_waiting_since
+                 LIMIT :n""").param("n", n).update();
     }
 
     /**

@@ -30,7 +30,8 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 /**
  * M20 dispatch gate (CH-32 §6, 2 x C + R <= L; finding F47): at most max-in-flight payments between claim and outcome.
- * A refused claim is not an attempt: no ATTEMPT_STARTED, the row stays RECEIVED, one payment.retry trigger; NOT_SENT
+ * A refused claim is not an attempt: no ATTEMPT_STARTED, the row stays RECEIVED and waits in line (M21: each freed
+ * slot triggers the longest-waiting payment); NOT_SENT
  * and UNKNOWN are untouched. Concurrent claims never overshoot (advisory-lock serialised count).
  */
 @Testcontainers
@@ -76,6 +77,7 @@ class DispatchGateIT {
                     DispatchOutcome.COMPLETED, "NGB-" + UUID.randomUUID().toString().substring(0, 8), Map.of(), null);
         }
         assertEquals(0, repo.countSubmitting());
+        jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = NULL").update();   // earlier scenarios' waiting line
     }
 
     @Test
@@ -99,9 +101,9 @@ class DispatchGateIT {
         assertFalse(refused.quoteExpired());
         assertEquals("RECEIVED", state(fourth));                                          // nothing claimed
         assertEquals(0, count("SELECT count(*) FROM mx_journal WHERE mx_txn_id = :id AND entry_type = 'ATTEMPT_STARTED'", fourth));
-        assertEquals(1, count("""
-                SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'
-                   AND payload->>'reason' = 'dispatch-saturated'""", fourth));               // re-triggered by the ledger
+        assertEquals(0, count("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'", fourth));
+        assertEquals(1, count("SELECT count(*) FROM mx_transaction WHERE mx_txn_id = :id AND gate_waiting_since IS NOT NULL", fourth));
+        assertEquals(0, count("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND payload->>'redrive' = 'gate'", fourth));
         assertEquals(0, count("SELECT count(*) FROM mx_journal WHERE mx_txn_id = :id AND entry_type LIKE 'OUTCOME_%'", fourth));
 
         // A duplicate delivery of a row already claimed is "not claimable" (409), not "saturated", and adds no trigger
@@ -110,11 +112,15 @@ class DispatchGateIT {
         assertFalse(dup.claim().isPresent());
         assertEquals(0, count("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.retry'", ids.get(0)));
 
+        jdbc.sql("UPDATE mx_outbox SET published_at = now() WHERE aggregate_id = :id").param("id", fourth).update();  // its trigger was consumed
+
         // NOT_SENT and AMBIGUOUS outcomes free a slot and keep their meaning (RECEIVED with a retry; UNKNOWN)
         LedgerRepository.Claim c0 = held.get(0).claim().orElseThrow();
         assertEquals(DispatchService.Result.APPLIED, dispatch.recordOutcome(c0.mxTxnId(), c0.claimVersion(),
                 DispatchOutcome.NOT_SENT, null, Map.of("fault_code", "transport-101503"), null));
         assertEquals("RECEIVED", state(c0.mxTxnId()));
+        // M21: the freed slot triggers the longest-waiting payment, once
+        assertEquals(1, count("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND payload->>'redrive' = 'gate'", fourth));
         LedgerRepository.Claim c1 = held.get(1).claim().orElseThrow();
         assertEquals(DispatchService.Result.APPLIED, dispatch.recordOutcome(c1.mxTxnId(), c1.claimVersion(),
                 DispatchOutcome.AMBIGUOUS, null, Map.of("fault_code", "transport-101504"), null));
@@ -125,6 +131,7 @@ class DispatchGateIT {
         assertTrue(later.claim().isPresent());                                            // a slot is free again
         assertEquals("SUBMITTING", state(fourth));
         assertEquals(1, count("SELECT count(*) FROM mx_journal WHERE mx_txn_id = :id AND entry_type = 'ATTEMPT_STARTED'", fourth));
+        assertEquals(0, count("SELECT count(*) FROM mx_transaction WHERE mx_txn_id = :id AND gate_waiting_since IS NOT NULL", fourth));
     }
 
     @Test

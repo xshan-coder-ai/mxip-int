@@ -52,20 +52,15 @@ public class DispatchService {
         if (max > 0) {
             // Dispatch gate (M20, CH-32 §6 2 x C + R <= L): at most max payments between claim and outcome, across every
             // MI node. A refused claim changes nothing (no ATTEMPT_STARTED, still RECEIVED): it is not an attempt, so
-            // NOT_SENT/UNKNOWN keep their meaning; the ledger re-triggers it through payment.retry (5 s TTL) as for
-            // NOT_SENT, and D-021's re-drive stays the backstop.
+            // NOT_SENT/UNKNOWN keep their meaning; it waits in the gate's line (M21) and D-021's re-drive stays the
+            // backstop.
             repo.lockDispatchGate();
             Duration window = props.dispatch().inFlightWindow() == null ? Duration.ofSeconds(30) : props.dispatch().inFlightWindow();
             if (repo.countSubmittingSince(window) >= max && repo.claimable(mxTxnId)) {
                 saturated.increment();
-                // M21: duplicate triggers (a quick re-drive racing a retry) must not multiply: one retry per cycle
-                if (!repo.retryScheduledWithin(mxTxnId, Duration.ofSeconds(4))) {
-                    Map<String, Object> event = new LinkedHashMap<>();
-                    event.put("mx_txn_id", mxTxnId);
-                    event.put("correlation_id", correlationId);
-                    event.put("reason", "dispatch-saturated");
-                    repo.outbox(mxTxnId, "payment.retry", Json.objectString(event));
-                }
+                // M21: no timed retry (a burst of refusals would come back as a burst every 5 s); the payment waits
+                // in line and each freed slot triggers the longest-waiting one (pumpGate), the quick pass the rest.
+                repo.markGateWaiting(mxTxnId);
                 return new ClaimResult(Optional.empty(), false, true);
             }
         }
@@ -99,6 +94,7 @@ public class DispatchService {
         }
         repo.journal(mxTxnId, "OUTCOME_" + outcome.name(), TxnState.SUBMITTING, target, claimVersion,
                 Json.objectString(ev), correlationId);
+        if (props.dispatch().maxInFlight() > 0) repo.pumpGate(1);     // M21: the freed slot goes to the next in line
         if (outcome == DispatchOutcome.NOT_SENT) {
             scheduleRetry(mxTxnId, correlationId);
         }

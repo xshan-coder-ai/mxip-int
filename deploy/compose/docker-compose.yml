@@ -168,7 +168,7 @@ services:
     environment:
       # ngb.sftp.*: NGB settlement SFTP (CH-40 D-CH40-1); the key is dev-only, generated per e2e run.
       JAVA_OPTS: >-
-        -Dmx.ledger.base.url=http://mxtl:8080
+        -Dmx.ledger.base.url=http://mxtl:8080 -Dsun.net.inetaddr.ttl=5
         -Dngb.sftp.host=sftp -Dngb.sftp.port=22 -Dngb.sftp.user=mx -Dngb.sftp.dir=/outbound/mx
         -Dngb.sftp.key=/home/wso2carbon/sftp-key/id_ed25519
         -Dngb.sftp.poll.seconds=10

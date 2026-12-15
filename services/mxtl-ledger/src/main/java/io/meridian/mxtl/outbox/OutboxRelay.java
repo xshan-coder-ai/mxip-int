@@ -138,6 +138,12 @@ public class OutboxRelay {
         if (stale == null || stale.isZero() || !repo.tryXactLock(QUICK_LOCK)) return;
         int n = repo.redriveLostTriggers(stale, props.dispatch().maxNotSentRetries(), 500);
         if (n > 0) log.warn("re-triggered {} RECEIVED payments whose dispatch trigger was lost", n);
+        int max = props.dispatch().maxInFlight();
+        if (max > 0) {                       // slots freed without an outcome (stale claims, deadline sweep): refill
+            java.time.Duration w = props.dispatch().inFlightWindow() == null ? java.time.Duration.ofSeconds(30) : props.dispatch().inFlightWindow();
+            int pumped = repo.pumpGate(max - repo.countSubmittingSince(w));
+            if (pumped > 0) log.info("dispatch gate: triggered {} waiting payments", pumped);
+        }
     }
 
     /** Re-drive (D-021) and idempotency expiry; one replica at a time via an advisory lock. */
