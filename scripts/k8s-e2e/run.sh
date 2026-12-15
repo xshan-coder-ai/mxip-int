@@ -467,6 +467,14 @@ kubectl -n $Z2 run probe-sftp --image=curlimages/curl:8.17.0 --restart=Never --l
 kubectl -n $Z2 wait --for=condition=Ready pod/probe-sftp --timeout=120s >/dev/null
 BANNER=$(kubectl -n $Z2 exec probe-sftp -- sh -c 'curl -s --max-time 5 telnet://ngb-sftp.mx-partners.svc:22 </dev/null | head -c 64' 2>/dev/null || true)
 printf '%-62s %s (expect SSH-2.0-...)\n' "K0 Z2 app=mi pod -> ngb-sftp:22 banner" "${BANNER:-none}"
+# An independent SFTP client with MI's key (curl sftp://) tells a server-side stall from an MI-side one.
+kubectl -n $Z2 exec -i probe-sftp -- sh -c 'cat > /tmp/id_ed25519 && chmod 600 /tmp/id_ed25519' < "$OUT/sftp/id_ed25519"
+kubectl -n $Z2 exec -i probe-sftp -- sh -c 'cat > /tmp/id_ed25519.pub' < "$OUT/sftp/id_ed25519.pub"
+set +e
+kubectl -n $Z2 exec probe-sftp -- sh -c 'curl -sv --max-time 20 -k -u mx: --key /tmp/id_ed25519 --pubkey /tmp/id_ed25519.pub \
+  sftp://ngb-sftp.mx-partners.svc/outbound/mx/ 2>&1 | tail -25'; SFTP_RC=$?
+set -e
+echo "K0b curl sftp listing exit $SFTP_RC"
 kubectl -n $Z2 delete pod probe-sftp --wait=false >/dev/null
 M6=0
 PERMIT="PMT-K8S-$(date +%s)-OK"
@@ -521,6 +529,8 @@ if (( M6 != 0 )); then
   echo "--- MI: ERROR lines other than POOL_BUSY"
   grep -nE 'ERROR|WARN' "$OUT/mi-full.log" | grep -viE 'PoolBusy|POOL_BUSY|otel|opentelemetry' | head -25 || true
   echo "--- sftp sidecar (start of log)"; kubectl -n $ZP logs deploy/ngb-mock -c sftp | head -40 || true
+  echo "--- sftp sidecar (non-probe lines)"; kubectl -n $ZP logs deploy/ngb-mock -c sftp | grep -v 'Connection closed by 10.244.0.1 port [0-9]* \[preauth\]' | tail -30 || true
+  echo "--- sftp sidecar processes and chroot"; kubectl -n $ZP exec deploy/ngb-mock -c sftp -- sh -c 'ps; ls -la /home/mx /home/mx/outbound /home/mx/outbound/mx; grep -iE "chroot|subsystem|forcecommand" /etc/ssh/sshd_config' || true
   echo "--- MXTL settlement files"; lsql "SELECT name, status, reason FROM mx_settlement_file" || true
   echo "M6 k8s cases failed"; exit 1
 fi
