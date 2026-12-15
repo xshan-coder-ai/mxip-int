@@ -65,6 +65,23 @@ CH-40 §4.3 labelled corrections and four-eyes revalidation (T40-05, T40-24); CH
   script now mints approver tokens (`scripts/e2e/approval.sh`); oracle O16 (corrections) and O17 (approver tokens
   for every closure, write-off, operator reversal action, refund release, saga resolution, revalidation).
 
+**Verified: run 49462619045 (6fdb879), all 7 jobs green** (ledger incl. `CorrectionIT` 3, `ApprovalIT` 4, `BreakIT` 7, `ReversalIT` 7, `FeeSagaReconIT` 12; MI; contracts; Helm; compose e2e with A1, C1–C4 and oracle O1–O17 PASS over 71 transactions; k8s-e2e; images). The e2e job was re-run once for a Maven Central resolution flake.
+- A1 on revalidate: no token, foreign key, expired, other file, other action 401; wrong role 403; nothing recorded;
+  approver = operator 422; valid token → 422 still-quarantined (attempt recorded, approver from the token); replay 401.
+- C1 correction before its original → QUARANTINED; C2 original DONE, own revalidation 422, revalidation 201 (staged
+  once), again 409; P REPEAT (SETTLED), Q BREAK_CORRECTION → RECON_EXCEPTION, R WITHDRAWN_IN_CORRECTION →
+  RECON_EXCEPTION; C3 second correction → QUARANTINED; C4 both closed four-eyes with approver tokens (no token 401).
+- Every earlier case (saga refund release/resolve, reversal request/refusal/confirmation, break approve/reject/write-off)
+  passes with signed approver tokens; one-approver write-off is now 401 (second token missing).
+
+### Defects found in M8
+50. CorrectionIT used `10.000` IQD amounts; IQD accepts no decimals (CS-PAY profile), so accept refused them.
+51. A MISSING_IN_FILE break closed by people (NGB letter → COMPLETED) was re-flagged by the next regular file's second
+    pass (payment back in RECON_EXCEPTION with only a CLOSED break). The second pass now skips rows with a CLOSED
+    MISSING_IN_FILE break; oracle O12 now requires an **open** break for every RECON_EXCEPTION.
+52. Oracle O16 counted the four-eyes MANUAL_RESOLUTION of a correction break as "moved by a correction"; it now checks
+    settlement entries only.
+
 ### M8 limits
 - The operator is still asserted by the caller (only the approver is authenticated); an operator session token is
   the next step. Roles come from the IdP token; no role administration in MXTL.
