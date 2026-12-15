@@ -35,6 +35,7 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
         "mxtl.saga.timer-interval=1h",
         "mxtl.recon.interval=1h",
         "mxtl.redrive.quick-initial-ms=3600000",
+        "mxtl.redrive.quick-startup=false",
         "mxtl.redrive.trigger-stale=30s",
         "mxtl.dispatch.max-not-sent-retries=2",
         "mxtl.dispatch.max-in-flight=1",

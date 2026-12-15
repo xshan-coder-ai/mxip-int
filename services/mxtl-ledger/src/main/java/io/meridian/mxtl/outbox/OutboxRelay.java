@@ -126,6 +126,10 @@ public class OutboxRelay {
     }
 
     private static final long QUICK_LOCK = 0x4D58_0021L;
+    private final java.time.Instant started = java.time.Instant.now();
+
+    @org.springframework.beans.factory.annotation.Value("${mxtl.redrive.quick-startup:true}")
+    private boolean startupShortcut = true;
 
     /**
      * Quick re-drive (M21): replaces dispatch triggers lost while MXTL was down (MI acks a failed claim), first right
@@ -136,6 +140,10 @@ public class OutboxRelay {
     public void quickRedrive() {
         java.time.Duration stale = props.redrive().triggerStale();
         if (stale == null || stale.isZero() || !repo.tryXactLock(QUICK_LOCK)) return;
+        // Right after start, any trigger created before this process started may have been consumed (and dropped)
+        // while MXTL was down: treat triggers older than the uptime as stale, so recovery does not wait the full window.
+        java.time.Duration up = java.time.Duration.between(started, java.time.Instant.now());
+        if (startupShortcut && up.compareTo(stale) < 0) stale = up.isNegative() || up.isZero() ? java.time.Duration.ofSeconds(1) : up;
         int n = repo.redriveLostTriggers(stale, props.dispatch().maxNotSentRetries(), 500);
         if (n > 0) log.warn("re-triggered {} RECEIVED payments whose dispatch trigger was lost", n);
         int hooks = repo.redriveLostWebhooks(stale, 500);
