@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Nightly soak (M17; CH-57 nightly 1,000-run parity, D-CH52-1). Runs after run.sh on the live compose stack:
+#   1 payments  k6 through the gateway: PAYMENTS payments (accept 202 PENDING, byte-identical replay, key reuse 422,
+#               missing key 400, each converges to COMPLETED); accept p95 and throughput from k6 and the ledger
+#   2 fee sagas FEE_SAGAS fee quotes paid through the gateway, each REGISTERED with one RegisterFeePaid
+#   3 faults    FAULT_ROUNDS rounds of scripts/e2e/fault-cases.sh (A refused, B reply lost, C reply late, D business
+#               fault), each asserting one SubmitTransfer per e2e_id
+#   4 summary   soak-out/summary.json and summary.md: throughput, accept p95, UNKNOWN resolution times, states
+# The oracle (O1-O30) runs after this script in the workflow; its result is added to the summary there.
+#   PAYMENTS=1000 FEE_SAGAS=20 FAULT_ROUNDS=5 VUS=10 scripts/e2e/soak.sh
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+COMPOSE_DIR="$ROOT/deploy/compose"
+OUT="${SOAK_OUT:-$ROOT/soak-out}"
+PAYMENTS="${PAYMENTS:-1000}"
+FEE_SAGAS="${FEE_SAGAS:-$(( PAYMENTS / 50 > 0 ? PAYMENTS / 50 : 1 ))}"
+FAULT_ROUNDS="${FAULT_ROUNDS:-$(( PAYMENTS / 200 > 0 ? PAYMENTS / 200 : 1 ))}"
+VUS="${VUS:-10}"
+GW="https://localhost:8243"
+MXTL="http://localhost:8080"
+CPR="http://localhost:8091"
+RUN=$(date -u +%Y%m%d%H%M%S)
+PREFIX="SOAK-$RUN"
+mkdir -p "$OUT"; chmod 777 "$OUT"   # the k6 container (another uid) writes its summary here
+log() { printf '\n== %s\n' "$*"; }
+sql() { (cd "$COMPOSE_DIR" && docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -c "$1"); }
+fail() { echo "SOAK FAILED: $*" >&2; echo "{\"failed\": $(jq -Rn --arg m "$*" '$m')}" > "$OUT/failure.json"; exit 1; }
+token() {  # fresh partner token (the run's tokens live one hour)
+  local t; t=$(curl -sk -u "$(cat "$COMPOSE_DIR/.e2e/partner-client")" -d 'grant_type=client_credentials' \
+    https://localhost:9443/oauth2/token | jq -r .access_token)
+  [[ -n "$t" && "$t" != null ]] || fail "could not mint a partner token"
+  printf '%s' "$t" > "$COMPOSE_DIR/.e2e/partner-token"
+  TOKEN="$t"
+}
+START_TS=$(sql "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
+echo "soak $PREFIX: payments=$PAYMENTS fee_sagas=$FEE_SAGAS fault_rounds=$FAULT_ROUNDS vus=$VUS start=$START_TS"
+
+# ---------------------------------------------------------------------------------------------------- 1 payments
+log "1 payments: $PAYMENTS through the gateway (k6, $VUS VUs)"
+token
+T0=$(date +%s)
+docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" -v "$OUT:/out" grafana/k6:latest run /scripts/payments-smoke.js \
+  -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1 -e VUS="$VUS" -e ITERATIONS="$PAYMENTS" \
+  -e POLL_SECONDS=180 -e REF_PREFIX="$PREFIX" -e P99_MS=5000 -e ACCEPT_P95_MS=3000 \
+  --summary-export /out/k6-summary.json --quiet || fail "k6 payments run failed (see k6 output)"
+T1=$(date +%s)
+read -r N_ACC N_DONE FIRST_MS LAST_MS <<<"$(sql "
+  SELECT count(DISTINCT t.mx_txn_id), count(DISTINCT t.mx_txn_id) FILTER (WHERE t.state IN ('COMPLETED','SETTLED')),
+         (extract(epoch FROM min(t.created_at)) * 1000)::bigint,
+         (extract(epoch FROM max(j.recorded_at)) * 1000)::bigint
+    FROM mx_transaction t LEFT JOIN mx_journal j ON j.mx_txn_id = t.mx_txn_id AND j.to_state = 'COMPLETED'
+   WHERE t.op_payment_ref LIKE '$PREFIX-%'" | tr '|' ' ')"
+[[ "$N_ACC" == "$PAYMENTS" ]] || fail "$N_ACC of $PAYMENTS payments accepted"
+[[ "$N_DONE" == "$PAYMENTS" ]] || fail "$N_DONE of $PAYMENTS payments COMPLETED"
+echo "  $PAYMENTS accepted and COMPLETED in $((T1 - T0)) s"
+
+# ---------------------------------------------------------------------------------------------------- 2 fee sagas
+log "2 fee sagas: $FEE_SAGAS quoted, paid and REGISTERED"
+token
+S0=$(date +%s)
+SAGAS=()
+for i in $(seq 1 "$FEE_SAGAS"); do
+  P="PMT-$RUN-$i"
+  qs=$(curl -sk -o /tmp/soak.q -w '%{http_code}' "$GW/permits/v1/$P/fee" -H "Authorization: Bearer $TOKEN")
+  [[ "$qs" == 200 ]] || fail "quote $P: $qs $(head -c 300 /tmp/soak.q)"
+  body=$(jq -nc --arg a "$(jq -r .amount /tmp/soak.q)" --arg r "FEE-$P" --arg q "$(jq -r .quote_id /tmp/soak.q)" \
+    '{op_payment_ref:$r, amount:$a, currency:"IQD", creditor:{ngb_account:"NGB0012345678"}, purpose:"PERMIT_FEE", quote_id:$q}')
+  r=$(curl -sk -w '\n%{http_code}' -X POST "$GW/payments/v1/" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$body")
+  [[ "$(tail -1 <<<"$r")" == 202 ]] || fail "fee payment $P: $(tail -1 <<<"$r")"
+  SAGAS+=("$(head -1 <<<"$r" | jq -r .mx_txn_id)")
+done
+t=0
+until [[ "$(sql "SELECT count(*) FROM mx_saga WHERE state = 'REGISTERED' AND mx_txn_id IN ($(printf "'%s'," "${SAGAS[@]}" | sed 's/,$//'))")" == "$FEE_SAGAS" ]]; do
+  t=$((t+5)); (( t > 600 )) && fail "fee sagas not all REGISTERED: $(sql "SELECT string_agg(state || ':' || n, ' ') FROM (SELECT state, count(*) n FROM mx_saga WHERE mx_txn_id IN ($(printf "'%s'," "${SAGAS[@]}" | sed 's/,$//')) GROUP BY state) x")"
+  sleep 5
+done
+REG_CALLS=$(curl -s "$CPR/__admin/calls" | jq --arg p "PMT-$RUN-" '[.calls[] | select(.op == "QuoteFee" and ((.permit_id // "") | startswith($p)))] | length')
+[[ "$REG_CALLS" == "$FEE_SAGAS" ]] || fail "$REG_CALLS QuoteFee calls for $FEE_SAGAS quotes"
+S1=$(date +%s)
+echo "  $FEE_SAGAS sagas REGISTERED in $((S1 - S0)) s"
+
+# ---------------------------------------------------------------------------------------------------- 3 faults
+log "3 faults: $FAULT_ROUNDS rounds of cases A-D"
+F0=$(date +%s)
+for r in $(seq 1 "$FAULT_ROUNDS"); do
+  token
+  echo "--- round $r"
+  "$ROOT/scripts/e2e/fault-cases.sh" > "$OUT/fault-round-$r.log" 2>&1 || { tail -40 "$OUT/fault-round-$r.log"; fail "fault round $r"; }
+  grep -E '^== Case|after [0-9]+s' "$OUT/fault-round-$r.log" | tr '\n' ' ' | cut -c1-240; echo
+  sleep 2
+done
+F1=$(date +%s)
+
+# ---------------------------------------------------------------------------------------------------- 4 summary
+log "4 summary"
+UNK=$(sql "
+  WITH u AS (SELECT mx_txn_id, recorded_at t0 FROM mx_journal WHERE to_state = 'UNKNOWN' AND recorded_at >= TIMESTAMPTZ '$START_TS'),
+       r AS (SELECT u.t0, (SELECT min(j.recorded_at) FROM mx_journal j WHERE j.mx_txn_id = u.mx_txn_id
+                            AND j.from_state = 'UNKNOWN' AND j.recorded_at >= u.t0) t1 FROM u)
+  SELECT json_build_object('entered', count(*), 'resolved', count(t1),
+           'p50_s', round(CAST(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM t1 - t0)) AS numeric), 1),
+           'p95_s', round(CAST(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM t1 - t0)) AS numeric), 1),
+           'max_s', round(CAST(max(extract(epoch FROM t1 - t0)) AS numeric), 1)) FROM r")
+STATES=$(sql "SELECT coalesce(json_object_agg(state, n), '{}') FROM (SELECT state, count(*) n FROM mx_transaction
+              WHERE created_at >= TIMESTAMPTZ '$START_TS' GROUP BY state) x")
+K6="$OUT/k6-summary.json"
+jq -n --arg prefix "$PREFIX" --arg start "$START_TS" --argjson payments "$PAYMENTS" --argjson fee "$FEE_SAGAS" \
+  --argjson rounds "$FAULT_ROUNDS" --argjson vus "$VUS" --argjson k6dur "$((T1 - T0))" \
+  --argjson first "$FIRST_MS" --argjson last "$LAST_MS" --argjson sagadur "$((S1 - S0))" --argjson faultdur "$((F1 - F0))" \
+  --argjson unk "$UNK" --argjson states "$STATES" --slurpfile k6 "$K6" '
+  ($k6[0].metrics) as $m |
+  { run: $prefix, started: $start, payments: $payments, fee_sagas: $fee, fault_rounds: $rounds, vus: $vus,
+    accept_p95_ms: ($m["http_req_duration{name:accept}"]["p(95)"] // null | if . then (. * 10 | round / 10) else . end),
+    accept_avg_ms: ($m["http_req_duration{name:accept}"].avg // null | if . then (. * 10 | round / 10) else . end),
+    k6_checks_failed: ($m.checks.fails // null),
+    k6_duration_s: $k6dur,
+    accepted_per_s: (($payments / $k6dur) * 100 | round / 100),
+    completed_per_s: (($payments / ((($last - $first) / 1000) | if . < 1 then 1 else . end)) * 100 | round / 100),
+    fee_sagas_duration_s: $sagadur, fault_rounds_duration_s: $faultdur,
+    unknown_resolution: $unk, states_since_start: $states }' > "$OUT/summary.json"
+cat "$OUT/summary.json"
+echo
+echo "soak PASS (oracle follows)"

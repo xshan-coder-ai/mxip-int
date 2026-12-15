@@ -1,6 +1,8 @@
 // Smoke + idempotency invariants through the gateway (k6). Not a load test: see CH-52 for the
 // open-model load profile. Uses the NGB mock; every accepted request is a payment.
 //   k6 run tests/k6/payments-smoke.js -e BASE_URL=https://localhost:8243/payments/v1 -e TOKEN=...
+// Nightly soak (M17): -e VUS=10 -e ITERATIONS=1000 -e POLL_SECONDS=120 -e REF_PREFIX=SOAK-<run>; the accept call is
+// tagged name=accept so its p95 appears in the exported summary.
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { uuidv4 } from 'https://jslib.k6.io/k6-utils/1.4.0/index.js';
@@ -10,11 +12,12 @@ const tlsAuth = __ENV.CLIENT_CERT ? [{ cert: open(__ENV.CLIENT_CERT), key: open(
 
 export const options = {
   ...(tlsAuth ? { tlsAuth } : {}),
-  vus: 5,
-  iterations: 50,
+  vus: Number(__ENV.VUS || 5),
+  iterations: Number(__ENV.ITERATIONS || 50),
   thresholds: {
     checks: ['rate==1.0'],               // one broken invariant fails the run (D-CH52-1)
-    http_req_duration: ['p(99)<1500'],
+    http_req_duration: [`p(99)<${__ENV.P99_MS || 1500}`],
+    'http_req_duration{name:accept}': [`p(95)<${__ENV.ACCEPT_P95_MS || 1500}`],
   },
   insecureSkipTLSVerify: __ENV.INSECURE === '1',
 };
@@ -30,14 +33,14 @@ const headers = (key) => ({
 export default function () {
   const key = uuidv4();
   const body = JSON.stringify({
-    op_payment_ref: `K6-${__VU}-${__ITER}-${Date.now()}`,
+    op_payment_ref: `${__ENV.REF_PREFIX || 'K6'}-${__VU}-${__ITER}-${Date.now()}`,
     amount: '250000',
     currency: 'IQD',
     creditor: { ngb_account: 'NGB0012345678' },
     purpose: 'TRANSFER',
   });
 
-  const first = http.post(`${BASE}/`, body, { headers: headers(key) });
+  const first = http.post(`${BASE}/`, body, { headers: headers(key), tags: { name: 'accept' } });
   if (first.status !== 202 && __ITER === 0 && __VU === 1) {
     console.error(`first accept failed: HTTP ${first.status} ${String(first.body).slice(0, 400)}`);
   }
@@ -64,9 +67,9 @@ export default function () {
   // Outcome converges by GET (default NGB mock posts).
   const id = first.json('mx_txn_id');
   let status = 'PENDING';
-  for (let i = 0; i < 20 && status === 'PENDING'; i++) {
+  for (let i = 0; i < Number(__ENV.POLL_SECONDS || 20) && status === 'PENDING'; i++) {
     sleep(1);
-    const g = http.get(`${BASE}/${id}`, { headers: { Authorization: `Bearer ${__ENV.TOKEN}` } });
+    const g = http.get(`${BASE}/${id}`, { headers: { Authorization: `Bearer ${__ENV.TOKEN}` }, tags: { name: 'status' } });
     if (g.status !== 200 && i === 0 && __ITER === 0 && __VU === 1) {
       console.error(`first status read failed: HTTP ${g.status} ${String(g.body).slice(0, 400)}`);
     }

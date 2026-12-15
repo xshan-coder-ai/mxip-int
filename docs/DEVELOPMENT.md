@@ -59,3 +59,76 @@ the `tests/k8s/values-*.kind.yaml` overlays, the mxip chart, and the Z1 edge, th
 (params env `k8s`), creates the `orbitpay` partner (role `mx-partner`), and runs the probes, negative tests and
 k6. Needs docker, kind, kubectl, helm, apictl, jq, openssl, PyYAML, about 7 GB RAM, and the images from
 `docker compose build mxtl mi webhook-signer` plus `mxip/mxtl-migrations:dev`. Output and dev-only certs go to `.k8s-e2e/`.
+
+## Nightly soak (M17)
+
+`.github/workflows/nightly-soak.yml` runs nightly (21:17 UTC) and on `workflow_dispatch` (inputs `payments`,
+default 1000; `fee_sagas`, default payments/50; `fault_rounds`, default payments/200; `vus`, default 10). It starts
+the compose stack with `scripts/e2e/run.sh`, then `scripts/e2e/soak.sh`: the payments through the gateway with k6
+(`tests/k6/payments-smoke.js`, accept/replay/key-reuse/missing-key invariants, every payment COMPLETED), the fee
+sagas (quote, pay, REGISTERED, one QuoteFee each), and rounds of `fault-cases.sh` (A–D), minting a fresh partner
+token per phase. The oracle O1–O30 runs last. `scripts/e2e/soak_summary.py` writes the job summary and
+`soak-out/summary.md`; the `soak-summary` artifact (30 days) holds `summary.json`, the k6 summary, the oracle output
+and each fault round's log. Locally: `scripts/e2e/run.sh && PAYMENTS=200 scripts/e2e/soak.sh`.
+
+## Release checklist
+
+Work through it for every release to an environment beyond the lab; record the answers in the release ticket.
+
+**1. Build and provenance**
+- [ ] `ci` green on the release commit (all 7 jobs) and the last `nightly-soak` green on it or on a later commit
+      without code changes (oracle O1–O30 PASS, no failed k6 checks).
+- [ ] Images by digest, never by tag: `ghcr.io/<repo>/mxtl-ledger`, `ghcr.io/<repo>/mxtl-migrations`,
+      `ghcr.io/<repo>/mi` from the `images` job of that commit; cosign signatures verified
+      (`cosign verify --certificate-identity-regexp '.*/xshan-coder-ai/mxip-int/.*' --certificate-oidc-issuer
+      https://token.actions.githubusercontent.com <image>@<digest>`); SBOM and provenance attached; Trivy shows no
+      fixable HIGH/CRITICAL.
+- [ ] The webhook-signer image built and scanned the same way (compose builds it; pin its digest in the values).
+- [ ] Chart `deploy/helm/mxip` version and appVersion bumped (now 0.1.0 / 0.1.0); `helm lint` and the rendered
+      manifests pass kubeconform; image digests set in the environment's values file, not on the command line.
+- [ ] WSO2 images pinned to the subscription update level agreed for the release (MI 4.6.0, APIM 4.7.0; U27+ for
+      the File connector, Q-001); the CApp built from the same commit.
+
+**2. Database (Flyway, owner role, migrations Job before the app)**
+- [ ] Back up / snapshot the ledger database; note the restore point.
+- [ ] Apply in order, nothing skipped or edited: V1 ledger core, V2 app sequence grants, V3 webhook delivery, V4 fee
+      saga and reconciliation, V5 reversals and poll slot, V6 break workflow, V7 corrections and approvals, V8
+      operator identity and lost windows, V9 DR lost-window register, V10 DR site and runbook, V11 partner decimal
+      profiles and outbox order, V12 CPR windows and webhook ops, V13 CPR window changes and probe.
+- [ ] `flyway info` shows V1–V13 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
+- [ ] V11 seeds partner decimal profiles from current behaviour: review them for every onboarded partner.
+
+**3. Secrets (Vault, synced by ESO into each namespace; never in images, Git or values)**
+- [ ] `mxip/mxtl/app` (db_password, rabbit_password) and `mxip/mxtl/owner` (db_owner_password, migrations only).
+- [ ] `mxip/webhook-keys` (WEBHOOK_KEYS_<PARTNER>, newest first) for every partner with webhooks.
+- [ ] `mxip/mi` (rabbit_password, keystore_password, truststore_password, coord_db_password).
+- [ ] `mxip/cpr-wssec` (signing-key.pem PKCS#8, signing-cert.pem = the certificate CPR registered) and
+      `mi.cprWsSec.keySecret` set; without it every CPR call fails closed.
+- [ ] The approvals issuer public key (`approvals.publicKeySecret`, key issuer.pub.pem); without it every approval
+      is refused.
+- [ ] The NGB settlement SFTP key (`ngbSftp.keySecret`) and NGB's host key in `ngbSftp.knownHostsConfigMap`.
+- [ ] The CPR test permit (`MXTL_SAGA_CPRTESTPERMIT`) agreed with CPR (Q-065 (3)); empty means release at window end.
+- [ ] Gateway JWT signing certificate exported to MI's truststore; partner client certificates registered (listener
+      SSL-profile reload, F14).
+
+**4. Configuration that must not keep its lab value**
+- [ ] Recon tolerance, NGB holiday calendar (`MXTL_LOST_WINDOW_HOLIDAYS`), DR finality window, quote validity and resolution
+      bound, CPR drain margin (15 min), overrun grace (30 min), not-before minimum (60 s): production values, not the
+      compose overrides.
+- [ ] `deploy/k8s/network-policies` applied unchanged (default deny); only the documented egress values opened.
+- [ ] Alert rules (`deploy/observability/alerts.yml`) loaded; `CprWindowOverrun` and `SettlementPullPoolBusy` routed
+      to the on-call page.
+
+**5. Approvals still open (do not release past these without a decision)**
+- [ ] P-005: External Secrets Operator amends D-CH29-1 (secret delivery) — needs approval.
+- [ ] P-013: CPR WS-Security signed by the JDK XML Signature extension instead of Rampart `enableSec` — needs
+      confirmation.
+- [ ] Open partner/agency questions that gate features: Q-051 reversal mechanism, Q-058 SFTP and private link,
+      Q-065/Q-066 CPR (test permit, windows, inquiry), Q-001 File connector update level.
+
+**6. Release and verification**
+- [ ] Order: migrations Job → MXTL → MI CApp → APIM API revision (apictl, D-026 order for contract changes).
+- [ ] Smoke: a payment through the gateway reaches COMPLETED; a fee quote returns; `/actuator/health/readiness` up;
+      no `mx_cpr_window_overrun`, no DLQ growth.
+- [ ] Rollback plan written: previous image digests and chart version; migrations are forward-only, so a rollback
+      keeps the schema (each V is additive) and redeploys the previous app.

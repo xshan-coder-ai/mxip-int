@@ -1,0 +1,82 @@
+name: nightly-soak
+
+# M17: nightly 1,000-payment soak on the compose stack (CH-57 nightly parity, D-CH52-1): payments through the gateway,
+# fee sagas and fault rounds, then the payment-invariant oracle O1-O30. The summary (throughput, accept p95,
+# UNKNOWN resolution time, oracle result) goes to the job summary and the soak-summary artifact.
+on:
+  schedule:
+    - cron: "17 21 * * *"        # 02:17 Asia/Karachi, outside the busy CI hours
+  workflow_dispatch:
+    inputs:
+      payments: { description: "Payments through the gateway", default: "1000", required: true }
+      fee_sagas: { description: "Fee sagas (empty: payments / 50)", default: "", required: false }
+      fault_rounds: { description: "Rounds of fault cases A-D (empty: payments / 200)", default: "", required: false }
+      vus: { description: "k6 virtual users", default: "10", required: true }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Soak (compose + APIM; payments, fee sagas, faults; oracle O1-O30)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PAYMENTS: ${{ inputs.payments || '1000' }}
+      FEE_SAGAS: ${{ inputs.fee_sagas }}
+      FAULT_ROUNDS: ${{ inputs.fault_rounds }}
+      VUS: ${{ inputs.vus || '10' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - name: Build MI extension, CAR, JDBC driver
+        run: |
+          integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
+          (cd integration/mi-extensions && mvn -B -ntp -U package -DskipTests)
+          (cd integration/mi && mvn -B -ntp -U package)
+          mkdir -p integration/build/lib
+          mvn -B -ntp -U dependency:copy -Dartifact=org.postgresql:postgresql:42.7.8 -DoutputDirectory=integration/build/lib
+      - name: Build images
+        run: docker compose -f deploy/compose/docker-compose.yml build mxtl mi webhook-signer
+      - name: Tools (apictl 4.7.3, PyYAML, jq)
+        run: |
+          curl -sSL https://github.com/wso2/product-apim-tooling/releases/download/v4.7.3/apictl-4.7.3-linux-amd64.tar.gz | tar xz
+          echo "$PWD/apictl" >> "$GITHUB_PATH"
+          pip install --quiet pyyaml
+      - name: Stack up (run.sh baseline)
+        id: stack
+        run: scripts/e2e/run.sh
+      - name: Soak
+        id: soak
+        run: |
+          [[ -z "$FEE_SAGAS" ]] && unset FEE_SAGAS
+          [[ -z "$FAULT_ROUNDS" ]] && unset FAULT_ROUNDS
+          scripts/e2e/soak.sh
+      - name: Oracle O1-O30
+        id: oracle
+        if: always() && steps.stack.outcome == 'success'
+        run: |
+          set -o pipefail; mkdir -p soak-out
+          python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 \
+            --orbitpay http://localhost:8090 --cpr http://localhost:8091 \
+            --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 \
+            | tee soak-out/oracle.txt
+      - name: Summary
+        if: always()
+        run: |
+          mkdir -p soak-out
+          python3 scripts/e2e/soak_summary.py soak-out "${{ steps.soak.outcome }}" "${{ steps.oracle.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml logs --no-color --tail 400 > soak-out/stack-logs.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: soak-summary, path: soak-out/, retention-days: 30 }
+      - name: Tear down
+        if: always()
+        run: docker compose -f deploy/compose/docker-compose.yml down -v || true
