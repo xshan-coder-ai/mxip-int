@@ -57,6 +57,10 @@ mi:
     limits: { memory: 2Gi }
   ledgerBaseUrl: http://mxtl.mx-z3-core.svc:8080
   cprFeesUrl: https://cpr-fees.agency.internal:8443/cpr/fees      # through the agency tunnel (CH-46); placeholder
+  # CPR WS-Security (CH-41 §5.1, U-100): Secret with signing-key.pem (PKCS#8) and signing-cert.pem (the certificate CPR
+  # registered), mounted read-only. With global.externalSecrets an ExternalSecret syncs it from Vault (path below).
+  # Empty keySecret: no key, every CPR call fails closed (nothing is sent unsigned).
+  cprWsSec: { keySecret: "", externalSecret: { path: mxip/cpr-wssec } }
   # NGB settlement SFTP (CH-40 D-CH40-1): read-only account, key from the secret store, host key pinned via
   # knownHostsConfigMap (key known_hosts). Placeholders until Q-058.
   # pollSeconds: the settlement pull's cadence in this environment (MXTL poll slot; CH-40 §4.3: 300 s).

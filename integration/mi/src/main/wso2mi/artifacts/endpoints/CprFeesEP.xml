@@ -3,8 +3,8 @@
   Civic Permits Registry fee service, SOAP 1.1 through the agency tunnel (CH-43, CH-46). One address endpoint:
   no retries, no suspension, no failover (TBL-CH45-04 step 6: nothing after the call re-sends). Timeout 10 s
   (placeholder); a timeout after the request was written is ambiguous (CPR_UNKNOWN), never a refusal.
-  Production signs Body and Timestamp after transformation (enableSec + policy key, CH-41 §5.1; U-100);
-  the lab CPR mock takes unsigned messages.
+  Every request is signed (Body + Timestamp) by CprSignSeq right before the call (CH-41 §5.1; U-100); the lab CPR
+  mock verifies it against the certificate MX registered.
 -->
 <endpoint xmlns="http://ws.apache.org/ns/synapse" name="CprFeesEP">
   <address uri="$SYSTEM:CPR_FEES_URL" format="soap11">

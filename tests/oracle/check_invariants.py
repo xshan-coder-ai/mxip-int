@@ -66,6 +66,7 @@ Checks implemented here:
   O27 no fee quote recorded while CPR was closed (T43-04, M14)
   O28 held steps released only after an OK test-permit call completed after the window's end (TBL-CH45-10, M14)
   O29 no quote recorded with an announced CPR window inside its validity plus the resolution bound (CH-45 §3, M15)
+  O30 every CPR call MX made carried a valid WS-Security signature with MX's registered key (CH-41 §5.1, M16)
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -742,6 +743,19 @@ def load_cpr_calls(cpr: str):
         return json.load(r).get("calls", [])
 
 
+def check_cpr_signatures(cpr_calls):
+    """O30 (CH-41 §5.1, U-100; M16): every CPR call MX made carried a valid WS-Security signature with MX's
+    registered key over Timestamp and Body (the mock's verdict); the lab's own direct negative calls are excluded."""
+    breaks = []
+    for c in cpr_calls:
+        if c.get("lab_direct"):
+            continue
+        if c.get("signature_valid") is not True:
+            breaks.append(f"O30 CPR {c.get('op')} call for {c.get('business_ref') or c.get('permit_id')} without a valid "
+                          f"MX signature ({c.get('signature')})")
+    return breaks
+
+
 COMPENSATION_GROUNDS = {"CPR_DEFINITIVE_REFUSAL", "RESOLVED_WILL_NOT_REGISTER"}
 
 
@@ -757,7 +771,7 @@ def check_saga(txns, sagas, sjournal, cpr_calls):
             breaks.append(f"O11 {n} live refunds for payment {pay}")
     attempts = Counter(r["saga_id"] for r in sjournal if r["entry_type"] == "CPR_ATTEMPT_STARTED")
     calls = Counter(c.get("business_ref") for c in cpr_calls
-                    if c.get("op") in ("RegisterFeePaid", "RequestLateRegistration"))
+                    if c.get("op") in ("RegisterFeePaid", "RequestLateRegistration") and not c.get("lab_direct"))
     for ref, n in calls.items():
         if n > attempts.get(ref, 0):
             breaks.append(f"O11 {n} CPR registration calls for saga {ref} but {attempts.get(ref, 0)} attempt records")
@@ -967,7 +981,8 @@ def main() -> int:
               + check_profiles(txns, profiles, currencies) + check_outbox(outbox)
               + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal)
               + check_cpr_release(cpr_windows, cpr_probes, quotes, sjournal)
-              + check_quote_cutoff(cpr_windows, quotes, a.cpr_quote_bound_s * 1000))
+              + check_quote_cutoff(cpr_windows, quotes, a.cpr_quote_bound_s * 1000)
+              + check_cpr_signatures(cpr_calls))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

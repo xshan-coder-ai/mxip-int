@@ -9,6 +9,17 @@ spec:
   secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
   target: { name: mi-secrets }
   dataFrom: [ { extract: { key: {{ $v.externalSecret.path }} } } ]
+{{- if $v.cprWsSec.keySecret }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: { name: {{ $v.cprWsSec.keySecret }} }
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
+  target: { name: {{ $v.cprWsSec.keySecret }} }
+  dataFrom: [ { extract: { key: {{ $v.cprWsSec.externalSecret.path }} } } ]
+{{- end }}
 {{- end }}
 ---
 apiVersion: apps/v1
@@ -44,6 +55,10 @@ spec:
                 -Dngb.sftp.key=/home/wso2carbon/sftp-key/id_ed25519
                 -Dngb.sftp.poll.seconds={{ $v.ngbSftp.pollSeconds | default "300" }}
             - { name: CPR_FEES_URL, value: {{ $v.cprFeesUrl | quote }} }
+            {{- if $v.cprWsSec.keySecret }}
+            - { name: CPR_WSSEC_KEY_FILE, value: /home/wso2carbon/cpr-wssec/signing-key.pem }
+            - { name: CPR_WSSEC_CERT_FILE, value: /home/wso2carbon/cpr-wssec/signing-cert.pem }
+            {{- end }}
             - { name: NGB_COREBANK_URL, value: {{ $v.ngbCoreBankUrl | quote }} }
             - { name: NGB_COREBANK_INQUIRY_URL, value: {{ $v.ngbCoreBankInquiryUrl | quote }} }
             - { name: RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
@@ -76,6 +91,9 @@ spec:
             {{- with $v.ngbSftp.knownHostsConfigMap }}
             - { name: ngb-sftp-known-hosts, mountPath: /home/wso2carbon/.ssh, readOnly: true }
             {{- end }}
+            {{- with $v.cprWsSec.keySecret }}
+            - { name: cpr-wssec, mountPath: /home/wso2carbon/cpr-wssec, readOnly: true }
+            {{- end }}
           {{- include "mxip.containerSecurity" (dict "readOnly" false) | nindent 10 }}
       volumes:
         - name: gateway-jwt
@@ -95,6 +113,10 @@ spec:
         {{- with $v.ngbSftp.knownHostsConfigMap }}
         - name: ngb-sftp-known-hosts
           configMap: { name: {{ . }} }
+        {{- end }}
+        {{- with $v.cprWsSec.keySecret }}
+        - name: cpr-wssec
+          secret: { secretName: {{ . }}, items: [ { key: signing-key.pem, path: signing-key.pem }, { key: signing-cert.pem, path: signing-cert.pem } ] }
         {{- end }}
 ---
 apiVersion: v1

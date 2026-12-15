@@ -28,6 +28,7 @@ mi:
   # M5/M6 flows in kind: CPR mock on 8091 and NGB's settlement SFTP on 22 in mx-partners. The lab policy opens only
   # 8080 there, so MI reaches these two ONLY through the chart's mi.egress values (tested here, off by default).
   cprFeesUrl: http://cpr-mock.mx-partners.svc:8091/cpr/fees
+  cprWsSec: { keySecret: mi-cpr-wssec }   # dev-only key created per run by scripts/k8s-e2e/run.sh
   ngbSftp: { host: ngb-sftp.mx-partners.svc, port: "22", user: mx, dir: /outbound/mx,
              keySecret: mi-ngb-sftp-key, knownHostsConfigMap: mi-ngb-known-hosts, pollSeconds: "10" }
   egress:

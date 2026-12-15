@@ -118,6 +118,8 @@ jobs:
         run: scripts/e2e/webhook-ops-cases.sh
       - name: CPR window case K1-K3 (saga clock paused across a closed CPR window)
         run: scripts/e2e/cpr-window-cases.sh
+      - name: CPR WS-Security cases S1-S4 (signed requests, unsigned/changed refused, unregistered key -> CPR_UNKNOWN)
+        run: scripts/e2e/cpr-wssec-cases.sh
       - name: Saga cases F1-F5 (CPR mock) and reconciliation cases R1-R5 (SFTP settlement file)
         run: scripts/e2e/saga-recon-cases.sh
       - name: Reversal cases V1-V5 (four-eyes request, refusal, REV records over SFTP, never both)

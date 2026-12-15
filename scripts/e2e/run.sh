@@ -64,6 +64,12 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUT/approval
 chmod 644 "$OUT/approvals/issuer.pub.pem"   # dev-only, generated per run; production key comes from Vault via ESO
 
 log "2b. Dev-only SFTP keys for the settlement pull (CH-40 D-CH40-1): client key, pinned host key"
+# CPR WS-Security (CH-41 §5.1, U-100; M16): MX's signing key and the certificate CPR registered. Dev-only, generated
+# per run; production mounts them from Vault via ESO (mi.cprWsSec.keySecret).
+rm -rf "$OUT/cpr-wssec"; mkdir -p "$OUT/cpr-wssec"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=mx-cpr-signing-dev" \
+  -keyout "$OUT/cpr-wssec/signing-key.pem" -out "$OUT/cpr-wssec/signing-cert.pem" 2>/dev/null
+chmod 644 "$OUT/cpr-wssec/signing-key.pem"   # dev-only: MI runs as another uid
 rm -rf "$OUT/sftp" "$OUT/ssh"; mkdir -p "$OUT/sftp" "$OUT/ssh"
 ssh-keygen -q -t ed25519 -N '' -C mx-settlement-e2e -f "$OUT/sftp/id_ed25519"
 ssh-keygen -q -t ed25519 -N '' -C ngb-sftp-e2e -f "$OUT/sftp/ssh_host_ed25519_key"
@@ -81,6 +87,7 @@ wait_for() {  # name, command, timeout seconds
   done; echo "$1 ready (${t}s)"
 }
 wait_for mxtl "curl -sf http://localhost:8080/actuator/health/readiness" 300 mxtl
+wait_for cpr-mock "curl -sf http://localhost:8091/__admin/health" 180 cpr-mock   # installs its WS-Security libraries first
 # MI answers 401 from the backend-JWT handler once the CApp is deployed.
 wait_for mi "[ \"\$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8290/payments/v1/01ARZ3NDEKTSV4RRFFQ69G5FAV)\" = 401 ]" 300 mi
 wait_for apim "curl -skf $APIM/services/Version" 600 apim

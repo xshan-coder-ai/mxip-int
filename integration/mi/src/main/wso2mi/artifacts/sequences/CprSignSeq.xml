@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Step 5 of TBL-CH45-04: sign the CPR request after transformation (CH-41 §5.1, U-100) with the policy key
+  cprWsSecPolicy. The signer is a tested Java extension (io.meridian.mi.wssec, JDK XML Signature); without a key it
+  faults, so nothing reaches CPR unsigned. Nothing may change the envelope between this and the call.
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="CprSignSeq">
+  <class name="io.meridian.mi.wssec.WsSecuritySignMediator">
+    <property name="policyKey" value="cprWsSecPolicy"/>
+  </class>
+</sequence>

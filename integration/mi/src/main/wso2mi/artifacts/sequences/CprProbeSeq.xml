@@ -29,6 +29,7 @@
   <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
   <header name="Action" scope="default" value="urn:example:cpr:fees:v1:QuoteFee"/>
   <property name="messageType" value="text/xml" scope="axis2"/>
+  <sequence key="CprSignSeq"/>
   <call blocking="true"><endpoint key="CprFeesEP"/></call>
   <property name="probe_quote_ref" expression="//cpr:QuoteRef" xmlns:cpr="urn:example:cpr:fees:v1"/>
   <property name="probe_ok" value="false"/>

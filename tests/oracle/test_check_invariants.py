@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_cpr_release, check_quote_cutoff, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
+from check_invariants import (check, check_cpr_release, check_cpr_signatures, check_quote_cutoff, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -498,6 +498,17 @@ class M15OracleTest(unittest.TestCase):
         self.assertEqual([], check_quote_cutoff(w, [dict(q, created_ms=500)], bound_ms=60_000))  # window announced later
         self.assertEqual([], check_quote_cutoff([dict(w[0], cancel_ms=1_500)], [q], bound_ms=60_000))   # cancelled first
         self.assertEqual([], check_quote_cutoff(w, [dict(q, created_ms=250_000, expires_ms=300_000)], bound_ms=60_000))  # over
+
+
+class M16OracleTest(unittest.TestCase):
+    def test_every_cpr_call_signed_by_mx(self):
+        ok = {"op": "RegisterFeePaid", "business_ref": "S1", "signature": "valid", "signature_valid": True}
+        self.assertEqual([], check_cpr_signatures([ok]))
+        untrusted = dict(ok, signature="untrusted", signature_valid=True)      # CPR holds another key: MX still signed
+        self.assertEqual([], check_cpr_signatures([untrusted]))
+        self.assertTrue(any("O30" in x for x in check_cpr_signatures([dict(ok, signature="missing", signature_valid=False)])))
+        self.assertTrue(any("O30" in x for x in check_cpr_signatures([dict(ok, signature_valid=None)])))
+        self.assertEqual([], check_cpr_signatures([dict(ok, signature="invalid", signature_valid=False, lab_direct=True)]))
 
 
 if __name__ == "__main__":

@@ -60,6 +60,8 @@
       <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
       <header name="Action" scope="default" value="urn:example:cpr:fees:v1:QuoteFee"/>
       <property name="messageType" value="text/xml" scope="axis2"/>
+      <property name="fee_phase" value="CPR_SIGN"/>
+      <sequence key="CprSignSeq"/>
       <property name="fee_phase" value="CPR_QUOTE"/>
       <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
       <call blocking="true"><endpoint key="CprFeesEP"/></call>

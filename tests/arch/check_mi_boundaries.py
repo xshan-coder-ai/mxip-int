@@ -3,7 +3,8 @@
 
 Fails the build when an MI artifact:
   * touches a database (dblookup, dbreport, JDBC message stores, data services) - D-CH28-1
-  * contains a script mediator (logic belongs in MXTL or a tested Java extension)
+  * contains a script mediator (logic belongs in MXTL or a tested Java extension), or a class mediator other than
+    the allow-listed, unit-tested extensions in integration/mi-extensions
   * logs a payload ($body, full message) - D-CH29-3
   * hardcodes a secret-looking value
 Usage: check_mi_boundaries.py <artifacts-dir>
@@ -15,6 +16,8 @@ import xml.etree.ElementTree as ET
 
 NS = "{http://ws.apache.org/ns/synapse}"
 FORBIDDEN_ELEMENTS = {"dblookup", "dbreport", "script", "class"}
+# Class mediators allowed only from integration/mi-extensions, each with its own unit tests (M16: WS-Security signing).
+ALLOWED_CLASS_MEDIATORS = {"io.meridian.mi.wssec.WsSecuritySignMediator"}
 FORBIDDEN_TEXT = [
     (re.compile(r"jdbc:", re.I), "JDBC URL in an MI artifact"),
     (re.compile(r'level="full"'), "full-message log"),
@@ -32,7 +35,7 @@ def check(path: pathlib.Path) -> list[str]:
         return [f"{path}: not well-formed XML: {e}"]
     for el in root.iter():
         tag = el.tag.replace(NS, "")
-        if tag in FORBIDDEN_ELEMENTS:
+        if tag in FORBIDDEN_ELEMENTS and not (tag == "class" and el.get("name") in ALLOWED_CLASS_MEDIATORS):
             problems.append(f"{path}: forbidden mediator <{tag}>")
         if tag == "messageStore" and "jdbc" in (el.get("class") or "").lower():
             problems.append(f"{path}: JDBC message store")

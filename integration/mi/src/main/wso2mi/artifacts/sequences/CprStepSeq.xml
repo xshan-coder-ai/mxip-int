@@ -8,7 +8,8 @@
     6 CALL     one blocking call to one address endpoint; nothing after it re-sends (D-CH27-1)
     7 CLASSIFY mapped fields only (TBL-CH45-05); MXTL decides which refusal codes are listed (Q-069)
     8 RECORD   outcome fenced on step_version; then ack
-  Step 5 (signing after transformation) is production only (CH-41 §5.1; U-100).
+    5 SIGN     WS-Security over Timestamp and Body (CprSignSeq, CH-41 §5.1; U-100), before the attempt record, so a
+               missing key is a log line and a re-drive, never an ambiguous call
 -->
 <sequence xmlns="http://ws.apache.org/ns/synapse" name="CprStepSeq" onError="CprStepFaultSeq">
   <property name="saga_id" expression="json-eval($.saga_id)"/>
@@ -114,6 +115,9 @@
       <drop/>
     </on-fail>
   </validate>
+  <!-- 5 SIGN (before ATTEMPT: a signing fault sends nothing) -->
+  <property name="cpr_phase" value="SIGN"/>
+  <sequence key="CprSignSeq"/>
   <enrich>
     <source type="envelope" clone="true"/>
     <target type="property" property="cpr_request"/>

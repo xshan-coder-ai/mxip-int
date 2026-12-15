@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CPR WS-Security signing policy (CH-41 §5.1, U-100): Timestamp + Body, RSA-SHA256, exclusive C14N, SHA-256, X.509
+  BinarySecurityToken. The key and the certificate CPR registered are files mounted from the secret store (Vault via
+  ESO in Kubernetes; dev-only, generated per run in compose), named by environment variables, never in the image,
+  the CApp or Git (D-CH29-1). Applied by CprSignSeq right before each CPR call.
+-->
+<localEntry xmlns="http://ws.apache.org/ns/synapse" key="cprWsSecPolicy">
+  <mxsec:Policy xmlns:mxsec="urn:meridian:mx:wssec:v1">
+    <mxsec:KeyFileEnv>CPR_WSSEC_KEY_FILE</mxsec:KeyFileEnv>
+    <mxsec:CertFileEnv>CPR_WSSEC_CERT_FILE</mxsec:CertFileEnv>
+    <mxsec:TimestampTtlSeconds>300</mxsec:TimestampTtlSeconds>
+  </mxsec:Policy>
+</localEntry>

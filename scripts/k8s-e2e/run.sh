@@ -128,6 +128,12 @@ kubectl -n $ZP create secret generic orbitpay-webhook-key --from-literal=key="$W
 kubectl -n $Z2 create secret generic mi-secrets --from-literal=rabbit_password=dev-mi-pw --from-literal=keystore_password=wso2carbon \
   --from-literal=truststore_password=wso2carbon --from-literal=coord_db_password=unused --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z2 create configmap mi-toml --from-file=deployment.toml="$K8S/mi-deployment.toml" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+# CPR WS-Security (M16): dev-only signing key and certificate, per run (production: Vault via ESO).
+mkdir -p "$OUT/cpr-wssec"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=mx-cpr-signing-k8s" \
+  -keyout "$OUT/cpr-wssec/signing-key.pem" -out "$OUT/cpr-wssec/signing-cert.pem" 2>/dev/null
+kubectl -n $Z2 create secret generic mi-cpr-wssec --from-file=signing-key.pem="$OUT/cpr-wssec/signing-key.pem" \
+  --from-file=signing-cert.pem="$OUT/cpr-wssec/signing-cert.pem" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 # NGB settlement SFTP (M5/M6): dev-only client key for MI, NGB's host key pinned in MI's known_hosts.
 mkdir -p "$OUT/sftp"
 ssh-keygen -q -t ed25519 -N '' -C mx-settlement-k8s -f "$OUT/sftp/id_ed25519"
