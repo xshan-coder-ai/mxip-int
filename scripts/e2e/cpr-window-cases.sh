@@ -74,8 +74,8 @@ Q="PMT-$RUN-INWIN"
 QS=$(curl -sk -D /tmp/cw.hdr -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$Q/fee" -H "Authorization: Bearer $TOKEN")
 [[ "$QS" == 503 ]] || fail "quote inside the window returned $QS"
 jq -e '.type | endswith("cpr-window")' /tmp/cw.body >/dev/null || fail "problem type: $(cat /tmp/cw.body)"
-RA=$(grep -i '^retry-after:' /tmp/cw.hdr | tr -dc '0-9')
-[[ -n "$RA" ]] && (( RA > 60 )) || fail "Retry-After '$RA' (window ends in about 10 min)"
+RA=$(grep -i '^retry-after:' /tmp/cw.hdr | tr -dc '0-9' || true)
+[[ -n "$RA" ]] && (( RA > 60 )) || fail "Retry-After '$RA' (window ends in about 10 min); headers: $(tr -d '\r' < /tmp/cw.hdr | tr '\n' ' ')"
 [[ "$(quote_calls "$Q")" == 0 ]] || fail "CPR QuoteFee called inside the window"
 [[ "$(sql "SELECT count(*) FROM mx_quote WHERE permit_id = '$Q'")" == 0 ]] || fail "quote recorded inside the window"
 echo "  503 cpr-window, Retry-After ${RA} s, no QuoteFee, nothing recorded"

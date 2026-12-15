@@ -29,6 +29,8 @@
       <header name="X-MX-Client-Id" scope="transport" expression="$ctx:client_id"/>
 
       <!-- 1. reuse or refuse -->
+      <!-- MXTL's Retry-After (503 cpr-window) is readable only if the blocking sender copies response headers (F10) -->
+      <property name="BLOCKING_SENDER_PRESERVE_REQ_HEADERS" value="false"/>
       <property name="fee_phase" value="LIVE"/>
       <property name="uri.var.ledger_path" expression="fn:concat('/v1/quotes/live?permit_id=', $ctx:permit_id)"/>
       <!-- answers this flow handles itself; any other error status is a fault (CH-25 §5.1) -->
