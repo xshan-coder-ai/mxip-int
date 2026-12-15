@@ -7,8 +7,9 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Iterator;
 import org.apache.axiom.om.OMElement;
-import org.apache.axiom.om.OMXMLBuilderFactory;
+import org.apache.axiom.om.util.StAXUtils;
 import org.apache.axiom.soap.SOAPEnvelope;
+import org.apache.axiom.soap.impl.builder.StAXSOAPModelBuilder;
 import org.apache.synapse.MessageContext;
 import org.apache.synapse.SynapseException;
 import org.apache.synapse.mediators.AbstractMediator;
@@ -48,8 +49,9 @@ public class WsSecuritySignMediator extends AbstractMediator {
         try {
             WsSecuritySigner signer = signer(synCtx);
             String signed = signer.sign(synCtx.getEnvelope().toString());
-            SOAPEnvelope env = OMXMLBuilderFactory.createSOAPModelBuilder(
-                    new ByteArrayInputStream(signed.getBytes(StandardCharsets.UTF_8)), "UTF-8").getSOAPEnvelope();
+            // axiom 1.2.11 API (the MI 4.6.0 runtime): no OMXMLBuilderFactory
+            SOAPEnvelope env = new StAXSOAPModelBuilder(StAXUtils.createXMLStreamReader(
+                    new ByteArrayInputStream(signed.getBytes(StandardCharsets.UTF_8)), "UTF-8")).getSOAPEnvelope();
             env.build();
             synCtx.setEnvelope(env);
             synCtx.setProperty("wssec_signed", "true");
@@ -91,7 +93,7 @@ public class WsSecuritySignMediator extends AbstractMediator {
     private static String text(OMElement policy, String local) {
         for (Iterator<?> it = policy.getChildElements(); it.hasNext();) {
             OMElement e = (OMElement) it.next();
-            if (local.equals(e.getLocalName()) && NS.equals(e.getNamespaceURI())) return e.getText();
+            if (local.equals(e.getLocalName()) && NS.equals(e.getQName().getNamespaceURI())) return e.getText();
         }
         return null;
     }

@@ -92,3 +92,16 @@ Precision is per partner and currency in `mx_partner_currency_profile`, configur
 start; clients without a profile keep the currency default, and existing clients were migrated to explicit rows with
 the precision they already had, so no partner's behaviour changed on upgrade.
 
+### P-013 CPR WS-Security signed by a tested JDK XML Signature extension, not Rampart `enableSec` — Proposed (M16; **implementation of CH-41 §5.1**)
+- **Handbook:** MI signs Body and Timestamp after transformation with `enableSec` and a policy key (CH-41 §5.1, U-100).
+- **Here:** the same wire format (WS-Security 1.0 X.509 token profile: BinarySecurityToken, Timestamp, RSA-SHA256,
+  exclusive C14N, SHA-256 over Timestamp and Body) produced by `io.meridian.mi.wssec.WsSecuritySignMediator`, driven
+  by the policy local entry `cprWsSecPolicy` and called by `CprSignSeq` right before every CPR call. Key and
+  certificate are PEM files mounted from the secret store (Vault via ESO, `mi.cprWsSec.keySecret`).
+- **Why:** a Rampart policy carries keystore paths and passwords in the registry, its use on blocking calls is not
+  verified on MI 4.6, and it cannot be unit-tested outside MI; the extension is JDK-only, unit-tested (sign, verify,
+  tamper, fail closed) and verified end to end against an independent verifier (the CPR mock, lxml + cryptography).
+- **Cost:** a class mediator (the architecture lint now allow-lists exactly this one); WS-Security options beyond
+  signing (encryption, SAML) would need Rampart or more code.
+- **Needs confirmation** because CH-41 names `enableSec`; switching back changes only `CprSignSeq`.
+
