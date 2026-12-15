@@ -1,5 +1,6 @@
-# Per-environment overrides for `apictl import api --params` (PermitFeesAPI). k8s-e2e does not import this API
-# yet (M5 tests run in compose); mTLS certificates are placed by CI as for PaymentsAPI.
+# Per-environment overrides for `apictl import api --params` (PermitFeesAPI). k8s: the kind lab (k8s-e2e, M6), real
+# scope and partner mTLS; the client-certificate alias differs from PaymentsAPI's (APIM keeps aliases unique).
+# Certificates are placed per run (k8s-e2e) or by CI from Vault (prod), as for PaymentsAPI.
 environments:
 - name: e2e
   configs:
@@ -10,6 +11,24 @@ environments:
         url: http://mi:8290/permits/v1
     policies:
     - Unlimited
+    deploymentEnvironments:
+    - displayOnDevportal: true
+      deploymentEnvironment: Default
+- name: k8s
+  configs:
+    endpoints:
+      production:
+        url: https://mi.mx-z2-int.svc:8253/permits/v1
+      sandbox:
+        url: https://mi.mx-z2-int.svc:8253/permits/v1
+    policies:
+    - Gold
+    - Silver
+    mutualSslCerts:
+    - tierName: Gold
+      keyType: PRODUCTION
+      alias: orbit-pay-client-fees
+      path: orbit-pay-client.pem
     deploymentEnvironments:
     - displayOnDevportal: true
       deploymentEnvironment: Default

@@ -128,6 +128,15 @@ kubectl -n $ZP create secret generic orbitpay-webhook-key --from-literal=key="$W
 kubectl -n $Z2 create secret generic mi-secrets --from-literal=rabbit_password=dev-mi-pw --from-literal=keystore_password=wso2carbon \
   --from-literal=truststore_password=wso2carbon --from-literal=coord_db_password=unused --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $Z2 create configmap mi-toml --from-file=deployment.toml="$K8S/mi-deployment.toml" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+# NGB settlement SFTP (M5/M6): dev-only client key for MI, NGB's host key pinned in MI's known_hosts.
+mkdir -p "$OUT/sftp"
+ssh-keygen -q -t ed25519 -N '' -C mx-settlement-k8s -f "$OUT/sftp/id_ed25519"
+ssh-keygen -q -t ed25519 -N '' -C ngb-sftp-k8s -f "$OUT/sftp/ssh_host_ed25519_key"
+printf 'ngb-sftp.mx-partners.svc %s\n' "$(cut -d' ' -f1,2 "$OUT/sftp/ssh_host_ed25519_key.pub")" > "$OUT/sftp/known_hosts"
+kubectl -n $ZP create secret generic ngb-sftp-keys --from-file=id_ed25519.pub="$OUT/sftp/id_ed25519.pub" \
+  --from-file=ssh_host_ed25519_key="$OUT/sftp/ssh_host_ed25519_key" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $Z2 create secret generic mi-ngb-sftp-key --from-file=id_ed25519="$OUT/sftp/id_ed25519" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $Z2 create configmap mi-ngb-known-hosts --from-file=known_hosts="$OUT/sftp/known_hosts" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 
 # Edge server cert and the partner (Orbit Pay) client cert; the partner cert is self-signed and is its own CA.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=api.mx.example" -addext "subjectAltName=DNS:localhost,DNS:api.mx.example" \
@@ -159,10 +168,10 @@ kubectl -n $Z3 create configmap pg-apim-init --from-file=01-apim.sh="$OUT/01-api
 printf 'load_definitions = /etc/rabbitmq/definitions.json\nloopback_users = none\ndefault_vhost = mx\nlisteners.tcp.default = 5671\n' > "$OUT/rabbitmq.conf"
 kubectl -n $Z3 create configmap rabbitmq-conf --from-file=rabbitmq.conf="$OUT/rabbitmq.conf" \
   --from-file=definitions.json="$ROOT/deploy/compose/rabbitmq/definitions.json" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
-kubectl -n $ZP create configmap partner-mocks --from-file="$ROOT/mocks/ngb/ngb_mock.py" --from-file="$ROOT/mocks/orbitpay/orbitpay_mock.py" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n $ZP create configmap partner-mocks --from-file="$ROOT/mocks/ngb/ngb_mock.py" --from-file="$ROOT/mocks/orbitpay/orbitpay_mock.py" --from-file="$ROOT/mocks/cpr/cpr_mock.py" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl apply -f "$K8S/manifests/data.yaml" -f "$K8S/manifests/partners.yaml"
 kubectl -n $Z3 rollout status deploy/pg-ledger deploy/pg-apim deploy/rabbitmq --timeout=300s
-kubectl -n $ZP rollout status deploy/ngb-mock deploy/orbitpay-mock --timeout=180s
+kubectl -n $ZP rollout status deploy/ngb-mock deploy/orbitpay-mock deploy/cpr-mock --timeout=180s
 
 log "4. mxip chart: MXTL + signer (Z3), MI (Z2)"
 helm upgrade --install mxip-core "$ROOT/deploy/helm/mxip" -n $Z3 -f "$K8S/values-mxip.kind.yaml" \
@@ -273,6 +282,32 @@ jq -e '[.operations[] | select(.verb=="POST") | .scopes[]] == ["payments:write"]
   "$OUT/api-published.json" >/dev/null || { echo "resource scopes wrong:"; jq -c '[.operations[] | {verb, target, scopes}]' "$OUT/api-published.json"; exit 1; }
 echo "API $PUB_API_ID: securityScheme=$(jq -c .securityScheme "$OUT/api-published.json") scopes=$(jq -c '[.scopes[].scope.name]' "$OUT/api-published.json")"
 
+log "8b. Import the Permit Fees API (M6): scope permits:read -> mx-partner, mutualssl_mandatory, Gold cert"
+FWORK="$OUT/permit-fees-api"; cp -r "$ROOT/apim/permit-fees-api" "$FWORK"
+for kt in PRODUCTION SANDBOX; do mkdir -p "$FWORK/Client-certificates/$kt" && : > "$FWORK/Client-certificates/$kt/.keep"; done
+FPARAMS="$OUT/deploy-params-fees"; mkdir -p "$FPARAMS/certificates/PRODUCTION"
+cp "$OUT/certs/orbit-pay-client.pem" "$FPARAMS/certificates/PRODUCTION/orbit-pay-client.pem"
+python3 - "$ROOT/apim/permit-fees-api/Params/api_params.yaml" "$FPARAMS/params.yaml" <<'PY'
+import sys, yaml
+src, dst = sys.argv[1:3]
+d = yaml.safe_load(open(src))
+yaml.safe_dump({"environments": [e for e in d["environments"] if e["name"] == "k8s"]}, open(dst, "w"), sort_keys=False)
+PY
+apictl import api -f "$FWORK" -e k8s --params "$FPARAMS" --update --rotate-revision -k \
+  || apictl import api -f "$FWORK" -e k8s --params "$FPARAMS" -k
+for _ in $(seq 1 24); do
+  out=$(apictl change-status api -a Publish -n PermitFeesAPI -v v1 -e k8s -k 2>&1) && break
+  grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
+  sleep 5
+done
+echo "$out" | tail -2
+FEES_PUB_ID=$(curl -sk -H "Authorization: Bearer $PUB_TOKEN" "$PUB/apis?query=name:PermitFeesAPI" | jq -r '.list[0].id')
+curl -sk -H "Authorization: Bearer $PUB_TOKEN" "$PUB/apis/$FEES_PUB_ID" > "$OUT/fees-published.json"
+jq -e '(.securityScheme | index("mutualssl_mandatory")) and ([.scopes[].scope.name] == ["permits:read"])
+       and ([.operations[] | .scopes[]] == ["permits:read"])' "$OUT/fees-published.json" >/dev/null \
+  || { echo "PermitFeesAPI security wrong:"; jq -c '{securityScheme, scopes: [.scopes[].scope.name], ops: [.operations[] | {verb, target, scopes}]}' "$OUT/fees-published.json"; exit 1; }
+echo "API $FEES_PUB_ID: securityScheme=$(jq -c .securityScheme "$OUT/fees-published.json") scopes=$(jq -c '[.scopes[].scope.name]' "$OUT/fees-published.json")"
+
 log "9. Partner (orbitpay, role mx-partner): DevPortal app, Gold subscription, keys"
 P_TOKEN=$(utoken orbitpay "$PARTNER_PW" "apim:subscribe apim:app_manage apim:sub_manage apim:api_view")
 [[ -n "$P_TOKEN" && "$P_TOKEN" != null ]] || { echo "no partner DevPortal token" >&2; exit 1; }
@@ -282,6 +317,10 @@ API_ID=""; for _ in $(seq 1 30); do
 done; [[ -n "$API_ID" ]] || { echo "API not visible to the partner (RESTRICTED to mx-partner)" >&2; exit 1; }
 APP_ID=$(curl -sk "${PAUTH[@]}" -X POST "$DP/applications" -d '{"name":"orbit-pay","throttlingPolicy":"Unlimited","description":"Orbit Pay payments","tokenType":"JWT"}' | jq -r .applicationId)
 curl -skf "${PAUTH[@]}" -X POST "$DP/subscriptions" -d "{\"applicationId\":\"$APP_ID\",\"apiId\":\"$API_ID\",\"throttlingPolicy\":\"Gold\"}" >/dev/null
+FEES_ID=""; for _ in $(seq 1 30); do
+  FEES_ID=$(curl -sk "${PAUTH[@]}" "$DP/apis?query=name:PermitFeesAPI" | jq -r '.list[0].id // empty'); [[ -n "$FEES_ID" ]] && break; sleep 5
+done; [[ -n "$FEES_ID" ]] || { echo "PermitFeesAPI not visible to the partner" >&2; exit 1; }
+curl -skf "${PAUTH[@]}" -X POST "$DP/subscriptions" -d "{\"applicationId\":\"$APP_ID\",\"apiId\":\"$FEES_ID\",\"throttlingPolicy\":\"Gold\"}" >/dev/null
 KEYS=$(curl -sk "${PAUTH[@]}" -X POST "$DP/applications/$APP_ID/generate-keys" \
   -d '{"keyType":"PRODUCTION","keyManager":"Resident Key Manager","grantTypesToBeSupported":["client_credentials"],"callbackUrl":"","validityTime":3600}')
 CK=$(jq -r .consumerKey <<<"$KEYS"); CS=$(jq -r .consumerSecret <<<"$KEYS")
@@ -291,13 +330,13 @@ log "10. Tokens through the edge with the partner certificate (cnf-bound)"
 CERT=(--cert "$OUT/certs/orbit-pay-client.pem" --key "$OUT/certs/orbit-pay-client.key")
 ptoken() { curl -sk "${CERT[@]}" -u "$CK:$CS" -d grant_type=client_credentials ${1:+--data-urlencode "scope=$1"} "$EDGE/oauth2/token"; }
 claims() { python3 -c 'import sys,json,base64;p=sys.argv[1].split(".")[1];print(json.dumps(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))))' "$1"; }
-TOKEN=$(ptoken "payments:write payments:read" | jq -r .access_token)
+TOKEN=$(ptoken "payments:write payments:read permits:read" | jq -r .access_token)
 NOSCOPE=$(ptoken "" | jq -r .access_token)
 [[ -n "$TOKEN" && "$TOKEN" != null && -n "$NOSCOPE" && "$NOSCOPE" != null ]] || { echo "partner token failed: $(ptoken 'payments:write')" >&2; exit 1; }
 claims "$TOKEN" | tee "$OUT/token-claims.json" | jq '{scope, cnf, client_id: .client_id, sub}'
 THUMB=$(openssl x509 -in "$OUT/certs/orbit-pay-client.pem" -outform DER | openssl dgst -sha256 -binary | base64 | tr '+/' '-_' | tr -d '=')
-jq -e '.scope | split(" ") | (index("payments:write") and index("payments:read"))' "$OUT/token-claims.json" >/dev/null \
-  || { echo "token lacks payments scopes"; exit 1; }
+jq -e '.scope | split(" ") | (index("payments:write") and index("payments:read") and index("permits:read"))' "$OUT/token-claims.json" >/dev/null \
+  || { echo "token lacks payments/permits scopes"; exit 1; }
 jq -e --arg t "$THUMB" '.cnf["x5t#S256"] == $t' "$OUT/token-claims.json" >/dev/null \
   || { echo "token is NOT bound to the partner certificate (cnf.x5t#S256 != $THUMB)"; exit 1; }
 claims "$NOSCOPE" | jq -e '(.scope // "") | split(" ") | index("payments:write") | not' >/dev/null || { echo "unscoped token carries payments:write"; exit 1; }
@@ -413,5 +452,66 @@ for _ in $(seq 1 30); do
 done
 echo "verified webhook deliveries at the partner: ${N:-0}"
 (( ${N:-0} > 0 )) || { curl -s http://localhost:8090/__admin/webhooks | head -c 600; echo; exit 1; }
+
+log "15. M6: one fee saga and one reconciliation through the cluster (CPR mock, SFTP; chart egress values)"
+kubectl -n $ZP port-forward svc/cpr-mock 18091:8091 >"$OUT/pf-cpr.log" 2>&1 & PF_PIDS+=($!)
+kubectl -n $ZP port-forward svc/ngb-mock 18089:8080 >"$OUT/pf-ngb.log" 2>&1 & PF_PIDS+=($!)
+if ! (exec 3<>/dev/tcp/127.0.0.1/8443) 2>/dev/null; then
+  kubectl -n $Z1 port-forward svc/mx-edge 8443:8443 >"$OUT/pf-edge.log" 2>&1 & PF_PIDS+=($!)
+fi
+for _ in $(seq 1 30); do curl -s -o /dev/null http://localhost:18091/__admin/calls && curl -s -o /dev/null http://localhost:18089/__admin/requests && break; sleep 1; done
+kubectl get networkpolicy -n $Z2 mi-egress-cpr mi-egress-ngb-sftp -o name    # rendered from mi.egress (chart values)
+lsql() { kubectl -n $Z3 exec deploy/pg-ledger -- psql -U mxtl_owner -d mxtl -At -c "$1"; }
+M6=0
+PERMIT="PMT-K8S-$(date +%s)-OK"
+# K1: quote through the edge (partner cert + bound token with permits:read). The gateway loads the newly
+# registered certificate on its listener reload (60 s), as in step 11.
+for i in $(seq 1 24); do
+  QCODE=$(curl -sk -o "$OUT/quote.json" -w '%{http_code}' "${CERT[@]}" "$EDGE/permits/v1/$PERMIT/fee" -H "Authorization: Bearer $TOKEN" || true)
+  echo "K1 GET fee (attempt $i): HTTP $QCODE $(head -c 300 "$OUT/quote.json")"
+  [[ "$QCODE" == 200 ]] && break
+  grep -qE '"9009(00|01)"' "$OUT/quote.json" || break
+  sleep 10
+done
+QID=$(jq -r .quote_id "$OUT/quote.json" 2>/dev/null || true); QAMT=$(jq -r .amount "$OUT/quote.json" 2>/dev/null || true)
+[[ "$QCODE" == 200 && "$QID" =~ ^[0-9A-Z]{26}$ ]] || { echo "K1 quote failed"; M6=1; }
+if (( M6 == 0 )); then
+  FEE_BODY=$(jq -nc --arg a "$QAMT" --arg q "$QID" --arg r "FEE-$PERMIT" \
+    '{op_payment_ref:$r, amount:$a, currency:"IQD", creditor:{ngb_account:"NGB0012345678"}, purpose:"PERMIT_FEE", quote_id:$q}')
+  call 202 "K1 PERMIT_FEE payment with the quote" "${CERT[@]}" -X POST "$EDGE/payments/v1/" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -d "$FEE_BODY" || M6=1
+  FEE_ID=$(jq -r .mx_txn_id "$OUT/last.body" 2>/dev/null || true)
+fi
+if (( M6 == 0 )); then
+  for _ in $(seq 1 40); do
+    SAGA_STATE=$(lsql "SELECT state FROM mx_saga WHERE mx_txn_id = '$FEE_ID'")
+    [[ "$SAGA_STATE" == REGISTERED ]] && break; sleep 3
+  done
+  SAGA_ID=$(lsql "SELECT saga_id FROM mx_saga WHERE mx_txn_id = '$FEE_ID'")
+  CALLS=$(curl -s http://localhost:18091/__admin/calls | jq --arg s "$SAGA_ID" '[.calls[] | select(.op == "RegisterFeePaid" and .business_ref == $s)] | length')
+  printf '%-62s %s, %s CPR call(s) (expect REGISTERED, 1)\n' "K1 saga $SAGA_ID" "$SAGA_STATE" "$CALLS"
+  [[ "$SAGA_STATE" == REGISTERED && "$CALLS" == 1 ]] || M6=1
+fi
+# K2: NGB writes the settlement file; MI pulls it over SFTP (pinned host key, read-only) at the lab cadence.
+if (( M6 == 0 )); then
+  FILE=$(curl -sf -X POST http://localhost:18089/__admin/settlement-file -H 'Content-Type: application/json' -d '{"file_seq":1}' | jq -r .name)
+  for _ in $(seq 1 36); do
+    FSTATUS=$(lsql "SELECT status FROM mx_settlement_file WHERE name = '$FILE'")
+    [[ "$FSTATUS" == DONE ]] && break; sleep 5
+  done
+  FEE_STATE=$(lsql "SELECT state FROM mx_transaction WHERE mx_txn_id = '$FEE_ID'")
+  OUTCOMES=$(lsql "SELECT string_agg(coalesce(outcome,'NULL') || '=' || n, ' ') FROM (SELECT outcome, count(*) n FROM mx_settlement_record GROUP BY outcome) o")
+  printf '%-62s file %s, fee payment %s; records %s (expect DONE, SETTLED)\n' "K2 $FILE" "$FSTATUS" "$FEE_STATE" "$OUTCOMES"
+  [[ "$FSTATUS" == DONE && "$FEE_STATE" == SETTLED ]] || M6=1
+  call 200 "K2 partner GET of the settled fee payment" "${CERT[@]}" "$EDGE/payments/v1/$FEE_ID" -H "Authorization: Bearer $TOKEN" || M6=1
+  [[ "$(jq -r .status "$OUT/last.body")" == COMPLETED ]] || { echo "partner status of a SETTLED payment is not COMPLETED"; M6=1; }
+fi
+if (( M6 != 0 )); then
+  echo "--- MI (fee, CPR, settlement lines)"
+  kubectl -n $Z2 logs deploy/mi --tail=400 | grep -iE 'permit|cpr|settlement|sftp|known|host key|auth' | grep -v SftpClientFactory | tail -60 || true
+  echo "--- sftp sidecar"; kubectl -n $ZP logs deploy/ngb-mock -c sftp --tail=40 || true
+  echo "--- MXTL settlement files"; lsql "SELECT name, status, reason FROM mx_settlement_file" || true
+  echo "M6 k8s cases failed"; exit 1
+fi
 
 log "k8s-e2e PASSED"

@@ -25,3 +25,21 @@ mi:
   webhookMaxRetries: "3"
   deploymentTomlConfigMap: mi-toml
   listenerKeystoreSecret: mi-listener-tls
+  # M5/M6 flows in kind: CPR mock on 8091 and NGB's settlement SFTP on 22 in mx-partners. The lab policy opens only
+  # 8080 there, so MI reaches these two ONLY through the chart's mi.egress values (tested here, off by default).
+  cprFeesUrl: http://cpr-mock.mx-partners.svc:8091/cpr/fees
+  ngbSftp: { host: ngb-sftp.mx-partners.svc, port: "22", user: mx, dir: /outbound/mx,
+             keySecret: mi-ngb-sftp-key, knownHostsConfigMap: mi-ngb-known-hosts, pollSeconds: "10" }
+  egress:
+    ngbSftp:
+      enabled: true
+      port: 22
+      peers:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-partners } }
+          podSelector: { matchLabels: { app: ngb-mock } }
+    cpr:
+      enabled: true
+      port: 8091
+      peers:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-partners } }
+          podSelector: { matchLabels: { app: cpr-mock } }

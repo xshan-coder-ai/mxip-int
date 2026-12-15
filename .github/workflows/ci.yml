@@ -146,6 +146,7 @@ jobs:
           docker build -q -t mxip/mxtl-migrations:dev -f services/mxtl-ledger/Dockerfile.migrations services/mxtl-ledger
       - uses: azure/setup-helm@v4
       - uses: azure/setup-kubectl@v4
+        with: { version: v1.34.2 }      # pinned: an unresolved "latest" fell back to v1.15.0 (no --dry-run=client)
       - name: Tools (kind 0.30.0, apictl 4.7.3, PyYAML)
         run: |
           mkdir -p "$HOME/bin" && curl -sSfLo "$HOME/bin/kind" https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64
