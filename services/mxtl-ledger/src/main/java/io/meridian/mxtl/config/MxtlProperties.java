@@ -11,7 +11,12 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
 
     public record Idempotency(Duration retention, int cleanupBatch) {}
 
-    public record Outbox(String exchange, Duration pollInterval, int batchSize, Duration confirmTimeout) {}
+    /**
+     * @param batchConfirms publish a whole batch, then wait for all confirms (true, M12); false confirms each row before
+     *                      sending the next (pre-M12, kept for the relay throughput comparison)
+     */
+    public record Outbox(String exchange, Duration pollInterval, int batchSize, Duration confirmTimeout,
+                         boolean batchConfirms) {}
 
     public record Inquiry(Duration firstDelay, Duration backoffMax, Duration lease, Duration finalityWindow) {}
 

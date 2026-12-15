@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_recon,
+from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -411,6 +411,25 @@ class FailoverTest(unittest.TestCase):
         self.assertTrue(any("before DR_EPOCH" in x for x in check_failover([], [], [], [], rb)))
         rb2 = rb[:2] + [{"step": "EPOCH", "operator": "ops.a", "approver": "ops.a"}] + rb[2:]
         self.assertTrue(any("four-eyes" in x for x in check_failover([], [], [], [], rb2)))
+
+
+class ProfileOutboxTest(unittest.TestCase):
+    CUR = [{"code": "IQD", "max_accept_decimals": 0}, {"code": "USD", "max_accept_decimals": 2}]
+
+    def test_profile_or_default(self):
+        t = dict(TXN, client_id="partner-b", amount_text="10.500", currency="IQD")
+        prof = [{"client_id": "partner-b", "currency": "IQD", "max_accept_decimals": 3}]
+        self.assertEqual([], check_profiles([t], prof, self.CUR))
+        self.assertTrue(any("O23" in x for x in check_profiles([t], [], self.CUR)))           # default 0
+        self.assertEqual([], check_profiles([dict(t, state="REJECTED")], [], self.CUR))     # refused: fine
+
+    def test_outbox_lost_and_order(self):
+        rows = [{"id": 1, "aggregate_id": T, "routing_key": "payment.received", "published_us": 10},
+                {"id": 2, "aggregate_id": T, "routing_key": "payment.final", "published_us": 20}]
+        self.assertEqual([], check_outbox(rows))
+        self.assertTrue(any("never published" in x for x in check_outbox(rows + [dict(rows[1], id=3, published_us=None)])))
+        swapped = [dict(rows[0], published_us=30), rows[1]]
+        self.assertTrue(any("before earlier row" in x for x in check_outbox(swapped)))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M11; M1 baseline below)
+## Verification status (updated 2026-12-15, M12; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,31 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M12 Partner decimal profiles + outbox batch confirms (2026-12-15)
+
+D-CH35-1 (Gap 9) and Gap 8 (relay confirmed one message at a time); D-011/D-016/D-021 unchanged.
+- **Decimal profiles** (V11 `mx_partner_currency_profile`): the accept path and the fee quote use the partner's
+  places per currency, else `mx_currency.max_accept_decimals`; problem types unchanged (`too-many-decimals`,
+  `unsupported-currency`). A trigger keeps every profile within the currency's minor units. The migration seeds every
+  client the ledger has seen with the precision it had (`mx_seed_partner_profiles()`, idempotent). Configuration
+  (`mxtl.decimal-profiles.clients`, chart `mxtl.decimalProfiles` → ConfigMap file, compose `mxtl/decimal-profiles.yaml`)
+  is applied at start (source `config`); an invalid profile fails the start.
+- **Batch confirms** (`mxtl.outbox.batch-confirms`, default true): a poll sends the whole batch, then waits for all
+  confirms against one deadline; acked and routed rows are marked published, the rest are retried (at-least-once).
+  `lockUnpublished` now takes only the earliest unpublished row of each aggregate, so per-aggregate order holds across
+  batches, failures and competing relay replicas (index `mx_outbox_aggregate_unpublished`). The per-row mode remains
+  for comparison.
+- **Tests:** `DecimalProfileIT` (3), `OutboxBatchIT` (2); `scripts/e2e/profile-cases.sh` D1–D4;
+  `scripts/e2e/relay-bench.sh` + `tests/k6/relay-throughput.js` (same burst in both modes; publish lag and rows/s from
+  the outbox, every row published in both); oracle O23 (no accepted amount beyond the partner's precision) and O24 (no
+  outbox row lost, publish order per aggregate).
+
+### M12 limits
+- Profiles removed from configuration stay in the table until changed (explicit change); there is no profile API.
+- The lab settlement file is single-currency (IQD), so no USD payment is dispatched in compose; USD acceptance by
+  profile is covered by `DecimalProfileIT`.
+- The relay bench numbers are reported, not asserted (shared CI runners vary).
 
 ## M11 DR failover drill (2026-12-15)
 
@@ -499,8 +524,8 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
 6. DR (D-CH33-1/2/3).
 7. Payment-invariant oracle job (TBL-CH57-05).
-8. Outbox relay confirms one message at a time.
-9. Per-partner decimal profiles (D-CH35-1).
+8. ~~Outbox relay confirms one message at a time~~ batch confirms in M12.
+9. ~~Per-partner decimal profiles (D-CH35-1)~~ done in M12.
 
 ## Roadmap
 

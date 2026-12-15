@@ -32,8 +32,16 @@ public class LedgerRepository {
                 .query(Boolean.class).single());
     }
 
-    public Map<String, Integer> currencyDecimals() {
-        return jdbc.sql("SELECT code, max_accept_decimals FROM mx_currency")
+    /**
+     * Decimal places this partner may send per currency (D-CH35-1): its profile where it has one, else the currency's
+     * default. Currencies outside mx_currency are absent (unsupported-currency).
+     */
+    public Map<String, Integer> currencyDecimals(String clientId) {
+        return jdbc.sql("""
+                SELECT c.code, coalesce(p.max_accept_decimals, c.max_accept_decimals)
+                  FROM mx_currency c
+                  LEFT JOIN mx_partner_currency_profile p ON p.currency = c.code AND p.client_id = :c""")
+                .param("c", clientId)
                 .query((rs, i) -> Map.entry(rs.getString(1), rs.getInt(2)))
                 .list().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
@@ -304,8 +312,13 @@ public class LedgerRepository {
 
     public List<OutboxRow> lockUnpublished(int batch) {
         return jdbc.sql("""
-                SELECT id, routing_key, payload::text FROM mx_outbox
-                 WHERE published_at IS NULL ORDER BY id LIMIT :n FOR UPDATE SKIP LOCKED""")
+                SELECT o.id, o.routing_key, o.payload::text FROM mx_outbox o
+                 WHERE o.published_at IS NULL
+                   -- only the earliest unpublished row of each aggregate: per-aggregate order holds across batches,
+                   -- batch confirms and competing relay replicas (D-023, CH-08 §8C)
+                   AND NOT EXISTS (SELECT 1 FROM mx_outbox e
+                                    WHERE e.aggregate_id = o.aggregate_id AND e.id < o.id AND e.published_at IS NULL)
+                 ORDER BY o.id LIMIT :n FOR UPDATE SKIP LOCKED""")
                 .param("n", batch)
                 .query((rs, i) -> new OutboxRow(rs.getLong(1), rs.getString(2), rs.getString(3)))
                 .list();

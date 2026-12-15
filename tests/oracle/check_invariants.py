@@ -54,6 +54,10 @@ Checks implemented here:
       recreated row never adds a SubmitTransfer); partner webhook sequences never regress per payment in arrival
       order; DR_EPOCH, recreation and DR attempts raise claim_version to at least E; every runbook step four-eyes,
       resume only after the epoch
+  O23 partner decimal profiles (D-CH35-1, M12): no accepted (non-REJECTED) payment carries more decimal places than
+      its partner's profile allows (else the currency default)
+  O24 outbox (D-023, CH-08 §8C, M12): no row lost (every row published after the drain) and, per aggregate, rows are
+      published in id order
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -91,7 +95,8 @@ def psql_json(compose_dir: str, sql: str):
 def load_ledger(compose_dir: str):
     txns = psql_json(compose_dir, """
         SELECT coalesce(json_agg(t), '[]') FROM (
-          SELECT mx_txn_id, e2e_id, client_id, op_payment_ref, state, status_before_exception, purpose, refund_of
+          SELECT mx_txn_id, e2e_id, client_id, op_payment_ref, state, status_before_exception, purpose, refund_of,
+                 amount_text, currency
             FROM mx_transaction) t""")
     journal = psql_json(compose_dir, """
         SELECT coalesce(json_agg(j ORDER BY j.id), '[]') FROM (
@@ -321,6 +326,19 @@ def load_m8(compose_dir: str):
     return files, full, revals, uses
 
 
+def load_outbox(compose_dir: str, wait_s: int = 90):
+    """Outbox rows after waiting (bounded) for the relay to publish what is still pending."""
+    deadline = time.time() + wait_s
+    while True:
+        rows = psql_json(compose_dir, """
+            SELECT coalesce(json_agg(o), '[]') FROM (
+              SELECT id, aggregate_id, routing_key,
+                     (extract(epoch FROM published_at) * 1000000)::bigint AS published_us FROM mx_outbox) o""")
+        if all(r.get("published_us") is not None for r in rows) or time.time() > deadline:
+            return rows
+        time.sleep(3)
+
+
 def load_dr(compose_dir: str):
     entries = psql_json(compose_dir, """
         SELECT coalesce(json_agg(e ORDER BY e.entry_id), '[]') FROM (
@@ -528,6 +546,43 @@ def check_failover(txns, journal, calls, attempts, runbook):
     steps = [s["step"] for s in runbook]
     if "RESUME" in steps and "EPOCH" not in steps[:steps.index("RESUME")]:
         breaks.append("O22 dispatch resumed before DR_EPOCH")
+    return breaks
+
+
+def decimals(amount_text):
+    t = str(amount_text)
+    return len(t.split(".", 1)[1]) if "." in t else 0
+
+
+def check_profiles(txns, profiles, currencies):
+    breaks = []
+    default = {c["code"]: c["max_accept_decimals"] for c in currencies}
+    prof = {(p["client_id"], p["currency"]): p["max_accept_decimals"] for p in profiles}
+    for t in txns:
+        if t["state"] == "REJECTED" or t.get("amount_text") is None:
+            continue
+        allowed = prof.get((t["client_id"], t["currency"]), default.get(t["currency"]))
+        if allowed is None or decimals(t["amount_text"]) > allowed:
+            breaks.append(f"O23 {t['mx_txn_id']} accepted {t['amount_text']} {t['currency']} for {t['client_id']} "
+                          f"(profile allows {allowed} places)")
+    return breaks
+
+
+def check_outbox(rows):
+    breaks = []
+    by_agg = defaultdict(list)
+    for r in rows:
+        if r.get("published_us") is None:
+            breaks.append(f"O24 outbox row {r['id']} ({r['routing_key']} for {r['aggregate_id']}) never published")
+        by_agg[r["aggregate_id"]].append(r)
+    for agg, rs in by_agg.items():
+        last = None
+        for r in sorted(rs, key=lambda x: x["id"]):
+            if r.get("published_us") is None:
+                continue
+            if last is not None and r["published_us"] < last[1]:
+                breaks.append(f"O24 outbox row {r['id']} for {agg} published before earlier row {last[0]}")
+            last = (r["id"], r["published_us"])
     return breaks
 
 
@@ -771,6 +826,12 @@ def main() -> int:
     cpr_calls = load_cpr_calls(a.cpr)
     files, full_records, revals, uses = load_m8(a.compose_dir)
     dr_entries, dr_holds = load_dr(a.compose_dir)
+    profiles = psql_json(a.compose_dir, """
+        SELECT coalesce(json_agg(p), '[]') FROM (
+          SELECT client_id, currency, max_accept_decimals FROM mx_partner_currency_profile) p""")
+    currencies = psql_json(a.compose_dir, """
+        SELECT coalesce(json_agg(c), '[]') FROM (SELECT code, max_accept_decimals FROM mx_currency) c""")
+    outbox = load_outbox(a.compose_dir)
     runbook = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(r ORDER BY r.id), '[]') FROM (
           SELECT id, step, operator, approver FROM mx_dr_runbook) r""")
@@ -782,7 +843,8 @@ def main() -> int:
               + check_approvals(journal, sjournal, brks, revals, uses, bevents)
               + check_lost_windows(files, brks, holidays=holidays)
               + check_dr(dr_entries, dr_holds, full_records, uses, a.dr_finality_hours * 3_600_000)
-              + check_failover(txns, journal, calls, attempts, runbook))
+              + check_failover(txns, journal, calls, attempts, runbook)
+              + check_profiles(txns, profiles, currencies) + check_outbox(outbox))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

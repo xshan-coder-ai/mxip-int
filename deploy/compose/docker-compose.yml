@@ -83,6 +83,9 @@ services:
       MXTL_RECON_INTERVAL: 10s
       MXTL_RECON_DEBIT_ACCOUNT: OPSETTLE01     # the NGB mock's settlement debit account
       MXTL_RECON_REVERSAL_MECHANISM: file      # lab: the NGB mock confirms reversals with REV records (Q-051 open)
+      SPRING_CONFIG_ADDITIONAL_LOCATION: optional:file:/config/decimal-profiles.yaml   # M12 lab profiles
+    volumes:
+      - ./mxtl/decimal-profiles.yaml:/config/decimal-profiles.yaml:ro
     healthcheck:
       # No curl/wget assumed in the JRE image: plain bash TCP.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '\"UP\"' <&3"]

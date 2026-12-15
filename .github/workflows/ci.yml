@@ -106,6 +106,10 @@ jobs:
         run: scripts/e2e/fault-cases.sh
       - name: Webhook cases W1-W4 (signed delivery, 503 retry, receiver down)
         run: scripts/e2e/webhook-cases.sh
+      - name: Partner decimal profile cases D1-D4 (D-CH35-1)
+        run: scripts/e2e/profile-cases.sh
+      - name: Outbox relay throughput, batch vs per-row confirms (k6)
+        run: scripts/e2e/relay-bench.sh
       - name: Saga cases F1-F5 (CPR mock) and reconciliation cases R1-R5 (SFTP settlement file)
         run: scripts/e2e/saga-recon-cases.sh
       - name: Reversal cases V1-V5 (four-eyes request, refusal, REV records over SFTP, never both)
@@ -118,12 +122,12 @@ jobs:
         run: scripts/e2e/lost-window-cases.sh
       - name: DR lost-window register cases G1-G4 (Orbit Pay list, MATCHED/CANDIDATE/ESCALATED, four-eyes Present/Absent, holds)
         run: scripts/e2e/dr-cases.sh
-      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows + holidays, O19 DR register, O20-O22)
+      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows + holidays, O19 DR register, O20-O22, O23 profiles, O24 outbox)
         if: always() && steps.e2e.outcome != 'skipped'
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24
       - name: DR failover drill S0-S6 (DC2 replica, cut, fence DC1, promote, DR_EPOCH, full mode, list, recreate, resume)
         run: scripts/e2e/dr-drill.sh
-      - name: Oracle on DC2 after the failover (O1-O19 plus O20 sent once, O21 webhook sequences, O22 runbook)
+      - name: Oracle on DC2 after the failover (O1-O24 incl. O20 sent once, O21 webhook sequences, O22 runbook, O24 outbox)
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --pg-service postgres-dc2 --pg-compose="-f docker-compose.yml -f .e2e/docker-compose.e2e.yml --profile dr" --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24
       - name: Stack logs on failure
         if: failure()

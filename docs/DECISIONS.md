@@ -81,3 +81,14 @@ your approval, so M10 recorded holds and ended them four-eyes without enforcing 
 - Webhook sequences (CH-27) gain a floor E after DR_EPOCH, and the outbox identity moves past E, so event IDs and
   sequences never collide with or regress below DC1's.
 
+### P-011 Batch publisher confirms, one row per aggregate per poll — Final (M12; D-021/D-023 unchanged)
+The relay sends a whole batch and then awaits every confirm, instead of one round trip per row. To keep the outbox's
+per-aggregate order without the old "stop at the first failure", a poll takes only the earliest unpublished row of
+each aggregate; a nacked, returned or late row stays unpublished and blocks only its own aggregate. Delivery stays
+at-least-once; consumers keep deduplicating by message id and the claim fence.
+
+### P-012 Partner decimal profiles in the ledger, seeded from the defaults — Final (M12; D-CH35-1)
+Precision is per partner and currency in `mx_partner_currency_profile`, configured per environment and applied at
+start; clients without a profile keep the currency default, and existing clients were migrated to explicit rows with
+the precision they already had, so no partner's behaviour changed on upgrade.
+

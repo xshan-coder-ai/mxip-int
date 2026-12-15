@@ -84,7 +84,7 @@ public class SagaService {
         // a CPR fee with more significant decimals than that cannot be paid and is not recorded.
         BigDecimal payable = new BigDecimal(amount).stripTrailingZeros();
         if (payable.scale() < 0) payable = payable.setScale(0);
-        if (payable.scale() > sagas.maxAcceptDecimals(currency)) {
+        if (payable.scale() > sagas.maxAcceptDecimals(clientId, currency)) {
             return new QuoteResult(422, "validation", "fee is not payable at the partner precision for " + currency, null);
         }
         String payableText = payable.toPlainString();

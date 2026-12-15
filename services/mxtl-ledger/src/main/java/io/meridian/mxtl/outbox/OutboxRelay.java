@@ -19,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Outbox relay: the only publisher of payment.* events (CH-08 §8C, D-023). A row is marked
- * published only after the broker confirms it and did not return it as unroutable (mandatory).
+ * published only after the broker confirms it and did not return it as unroutable (mandatory). Confirms are awaited
+ * per batch (M12) or, with {@code mxtl.outbox.batch-confirms=false}, one row at a time.
  * Delivery is at-least-once; consumers dedupe through the ledger's claim fence.
  */
 @Component
@@ -42,6 +43,10 @@ public class OutboxRelay {
     public void relay() {
         List<LedgerRepository.OutboxRow> rows = repo.lockUnpublished(props.outbox().batchSize());
         if (rows.isEmpty()) return;
+        if (props.outbox().batchConfirms()) {
+            repo.markPublished(publishBatch(rows));
+            return;
+        }
         List<Long> confirmed = new ArrayList<>(rows.size());
         for (LedgerRepository.OutboxRow row : rows) {
             Message msg = MessageBuilder.withBody(row.payload().getBytes(StandardCharsets.UTF_8))
@@ -70,6 +75,54 @@ public class OutboxRelay {
             }
         }
         repo.markPublished(confirmed);
+    }
+
+    /**
+     * Batch confirms (M12): every row of the batch is sent, then all confirms are awaited against one deadline. Each
+     * row is the earliest unpublished row of its aggregate (lockUnpublished), so rows are independent: an acked and
+     * routed row is marked published, a nacked, returned or late one stays unpublished and is sent again next poll
+     * (at-least-once; consumers dedupe by message id and the claim fence, D-021), and no later row of its aggregate
+     * can overtake it.
+     */
+    List<Long> publishBatch(List<LedgerRepository.OutboxRow> rows) {
+        record Sent(long id, CorrelationData cd) {}
+        List<Sent> sent = new ArrayList<>(rows.size());
+        for (LedgerRepository.OutboxRow row : rows) {
+            CorrelationData cd = new CorrelationData(Long.toString(row.id()));
+            try {
+                rabbit.send(props.outbox().exchange(), row.routingKey(), message(row), cd);
+                sent.add(new Sent(row.id(), cd));
+            } catch (RuntimeException e) {
+                log.warn("outbox row {} not sent: {}", row.id(), e.toString());
+            }
+        }
+        long deadline = System.nanoTime() + props.outbox().confirmTimeout().toNanos();
+        List<Long> confirmed = new ArrayList<>(sent.size());
+        for (Sent s : sent) {
+            try {
+                long left = Math.max(1, deadline - System.nanoTime());
+                CorrelationData.Confirm confirm = s.cd().getFuture().get(left, TimeUnit.NANOSECONDS);
+                if (confirm.ack() && s.cd().getReturned() == null) {
+                    confirmed.add(s.id());
+                } else {
+                    log.warn("outbox row {} not confirmed (ack={}, returned={})", s.id(), confirm.ack(), s.cd().getReturned() != null);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                log.warn("outbox row {} confirm timeout/failure: {}", s.id(), e.toString());
+            }
+        }
+        return confirmed;
+    }
+
+    private static Message message(LedgerRepository.OutboxRow row) {
+        return MessageBuilder.withBody(row.payload().getBytes(StandardCharsets.UTF_8))
+                .setContentType("application/json")
+                .setMessageId("outbox-" + row.id())
+                .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
+                .build();
     }
 
     /** Re-drive (D-021) and idempotency expiry; one replica at a time via an advisory lock. */

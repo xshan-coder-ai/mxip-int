@@ -52,7 +52,7 @@ public class AcceptService {
         short fpVersion = Fingerprint.versionFor(req);
         byte[] fp = Fingerprint.of(API, req);
         String mxTxnId = Ulid.next();
-        Optional<MoneyRules.Violation> violation = MoneyRules.check(req.amount(), req.currency(), repo.currencyDecimals());
+        Optional<MoneyRules.Violation> violation = MoneyRules.check(req.amount(), req.currency(), repo.currencyDecimals(clientId));
         // Quote Q checks (D-026, TBL-CH45-03); locks the quote's saga so a concurrent accept waits, then fails.
         Optional<String[]> quoteViolation = violation.isPresent() ? Optional.empty() : sagas.checkAccept(clientId, req);
 

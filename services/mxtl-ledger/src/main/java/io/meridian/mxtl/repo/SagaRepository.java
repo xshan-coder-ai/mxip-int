@@ -89,9 +89,12 @@ public class SagaRepository {
                 .update();
     }
 
-    /** Decimal places a partner may send for the currency (D-CH35-1 profile; -1 if unknown). */
-    public int maxAcceptDecimals(String currency) {
-        return jdbc.sql("SELECT max_accept_decimals FROM mx_currency WHERE code = :c").param("c", currency)
+    /** Decimal places this partner may send for the currency (D-CH35-1 profile, else the default; -1 if unknown). */
+    public int maxAcceptDecimals(String clientId, String currency) {
+        return jdbc.sql("""
+                SELECT coalesce(p.max_accept_decimals, c.max_accept_decimals) FROM mx_currency c
+                  LEFT JOIN mx_partner_currency_profile p ON p.currency = c.code AND p.client_id = :cl
+                 WHERE c.code = :c""").param("c", currency).param("cl", clientId)
                 .query(Integer.class).optional().orElse(-1);
     }
 

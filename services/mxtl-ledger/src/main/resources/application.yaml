@@ -42,6 +42,7 @@ mxtl:
     poll-interval: 200ms
     batch-size: 100
     confirm-timeout: 5s
+    batch-confirms: ${MXTL_OUTBOX_BATCHCONFIRMS:true}   # M12; false = confirm each row before the next
   inquiry:
     first-delay: 30s
     backoff-max: 5m

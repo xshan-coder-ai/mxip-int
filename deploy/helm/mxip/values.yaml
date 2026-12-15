@@ -33,6 +33,10 @@ mxtl:
   # Approver identity (CH-47 TM47-03/04, G-02): name of the ESO-synced Secret holding the operations IdP's public key
   # (key issuer.pub.pem). Empty: every approval is refused (503, fail closed).
   approvals: { issuer: mx-ops-idp, publicKeySecret: "" }
+  # Per-partner currency precision (D-CH35-1): client_id -> currency -> decimal places it may send (<= the currency's
+  # minor units). A client without a profile gets mx_currency's default; existing clients were migrated to it (V11).
+  decimalProfiles: {}
+  #   orbit-pay: { IQD: 0, USD: 2 }
 
 webhookSigner:
   enabled: false                 # install in Z3 with mxtl

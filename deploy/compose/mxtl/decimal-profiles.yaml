@@ -1,0 +1,7 @@
+# Lab partner decimal profiles (D-CH35-1, M12): two internal test clients used by scripts/e2e/profile-cases.sh.
+# The gateway partner has no profile here and keeps the currency defaults (IQD 0, USD 2).
+mxtl:
+  decimal-profiles:
+    clients:
+      "[partner-b]": { IQD: 3, USD: 2 }       # sends fils
+      "[partner-c]": { USD: 0 }               # whole dollars only

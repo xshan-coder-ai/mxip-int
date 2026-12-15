@@ -93,7 +93,8 @@ spec:
             {{- end }}
             {{- end }}
             # Partner webhook registry as a file: env-var map keys would lose the dashes in client ids.
-            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "optional:file:/config/webhook-targets.yaml" }
+            # Per-partner decimal profiles (D-CH35-1, M12) ride in the same ConfigMap as a second file.
+            - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "optional:file:/config/webhook-targets.yaml,optional:file:/config/decimal-profiles.yaml" }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5 }
           livenessProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, failureThreshold: 6 }
           startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 5, failureThreshold: 36 }
@@ -124,6 +125,16 @@ data:
         targets:
           {{- range $client, $url := $v.webhookTargets }}
           "[{{ $client }}]": {{ $url | quote }}
+          {{- end }}
+  decimal-profiles.yaml: |
+    mxtl:
+      decimal-profiles:
+        clients:
+          {{- range $client, $profile := ($v.decimalProfiles | default dict) }}
+          "[{{ $client }}]":
+            {{- range $currency, $places := $profile }}
+            {{ $currency }}: {{ $places | int }}
+            {{- end }}
           {{- end }}
 ---
 apiVersion: v1
