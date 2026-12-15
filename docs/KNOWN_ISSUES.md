@@ -63,6 +63,20 @@ CH-33 FIG-CH33-02 (stages A–C), D-CH33-1/2/3; CH-36 TBL-CH36-09; CH-40 TBL-CH4
   DC1 made in the lost window.
 - **Tests:** `DrRunbookIT` (1); oracle unit tests for O20–O22.
 
+**Verified: run 49483761149 (761ad7c), all 7 jobs green** after one re-run (attempt 1: compose job hit a Maven Central download failure and kind's RabbitMQ an `.erlang.cookie` permission error; neither touched M11 code). Ledger incl. `DrRunbookIT` 1, `DrRegisterIT`, `LostWindowIT`, `ApprovalIT` 5, `CorrectionIT` 3, `BreakIT` 7, `ReversalIT` 7, `FeeSagaReconIT` 12; compose e2e with every case script, the oracle on DC1, the drill S0–S6 and the oracle on DC2 (O1–O22) both PASS; k8s-e2e; images.
+- S0 replica in recovery, streaming, caught up. S1 PH SUBMITTING on DC2 when the link was cut; DC1 posted it 9 s later.
+  S2 PL1, PL2 posted and webhooked (sequence 1) by DC1 only. S3 DC1 fenced, DC2 promoted, MXTL on DC2 with the hold.
+- S4 declare without tokens 401; declare, DR_EPOCH (floor 1000000), full mode 200; PH DR attempt → UNKNOWN →
+  COMPLETED by inquiry with one SubmitTransfer; PN0 accepted under the hold stayed RECEIVED.
+- S5 list 201 (PH IN_LEDGER); partner retries of PL1's reference and key → 409 dr-hold; NGB's file → PH SETTLED,
+  PL1/PL2 MATCHED; Present ×2; recreate PH's entry 409, PL1 and PL2 200 → SETTLED; PL1's DC2 webhook ≥ 1000000.
+- S6 resume of another declaration 409; resume 200; PN0 re-driven and COMPLETED; PN1 COMPLETED on DC2; every drill
+  payment posted exactly once. Runbook: HOLD_ON_START > DECLARE > EPOCH > FULL_MODE > RECREATE > RECREATE > RESUME.
+
+### Defects found in M11
+55. `@Transactional` ended up on the new `DR_HOLD` constant instead of `accept()` (compile error caught by CI);
+    moved back, so the accept path keeps its single transaction (D-015 unchanged).
+
 ### M11 limits
 - One broker, MI, APIM and NGB/partner mock serve both sites; a real DC2 has its own (CH-31) and the fence is the
   ISP/NGB/CPR block on authenticated request (Q-044, Q-046), not a container stop.
