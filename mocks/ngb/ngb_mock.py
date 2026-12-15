@@ -4,6 +4,8 @@
 Behaviour by the last digits of the Amount in SubmitTransfer:
     ...999  documented business fault ngb:InsufficientFunds (no posting)
     ...777  posts, then replies after LATE_REPLY_SECONDS (past MI's read timeout: Case C)
+    ...666  lost before booking: no posting, replies 503 only after LATE_REPLY_SECONDS (MI times out: UNKNOWN; every
+            inquiry answers NOT_FOUND, so the payment is FAILED once the finality window has passed; M18)
     other   posts and replies at once
 GetTransferStatus answers from the mock's own ledger: POSTED with the original NgbRef if that
 e2e_id was posted, otherwise NOT_FOUND. A second SubmitTransfer for an already-posted e2e_id is
@@ -67,6 +69,10 @@ def handle_soap(body):
                      '<soap:Value>ngb:InsufficientFunds</soap:Value></soap:Subcode></soap:Code>'
                      '<soap:Reason><soap:Text xml:lang="en">Insufficient funds</soap:Text></soap:Reason></soap:Fault>')
             return 500, ENV.format(fault), 0
+        if amount.endswith("666"):
+            fault = ('<soap:Fault><soap:Code><soap:Value>soap:Receiver</soap:Value></soap:Code>'
+                     '<soap:Reason><soap:Text xml:lang="en">Service unavailable</soap:Text></soap:Reason></soap:Fault>')
+            return 503, ENV.format(fault), LATE_REPLY_SECONDS
         with _lock:
             ref = _postings.setdefault(e2e, "NGB-" + uuid.uuid4().hex[:12].upper())
             if e2e not in _details:

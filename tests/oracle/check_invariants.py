@@ -67,6 +67,7 @@ Checks implemented here:
   O28 held steps released only after an OK test-permit call completed after the window's end (TBL-CH45-10, M14)
   O29 no quote recorded with an announced CPR window inside its validity plus the resolution bound (CH-45 §3, M15)
   O30 every CPR call MX made carried a valid WS-Security signature with MX's registered key (CH-41 §5.1, M16)
+  O31 UNKNOWN -> FAILED by inquiry only on NOT_FOUND past the finality window, by evidence and by journal time (M18)
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -743,6 +744,32 @@ def load_cpr_calls(cpr: str):
         return json.load(r).get("calls", [])
 
 
+def check_finality(journal, finality_s=600, tolerance_ms=2000):
+    """O31 (CH-38 I1, M18): an UNKNOWN payment becomes FAILED by inquiry only on NGB's NOT_FOUND past the finality
+    window: evidence NGB_NOT_FOUND_AFTER_FINALITY with unknown_for_s >= the window, and the journal itself shows the
+    FAILED at least the window after the payment entered UNKNOWN. Other UNKNOWN -> FAILED paths (four-eyes
+    resolution) are O15's."""
+    breaks = []
+    rows_by = defaultdict(list)
+    for r in journal:
+        rows_by[r["mx_txn_id"]].append(r)
+    for tid, rows in rows_by.items():
+        rows.sort(key=lambda r: r["id"])
+        entered = None
+        for r in rows:
+            if r.get("to_state") == "UNKNOWN" and r.get("from_state") != "UNKNOWN":
+                entered = r["recorded_ms"]
+            if r.get("from_state") == "UNKNOWN" and r.get("to_state") == "FAILED" and r["entry_type"] == "INQUIRY_RESOLVED":
+                ev = r.get("evidence") or {}
+                if ev.get("evidence_type") != "NGB_NOT_FOUND_AFTER_FINALITY":
+                    breaks.append(f"O31 {tid} FAILED by inquiry without NOT_FOUND-after-finality evidence: {ev}")
+                elif int(ev.get("unknown_for_s") or 0) < finality_s:
+                    breaks.append(f"O31 {tid} FAILED after {ev.get('unknown_for_s')} s UNKNOWN (window {finality_s} s)")
+                if entered is None or r["recorded_ms"] - entered < finality_s * 1000 - tolerance_ms:
+                    breaks.append(f"O31 {tid} FAILED before the finality window had passed since UNKNOWN")
+    return breaks
+
+
 def check_cpr_signatures(cpr_calls):
     """O30 (CH-41 §5.1, U-100; M16): every CPR call MX made carried a valid WS-Security signature with MX's
     registered key over Timestamp and Body (the mock's verdict); the lab's own direct negative calls are excluded."""
@@ -929,6 +956,7 @@ def main() -> int:
     ap.add_argument("--ngb-holidays", default="", help="NGB holidays (ISO dates, space or comma separated)")
     ap.add_argument("--dr-finality-hours", type=int, default=24, help="DR finality window (lab: 24)")
     ap.add_argument("--cpr-quote-bound-s", type=int, default=0, help="quote cut-off resolution bound in seconds (lab: 120)")
+    ap.add_argument("--finality-s", type=int, default=600, help="inquiry finality window in seconds (default 10 min; nightly finality job: 90)")
     ap.add_argument("--pg-service", default="postgres", help="ledger database service (postgres-dc2 after the drill)")
     ap.add_argument("--pg-compose", default="", help="extra compose args to reach it, e.g. '--profile dr'")
     a = ap.parse_args()
@@ -982,7 +1010,7 @@ def main() -> int:
               + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal)
               + check_cpr_release(cpr_windows, cpr_probes, quotes, sjournal)
               + check_quote_cutoff(cpr_windows, quotes, a.cpr_quote_bound_s * 1000)
-              + check_cpr_signatures(cpr_calls))
+              + check_cpr_signatures(cpr_calls) + check_finality(journal, a.finality_s))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

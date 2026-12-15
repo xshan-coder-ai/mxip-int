@@ -6,6 +6,19 @@ import pathlib
 import sys
 
 
+def open_rows(o):
+    if not o or o.get("skipped"):
+        return ["| Open model (constant arrival rate) | skipped |"]
+    return [
+        f"| Open model: POST target / achieved | {o.get('target_rate')}/s / {o.get('achieved_rate')}/s for "
+        f"{o.get('duration_s')} s ({o.get('posts')} POSTs, GET {o.get('get_rate')}/s) |",
+        f"| Open model: accept p95 / p99, error rate | {o.get('accept_p95_ms')} ms / {o.get('accept_p99_ms')} ms, "
+        f"{o.get('accept_error_rate')} |",
+        f"| Open model: dropped iterations, GET p95 | {o.get('dropped_iterations')}, {o.get('get_p95_ms')} ms |",
+        f"| Open model: all COMPLETED, drained after load | {o.get('completed')}, {o.get('drain_after_load_s')} s |",
+    ]
+
+
 def main(d, soak_outcome, oracle_outcome):
     out = pathlib.Path(d)
     s = json.loads((out / "summary.json").read_text()) if (out / "summary.json").exists() else {}
@@ -25,6 +38,7 @@ def main(d, soak_outcome, oracle_outcome):
         f"| Accepted per second (k6 run) | {s.get('accepted_per_s', '?')} |",
         f"| Completed per second (first accept to last COMPLETED) | {s.get('completed_per_s', '?')} |",
         f"| k6 failed checks | {s.get('k6_checks_failed', '?')} |",
+        *open_rows(s.get("open_model") or {}),
         f"| Fee sagas REGISTERED | {s.get('fee_sagas', '?')} in {s.get('fee_sagas_duration_s', '?')} s |",
         f"| Fault rounds A-D | {s.get('fault_rounds', '?')} in {s.get('fault_rounds_duration_s', '?')} s |",
         f"| UNKNOWN entered / resolved | {u.get('entered', '?')} / {u.get('resolved', '?')} |",

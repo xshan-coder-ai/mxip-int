@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_cpr_release, check_cpr_signatures, check_quote_cutoff, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
+from check_invariants import (check, check_cpr_release, check_finality, check_cpr_signatures, check_quote_cutoff, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -509,6 +509,24 @@ class M16OracleTest(unittest.TestCase):
         self.assertTrue(any("O30" in x for x in check_cpr_signatures([dict(ok, signature="missing", signature_valid=False)])))
         self.assertTrue(any("O30" in x for x in check_cpr_signatures([dict(ok, signature_valid=None)])))
         self.assertEqual([], check_cpr_signatures([dict(ok, signature="invalid", signature_valid=False, lab_direct=True)]))
+
+
+class M18OracleTest(unittest.TestCase):
+    def rows(self, failed_ms=200_000, ev=None):
+        return [
+            {"id": 1, "mx_txn_id": "T", "entry_type": "OUTCOME_AMBIGUOUS", "from_state": "SUBMITTING", "to_state": "UNKNOWN", "recorded_ms": 100_000},
+            {"id": 2, "mx_txn_id": "T", "entry_type": "INQUIRY_NOT_FOUND", "from_state": "UNKNOWN", "to_state": "UNKNOWN", "recorded_ms": 120_000},
+            {"id": 3, "mx_txn_id": "T", "entry_type": "INQUIRY_RESOLVED", "from_state": "UNKNOWN", "to_state": "FAILED", "recorded_ms": failed_ms,
+             "evidence": ev or {"evidence_type": "NGB_NOT_FOUND_AFTER_FINALITY", "unknown_for_s": 95}},
+        ]
+
+    def test_finality(self):
+        self.assertEqual([], check_finality(self.rows(), finality_s=90))
+        self.assertTrue(any("O31" in x for x in check_finality(self.rows(failed_ms=150_000), finality_s=90)))   # 50 s
+        self.assertTrue(any("O31" in x for x in check_finality(self.rows(ev={"evidence_type": "NGB_NOT_FOUND_AFTER_FINALITY", "unknown_for_s": 30}), finality_s=90)))
+        self.assertTrue(any("O31" in x for x in check_finality(self.rows(ev={"evidence_type": "OTHER"}), finality_s=90)))
+        posted = self.rows()[:2] + [dict(self.rows()[2], to_state="COMPLETED", evidence={"evidence_type": "NGB_INQUIRY_POSTED"})]
+        self.assertEqual([], check_finality(posted, finality_s=90))
 
 
 if __name__ == "__main__":

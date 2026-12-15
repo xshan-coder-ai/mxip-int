@@ -1,8 +1,9 @@
 name: nightly-soak
 
 # M17: nightly 1,000-payment soak on the compose stack (CH-57 nightly parity, D-CH52-1): payments through the gateway,
-# fee sagas and fault rounds, then the payment-invariant oracle O1-O30. The summary (throughput, accept p95,
-# UNKNOWN resolution time, oracle result) goes to the job summary and the soak-summary artifact.
+# an open-model phase (M18: POST/GET constant-arrival-rate, CH-52 §3.2), fee sagas and fault rounds, then the
+# payment-invariant oracle O1-O31. The summary goes to the job summary and the soak-summary artifact.
+# M18 finality job: a second stack with a 90 s finality window exercises NOT_FOUND -> FAILED end to end (O31).
 on:
   schedule:
     - cron: "17 21 * * *"        # 02:17 Asia/Karachi, outside the busy CI hours
@@ -11,7 +12,9 @@ on:
       payments: { description: "Payments through the gateway", default: "1000", required: true }
       fee_sagas: { description: "Fee sagas (empty: payments / 50)", default: "", required: false }
       fault_rounds: { description: "Rounds of fault cases A-D (empty: payments / 200)", default: "", required: false }
-      vus: { description: "k6 virtual users", default: "10", required: true }
+      vus: { description: "k6 virtual users (closed phase)", default: "10", required: true }
+      open_rate: { description: "Open model POST/s (0 skips)", default: "10", required: true }
+      open_duration: { description: "Open model duration (e.g. 3m)", default: "3m", required: true }
 
 permissions:
   contents: read
@@ -22,7 +25,7 @@ concurrency:
 
 jobs:
   soak:
-    name: Soak (compose + APIM; payments, fee sagas, faults; oracle O1-O30)
+    name: Soak (compose + APIM; payments, open model, fee sagas, faults; oracle O1-O31)
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -30,6 +33,8 @@ jobs:
       FEE_SAGAS: ${{ inputs.fee_sagas }}
       FAULT_ROUNDS: ${{ inputs.fault_rounds }}
       VUS: ${{ inputs.vus || '10' }}
+      OPEN_RATE: ${{ inputs.open_rate || '10' }}
+      OPEN_DURATION: ${{ inputs.open_duration || '3m' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -57,7 +62,7 @@ jobs:
           [[ -z "$FEE_SAGAS" ]] && unset FEE_SAGAS
           [[ -z "$FAULT_ROUNDS" ]] && unset FAULT_ROUNDS
           scripts/e2e/soak.sh
-      - name: Oracle O1-O30
+      - name: Oracle O1-O31
         id: oracle
         if: always() && steps.stack.outcome == 'success'
         run: |
@@ -80,3 +85,53 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose -f deploy/compose/docker-compose.yml down -v || true
+
+  finality:
+    name: Finality (90 s window; NOT_FOUND -> FAILED end to end; oracle O1-O31)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MXTL_INQUIRY_FINALITYWINDOW: 90s       # lab only: production 10 min (CH-38 I1)
+      MXTL_INQUIRY_FIRSTDELAY: 20s
+      MXTL_INQUIRY_BACKOFFMAX: 20s
+      FINALITY_S: "90"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - name: Build MI extension, CAR, JDBC driver
+        run: |
+          integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
+          (cd integration/mi-extensions && mvn -B -ntp -U package -DskipTests)
+          (cd integration/mi && mvn -B -ntp -U package)
+          mkdir -p integration/build/lib
+          mvn -B -ntp -U dependency:copy -Dartifact=org.postgresql:postgresql:42.7.8 -DoutputDirectory=integration/build/lib
+      - name: Build images
+        run: docker compose -f deploy/compose/docker-compose.yml build mxtl mi webhook-signer
+      - name: Tools (apictl 4.7.3, PyYAML, jq)
+        run: |
+          curl -sSL https://github.com/wso2/product-apim-tooling/releases/download/v4.7.3/apictl-4.7.3-linux-amd64.tar.gz | tar xz
+          echo "$PWD/apictl" >> "$GITHUB_PATH"
+          pip install --quiet pyyaml
+      - name: Stack up (run.sh baseline, short finality window)
+        id: stack
+        run: scripts/e2e/run.sh
+      - name: Finality cases N1-N2
+        run: scripts/e2e/finality-cases.sh
+      - name: Oracle O1-O31 (finality 90 s)
+        if: always() && steps.stack.outcome == 'success'
+        run: |
+          python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 \
+            --orbitpay http://localhost:8090 --cpr http://localhost:8091 \
+            --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 \
+            --finality-s 90
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml logs --no-color --tail 400 > finality-logs.txt || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: finality-logs, path: finality-logs.txt }
+      - name: Tear down
+        if: always()
+        run: docker compose -f deploy/compose/docker-compose.yml down -v || true
+

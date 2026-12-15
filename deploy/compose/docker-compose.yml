@@ -79,6 +79,11 @@ services:
       MXTL_SAGA_REFUND_CREDITOR: NGB0099990001
       MXTL_SAGA_ATTEMPTDEADLINE: 30s       # relaxed binding: mxtl.saga.attempt-deadline
       MXTL_SAGA_TIMERINTERVAL: 5s
+      # Inquiry timing (CH-38): production values unless the shell sets them; the nightly finality job shortens the
+      # finality window so NOT_FOUND -> FAILED is exercised end to end (M18)
+      MXTL_INQUIRY_FINALITYWINDOW: ${MXTL_INQUIRY_FINALITYWINDOW:-10m}
+      MXTL_INQUIRY_FIRSTDELAY: ${MXTL_INQUIRY_FIRSTDELAY:-30s}
+      MXTL_INQUIRY_BACKOFFMAX: ${MXTL_INQUIRY_BACKOFFMAX:-5m}
       MXTL_SAGA_CPRDRAINMARGIN: 0s           # lab: CPR windows start exactly at starts_at (production 15 min)
       MXTL_SAGA_CPRTESTPERMIT: CPR-TEST-PERMIT   # lab: the CPR mock's test permit (Q-065 (3)); release after an OK call
       MXTL_SAGA_CPRPROBEINTERVAL: 5s         # lab: next test-permit call 5 s after a failed one (production 60 s)

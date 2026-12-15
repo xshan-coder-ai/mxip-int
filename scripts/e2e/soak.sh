@@ -2,6 +2,9 @@
 # Nightly soak (M17; CH-57 nightly 1,000-run parity, D-CH52-1). Runs after run.sh on the live compose stack:
 #   1 payments  k6 through the gateway: PAYMENTS payments (accept 202 PENDING, byte-identical replay, key reuse 422,
 #               missing key 400, each converges to COMPLETED); accept p95 and throughput from k6 and the ledger
+#   1b open    open model (CH-52 §3.2): POST at OPEN_RATE/s and GET at OPEN_GET_RATE/s for OPEN_DURATION (k6
+#               constant-arrival-rate, tests/k6/payments-open.js); no dropped iteration, accept p95/p99 and error-rate
+#               thresholds, achieved rate within 2 % of the target, every accepted payment COMPLETED (OPEN_RATE=0 skips)
 #   2 fee sagas FEE_SAGAS fee quotes paid through the gateway, each REGISTERED with one RegisterFeePaid
 #   3 faults    FAULT_ROUNDS rounds of scripts/e2e/fault-cases.sh (A refused, B reply lost, C reply late, D business
 #               fault), each asserting one SubmitTransfer per e2e_id
@@ -16,6 +19,9 @@ PAYMENTS="${PAYMENTS:-1000}"
 FEE_SAGAS="${FEE_SAGAS:-$(( PAYMENTS / 50 > 0 ? PAYMENTS / 50 : 1 ))}"
 FAULT_ROUNDS="${FAULT_ROUNDS:-$(( PAYMENTS / 200 > 0 ? PAYMENTS / 200 : 1 ))}"
 VUS="${VUS:-10}"
+OPEN_RATE="${OPEN_RATE:-10}"
+OPEN_DURATION="${OPEN_DURATION:-3m}"
+OPEN_GET_RATE="${OPEN_GET_RATE:-$(( OPEN_RATE / 2 > 0 ? OPEN_RATE / 2 : 1 ))}"
 GW="https://localhost:8243"
 MXTL="http://localhost:8080"
 CPR="http://localhost:8091"
@@ -33,7 +39,7 @@ token() {  # fresh partner token (the run's tokens live one hour)
   TOKEN="$t"
 }
 START_TS=$(sql "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
-echo "soak $PREFIX: payments=$PAYMENTS fee_sagas=$FEE_SAGAS fault_rounds=$FAULT_ROUNDS vus=$VUS start=$START_TS"
+echo "soak $PREFIX: payments=$PAYMENTS open=${OPEN_RATE}/s x $OPEN_DURATION fee_sagas=$FEE_SAGAS fault_rounds=$FAULT_ROUNDS vus=$VUS start=$START_TS"
 
 # ---------------------------------------------------------------------------------------------------- 1 payments
 log "1 payments: $PAYMENTS through the gateway (k6, $VUS VUs)"
@@ -53,6 +59,45 @@ read -r N_ACC N_DONE FIRST_MS LAST_MS <<<"$(sql "
 [[ "$N_ACC" == "$PAYMENTS" ]] || fail "$N_ACC of $PAYMENTS payments accepted"
 [[ "$N_DONE" == "$PAYMENTS" ]] || fail "$N_DONE of $PAYMENTS payments COMPLETED"
 echo "  $PAYMENTS accepted and COMPLETED in $((T1 - T0)) s"
+
+# ---------------------------------------------------------------------------------------------------- 1b open model
+OPEN_JSON='{"skipped": true}'
+if (( OPEN_RATE > 0 )); then
+  log "1b open model: POST ${OPEN_RATE}/s and GET ${OPEN_GET_RATE}/s for $OPEN_DURATION (constant-arrival-rate)"
+  token
+  OPREFIX="OPEN-$RUN"
+  case "$OPEN_DURATION" in *m) DUR_S=$(( ${OPEN_DURATION%m} * 60 )) ;; *s) DUR_S=${OPEN_DURATION%s} ;; *) DUR_S=$OPEN_DURATION ;; esac
+  O0=$(date +%s)
+  docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" -v "$OUT:/out" grafana/k6:latest run /scripts/payments-open.js \
+    -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1 -e RATE="$OPEN_RATE" -e GET_RATE="$OPEN_GET_RATE" \
+    -e DURATION="$OPEN_DURATION" -e REF_PREFIX="$OPREFIX" --summary-export /out/k6-open-summary.json --quiet \
+    || fail "open-model run failed its thresholds (dropped iterations, latency or errors; see k6 output)"
+  O1=$(date +%s)
+  POSTS=$(jq '.metrics.open_posts.count // 0' "$OUT/k6-open-summary.json")
+  ACHIEVED=$(jq -n --argjson p "$POSTS" --argjson d "$DUR_S" '($p / $d) * 100 | round / 100')
+  jq -n --argjson a "$ACHIEVED" --argjson r "$OPEN_RATE" '$a >= $r * 0.98' | grep -q true \
+    || fail "achieved POST rate $ACHIEVED/s below 98 % of the $OPEN_RATE/s target (void run, CH-52 §3.2)"
+  EXPECT=$(( POSTS + 5 ))                       # plus the GET scenario's seed payments
+  t=0
+  until [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE op_payment_ref LIKE '$OPREFIX-%' AND state = 'COMPLETED'")" == "$EXPECT" ]]; do
+    t=$((t+5)); (( t > 600 )) && fail "open-model payments not all COMPLETED: $(sql "SELECT string_agg(state || ':' || n, ' ') FROM (SELECT state, count(*) n FROM mx_transaction WHERE op_payment_ref LIKE '$OPREFIX-%' GROUP BY state) x")"
+    sleep 5
+  done
+  [[ "$(sql "SELECT count(*) FROM mx_transaction WHERE op_payment_ref LIKE '$OPREFIX-%'")" == "$EXPECT" ]] || fail "open-model payment count"
+  DRAIN=$(sql "SELECT round(extract(epoch FROM max(j.recorded_at)) - $O1) FROM mx_journal j JOIN mx_transaction t ON t.mx_txn_id = j.mx_txn_id
+               WHERE t.op_payment_ref LIKE '$OPREFIX-%' AND j.to_state = 'COMPLETED'")
+  OPEN_JSON=$(jq -n --slurpfile k "$OUT/k6-open-summary.json" --argjson rate "$OPEN_RATE" --argjson get "$OPEN_GET_RATE" \
+    --argjson dur "$DUR_S" --argjson posts "$POSTS" --argjson achieved "$ACHIEVED" --argjson drain "${DRAIN:-0}" '
+    ($k[0].metrics) as $m |
+    { target_rate: $rate, get_rate: $get, duration_s: $dur, posts: $posts, achieved_rate: $achieved,
+      dropped_iterations: ($m.dropped_iterations.count // 0),
+      accept_p95_ms: ($m["http_req_duration{scenario:post_payments}"]["p(95)"] // null | if . then (. * 10 | round / 10) else . end),
+      accept_p99_ms: ($m["http_req_duration{scenario:post_payments}"]["p(99)"] // null | if . then (. * 10 | round / 10) else . end),
+      accept_error_rate: ($m["http_req_failed{scenario:post_payments}"].value // 0),
+      get_p95_ms: ($m["http_req_duration{scenario:get_status}"]["p(95)"] // null | if . then (. * 10 | round / 10) else . end),
+      completed: true, drain_after_load_s: $drain }')
+  echo "  $POSTS POSTs at ${ACHIEVED}/s (target ${OPEN_RATE}/s), all COMPLETED; drained ${DRAIN}s after the load ended"
+fi
 
 # ---------------------------------------------------------------------------------------------------- 2 fee sagas
 log "2 fee sagas: $FEE_SAGAS quoted, paid and REGISTERED"
@@ -108,7 +153,7 @@ K6="$OUT/k6-summary.json"
 jq -n --arg prefix "$PREFIX" --arg start "$START_TS" --argjson payments "$PAYMENTS" --argjson fee "$FEE_SAGAS" \
   --argjson rounds "$FAULT_ROUNDS" --argjson vus "$VUS" --argjson k6dur "$((T1 - T0))" \
   --argjson first "$FIRST_MS" --argjson last "$LAST_MS" --argjson sagadur "$((S1 - S0))" --argjson faultdur "$((F1 - F0))" \
-  --argjson unk "$UNK" --argjson states "$STATES" --slurpfile k6 "$K6" '
+  --argjson unk "$UNK" --argjson states "$STATES" --argjson open "$OPEN_JSON" --slurpfile k6 "$K6" '
   ($k6[0].metrics) as $m |
   { run: $prefix, started: $start, payments: $payments, fee_sagas: $fee, fault_rounds: $rounds, vus: $vus,
     accept_p95_ms: ($m["http_req_duration{name:accept}"]["p(95)"] // null | if . then (. * 10 | round / 10) else . end),
@@ -118,7 +163,7 @@ jq -n --arg prefix "$PREFIX" --arg start "$START_TS" --argjson payments "$PAYMEN
     accepted_per_s: (($payments / $k6dur) * 100 | round / 100),
     completed_per_s: (($payments / ((($last - $first) / 1000) | if . < 1 then 1 else . end)) * 100 | round / 100),
     fee_sagas_duration_s: $sagadur, fault_rounds_duration_s: $faultdur,
-    unknown_resolution: $unk, states_since_start: $states }' > "$OUT/summary.json"
+    unknown_resolution: $unk, open_model: $open, states_since_start: $states }' > "$OUT/summary.json"
 cat "$OUT/summary.json"
 echo
 echo "soak PASS (oracle follows)"
