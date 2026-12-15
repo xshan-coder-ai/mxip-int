@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M18; M1 baseline below)
+## Verification status (updated 2026-12-15, M19; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,51 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M19 Ramp and spike (2026-12-15)
+
+D-011, D-015, D-016, D-021 unchanged; no service code changed.
+- **Ramp** (CH-52 §3.2): `tests/k6/payments-ramp.js` MODE=ramp, `ramping-arrival-rate` in steps of 25/50/75/100/120 %
+  of `ramp_target` (default 16 POST/s), 10 s ramp and 60 s hold per step, the first 15 s of each hold tagged warm-up and
+  left out. `scripts/e2e/load_report.py` gives per step the offered, accepted and COMPLETED rate (from ledger
+  timestamps) and the accept p95, and names the knee: the first step whose completion rate is below 95 % of offered or
+  whose p95 is over twice the first step's.
+- **Spike:** MODE=spike, target/4 for 60 s, `spike_rate` (default 2 × target) for 30 s, back for 60 s: accept
+  p95/p99 per phase and the recovery time (last spike payment COMPLETED after the spike ended).
+- **NGB mock latency:** `POST /__admin/latency` draws each answer's delay from none, fixed, uniform or lognormal
+  (input `ngb_latency`, default `lognormal:150:0.6`, capped at 8 s below MI's 10 s read timeout) during ramp and spike;
+  `GET /__admin/stats` counts SubmitTransfer calls in flight, and the soak fails if the maximum exceeds `NGB_L`
+  (lab placeholder 20, D-CH52-1).
+- **Correctness:** every accepted ramp and spike payment must reach COMPLETED, error rate below 1 %, then the oracle
+  O1–O31 over the whole run.
+
+**Verified: nightly-soak run 49571748490 (3554bf1), both jobs green**; main CI run 49571694197 all jobs green.
+
+| Step | Offered /s | Accepted /s | Completed /s | Accept p95 ms |
+|---|---|---|---|---|
+| S1 25 % | 4 | 4.0 | 4.0 | 14.5 |
+| S2 50 % | 8 | 8.0 | 8.0 | 14.2 |
+| S3 75 % | 12 | 12.0 | 12.0 | 14.2 |
+| S4 100 % | 16 | 16.0 | 16.02 | 14.5 |
+| S5 120 % | 19 | 19.0 | 18.98 | 14.8 |
+
+- No knee up to 19 POST/s with NGB lognormal latency (median 150 ms); NGB max in flight 8.
+- Spike 4 → 32 → 4/s: 1,140 spike payments, accept p95 15.4 ms (p99 23.6 ms) against 13.3 ms at base; all spike
+  payments COMPLETED 0.1 s after the spike ended; 0 dropped, 0 errors; NGB max in flight 14.
+- Oracle O1–O31 PASS over 8,572 transactions (8,567 COMPLETED, 5 FAILED by fault Case D); finality job green.
+
+### Finding from M19
+- **NGB concurrency is not bounded by the dispatch consumer count.** The spike reached 14 SubmitTransfer calls in flight
+  with one MI and one sequential, prefetch-1 dispatch consumer: dispatch uses non-blocking calls and the message is
+  acked when the call is handed off (F1), so concurrency follows arrival rate × NGB latency. CH-32's 2 × C + R ≤ L
+  therefore needs an explicit bound (for example a blocking call, or a concurrency throttle on the dispatch sequence)
+  before production rates; the soak now measures it and fails above `NGB_L`. Not changed here (it touches D-021's
+  dispatch path).
+
+### M19 limits
+- The lab runner (2 cores) never reached a knee at 19/s; the knee search at P2/P5 rates (up to 70/s) needs LAB-5
+  hardware. The knee rule's thresholds (95 %, 2 × p95) are placeholders.
+- Accept latency is the gateway → MI → MXTL path; dispatch latency shows only as the completion rate.
 
 ## M18 Open-model load and finality (2026-12-15)
 
@@ -784,3 +829,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M16 CPR WS-Security | MI signs every CPR call (Timestamp + Body), mock verifies, key from Vault via ESO | **Done 2026-12-15** (S1–S4, O30; run 49529278153) |
 | M17 Nightly soak + release readiness | 1,000-payment soak with fee sagas, faults and oracle; release checklist | **Done 2026-12-15** (soak run 49552775030) |
 | M18 Open-model load + finality | Constant-arrival-rate POST/GET with thresholds; 90 s finality nightly; O31 | **Done 2026-12-15** (nightly-soak run 49559260234) |
+| M19 Ramp + spike | Stepped ramp to 120 % with warm-up discarded, spike, NGB latency distribution, knee, NGB in-flight check | **Done 2026-12-15** (nightly-soak run 49571748490) |
