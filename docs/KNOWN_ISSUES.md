@@ -61,6 +61,18 @@ CH-40 §6.3 and TBL-CH40-07 (D-CH33-3; DR holds per TBL-CH36-09); the M9 holiday
   holiday is generated per run (`.e2e/ngb-holidays`) and checked by `lost-window-cases.sh`; oracle O18 (holidays) and
   O19 (DR register).
 
+**Verified: run 49478954068 (2945a2a), all 7 jobs green** (ledger incl. `DrRegisterIT` 1, `LostWindowIT` 1 with a holiday, `ApprovalIT` 5, `CorrectionIT` 3, `BreakIT` 7, `ReversalIT` 7, `FeeSagaReconIT` 12; MI; contracts; Helm; compose e2e with G1–G4 and oracle O1–O19 PASS over 71 transactions; k8s-e2e; images).
+- G1 declaration without operator token 401, one person on both tokens 422, two people 201; E5 IN_LEDGER without
+  holds. G2 E1 MATCHED (its UNMATCHED_BANK_RECORD break joins), E2 CANDIDATE, E3 ESCALATED, E4 OPEN; the unlisted
+  MXE record stays UNMATCHED_BANK_RECORD. G3 refusals 401/422/422/409/422/409/422, no hold released. G4 E1 and E2
+  PRESENT, E3 ABSENT on NGB's window report, holds released with evidence and two verified names; E4 still held.
+- Lab NGB holiday (2026-12-06 (Sun)) opened no LOST_WINDOW break.
+
+### Defects found in M10
+54. The DR matcher could see a settlement record before reconciliation classified it, so an entry went MATCHED before
+    its UNMATCHED_BANK_RECORD break existed and never joined it. Listed entries now match only reconciled records, and
+    each run joins breaks opened later.
+
 ### M10 limits
 - Holds are recorded, not enforced: refusing accepts (`409 dr-hold`) and claims on held keys/references extends
   D-011/D-016 and D-021 (CH-36 TBL-CH36-09), which stay unchanged until you approve that extension (M11 with the
