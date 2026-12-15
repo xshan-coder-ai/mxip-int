@@ -60,6 +60,7 @@ public class ReconService {
     public void scheduledRun() {
         try {
             run();
+            escalateOverdue();
         } catch (RuntimeException e) {
             log.error("reconciliation run failed; next run re-reads NULL outcomes", e);
         }
@@ -231,6 +232,7 @@ public class ReconService {
         if (ledger.transition(t.mxTxnId(), t.claimVersion(), from, TxnState.SETTLED, r.ngbRef(), null)) {
             ledger.journal(t.mxTxnId(), "SETTLEMENT_MATCH", from, TxnState.SETTLED, t.claimVersion(), Json.objectString(ev), null);
             sagas.onPaymentState(t.mxTxnId(), TxnState.SETTLED);
+            closeTimingBreaks(t.mxTxnId(), r);
         }
     }
 
@@ -291,14 +293,55 @@ public class ReconService {
 
     private void insertBreak(String key, String type, String mxTxnId, String e2e, Long fileId, Integer recNo,
                              Long minor, String status, boolean p1) {
+        // Re-detection is a no-op; a new break gets its opening event in the same statement (append-only register).
         jdbc.sql("""
-                INSERT INTO mx_recon_break (break_key, break_type, mx_txn_id, e2e_id, file_id, rec_no, amount_minor,
-                                            owner, due_at, status)
-                VALUES (:k, :t, :id, :e, :f, :n, :a, :o, now() + CAST(:due AS interval), :st)
-                ON CONFLICT (break_key) DO NOTHING""")
+                WITH b AS (
+                  INSERT INTO mx_recon_break (break_key, break_type, mx_txn_id, e2e_id, file_id, rec_no, amount_minor,
+                                              owner, due_at, status)
+                  VALUES (:k, :t, :id, :e, :f, :n, :a, :o, now() + CAST(:due AS interval), :st)
+                  ON CONFLICT (break_key) DO NOTHING RETURNING break_id, status)
+                INSERT INTO mx_break_event (break_id, from_status, to_status, actor)
+                SELECT break_id, NULL, status, 'reconciliation' FROM b""")
                 .param("k", key).param("t", type).param("id", mxTxnId).param("e", e2e).param("f", fileId)
                 .param("n", recNo).param("a", minor).param("o", p1 ? "reconciliation-p1" : "reconciliation")
                 .param("due", p1 ? "1 hour" : "1 day").param("st", status).update();
+        if ("OPEN".equals(status)) {
+            // TIMING -> OPEN: the tolerance passed without a record (FIG-CH40-02).
+            jdbc.sql("""
+                    WITH b AS (UPDATE mx_recon_break SET status = 'OPEN', due_at = now() + interval '1 day'
+                                WHERE break_key = :k AND status = 'TIMING' RETURNING break_id)
+                    INSERT INTO mx_break_event (break_id, from_status, to_status, actor, note)
+                    SELECT break_id, 'TIMING', 'OPEN', 'reconciliation', '{"reason":"tolerance passed"}'::jsonb FROM b""")
+                    .param("k", key).update();
+        }
+    }
+
+    /** TIMING -> CLOSED (AUTO_MATCHED): a later file's record matched the row; the record is the evidence. */
+    private void closeTimingBreaks(String mxTxnId, Rec r) {
+        jdbc.sql("""
+                WITH b AS (
+                  UPDATE mx_recon_break
+                     SET status = 'CLOSED', resolution = 'AUTO_MATCHED', closed_at = now(),
+                         evidence = coalesce(evidence, '{}'::jsonb)
+                                    || jsonb_build_object('matched_record', jsonb_build_object('file_id', :f, 'rec_no', :n))
+                   WHERE mx_txn_id = :id AND break_type = 'MISSING_IN_FILE' AND status = 'TIMING'
+                  RETURNING break_id)
+                INSERT INTO mx_break_event (break_id, from_status, to_status, actor, note)
+                SELECT break_id, 'TIMING', 'CLOSED', 'reconciliation',
+                       jsonb_build_object('matched_record', jsonb_build_object('file_id', :f, 'rec_no', :n)) FROM b""")
+                .param("id", mxTxnId).param("f", r.fileId()).param("n", r.recNo()).update();
+    }
+
+    /** OPEN, INVESTIGATING or BANK_QUERY past its due time -> ESCALATED (FIG-CH40-02); the lead reassigns. */
+    public int escalateOverdue() {
+        return jdbc.sql("""
+                WITH b AS (
+                  UPDATE mx_recon_break SET status = 'ESCALATED', escalated_at = now()
+                   WHERE status IN ('OPEN', 'INVESTIGATING', 'BANK_QUERY') AND due_at < now()
+                  RETURNING break_id, (SELECT x.status FROM mx_recon_break x WHERE x.break_id = mx_recon_break.break_id) AS was)
+                INSERT INTO mx_break_event (break_id, from_status, to_status, actor, note)
+                SELECT break_id, was, 'ESCALATED', 'reconciliation', '{"reason":"due time passed"}'::jsonb FROM b""")
+                .update();
     }
 
     private static Map<String, Object> evidence(Rec r, String outcome) {

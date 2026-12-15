@@ -25,8 +25,10 @@ public class SettlementController {
 
     private final SettlementIngest ingest;
     private final ReconService recon;
+    private final SettlementPullMetrics pullMetrics;
 
-    public SettlementController(SettlementIngest ingest, ReconService recon) {
+    public SettlementController(SettlementIngest ingest, ReconService recon, SettlementPullMetrics pullMetrics) {
+        this.pullMetrics = pullMetrics;
         this.ingest = ingest;
         this.recon = recon;
     }
@@ -55,8 +57,18 @@ public class SettlementController {
                 .body(Json.object(Map.of("due", true)));
     }
 
+    public record PullFault(String errorCode, String phase) {}
+
+    /** MI's SettlementFetchFaultSeq reports each fault here (alert-ready metric; 700110 = connector pool exhausted). */
+    @PostMapping(path = "/settlement-files/pull-faults", consumes = "application/json")
+    public ResponseEntity<byte[]> pullFault(@RequestBody PullFault f) {
+        pullMetrics.fault(f.errorCode(), f.phase());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping(path = "/settlement-files/next", consumes = "application/json")
     public ResponseEntity<byte[]> next(@RequestBody Map<String, Object> listing) {
+        pullMetrics.listed();                                  // MI listed NGB's folder: the fault streak ends
         java.util.List<Map<?, ?>> entries = new java.util.ArrayList<>();
         collect(listing, entries);
         java.util.Set<String> names = new java.util.HashSet<>();
@@ -108,11 +120,6 @@ public class SettlementController {
     @GetMapping("/settlement-files")
     public ResponseEntity<byte[]> files() {
         return json(200, recon.filesJson().getBytes());
-    }
-
-    @GetMapping("/recon/breaks")
-    public ResponseEntity<byte[]> breaks() {
-        return json(200, recon.breaksJson().getBytes());
     }
 
     /** Operator trigger (the scheduled job runs every mxtl.recon.interval). */

@@ -19,11 +19,17 @@ Checks implemented here:
       CPR register/late-registration call at the mock has its own CPR_ATTEMPT_STARTED record; every COMPENSATING
       entry rests on a listed refusal or a four-eyes resolution; every refund was released by two people;
       REFUNDED only with a completed refund
-  O12 reconciliation (CH-40 D-CH40-2): SETTLED only with a fully matching file record; absence never makes FAILED;
+  O12 reconciliation (CH-40 D-CH40-2): SETTLED only with a fully matching file record (or a four-eyes mx_resolve,
+      O15); absence never makes FAILED;
       every RECON_EXCEPTION has a recorded break; every unmatched bank record has a break
   O13 reversals (CH-40 D-CH40-3): REVERSED only with a REV record classified REVERSE; every REVERSAL_REQUESTED
       and REVERSAL_REFUSED was four-eyes; a refusal returns to COMPLETED or SETTLED; never a confirmed reversal and a
       live refund for one payment; every record classified BREAK_x has a break of type x
+  O14 break register (CH-40 §6): every CLOSED break has two distinct names (WRITTEN_OFF a third, distinct), or is
+      AUTO_MATCHED citing a MATCH record of the same payment; every break's event chain is unbroken, follows
+      FIG-CH40-02 and ends in its current status
+  O15 a payment leaves RECON_EXCEPTION only through mx_resolve: a MANUAL_RESOLUTION journal row that names a CLOSED
+      break of the same payment with the same operator and approver
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -255,6 +261,17 @@ def load_recon(compose_dir: str):
     return records, breaks
 
 
+def load_breaks(compose_dir: str):
+    rows = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(b ORDER BY b.break_id), '[]') FROM (
+          SELECT break_id, break_type, status, mx_txn_id, e2e_id, resolution, operator, approver, approver2, evidence
+            FROM mx_recon_break) b""")
+    events = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(e ORDER BY e.id), '[]') FROM (
+          SELECT id, break_id, from_status, to_status, actor FROM mx_break_event) e""")
+    return rows, events
+
+
 def load_cpr_calls(cpr: str):
     if not cpr:
         return []
@@ -312,9 +329,11 @@ def check_recon(txns, journal, records, rbreaks):
     matched = {r["e2e_id"] for r in records if r["outcome"] == "MATCH"}
     broken_txn = {b["mx_txn_id"] for b in rbreaks if b.get("mx_txn_id")}
     broken_rec = {(b.get("file_id"), b.get("rec_no")) for b in rbreaks}
+    resolved_settled = {r["mx_txn_id"] for r in journal
+                        if r["entry_type"] == "MANUAL_RESOLUTION" and r["to_state"] == "SETTLED"}
     for t in txns:
-        if t["state"] == "SETTLED" and t["e2e_id"] not in matched:
-            breaks.append(f"O12 SETTLED {t['mx_txn_id']} without a matching settlement record")
+        if t["state"] == "SETTLED" and t["e2e_id"] not in matched and t["mx_txn_id"] not in resolved_settled:
+            breaks.append(f"O12 SETTLED {t['mx_txn_id']} without a matching settlement record or mx_resolve")
         if t["state"] == "RECON_EXCEPTION" and t["mx_txn_id"] not in broken_txn:
             breaks.append(f"O12 RECON_EXCEPTION {t['mx_txn_id']} without a recorded break")
     for r in journal:
@@ -330,9 +349,20 @@ def check_reversals(txns, journal, records, rbreaks):
     breaks = []
     reversed_e2e = {r["e2e_id"] for r in records if r["rec_type"] == "REV" and r["outcome"] == "REVERSE"}
     live_refund_of = {t["refund_of"] for t in txns if t.get("refund_of") and t["state"] not in ("FAILED", "REJECTED")}
+    confirmed = set()
+    for r in journal:
+        ev = r.get("evidence") or {}
+        if r["to_state"] == "REVERSED" and r["entry_type"] == "MANUAL_RESOLUTION":
+            confirmed.add(r["mx_txn_id"])
+        if r["to_state"] == "REVERSED" and r["entry_type"] == "REVERSAL_CONFIRMED" and ev.get("operator"):
+            if ev.get("operator") == ev.get("approver") or not ev.get("approver"):
+                breaks.append(f"O13 REVERSAL_CONFIRMED on {r['mx_txn_id']} by one person")
+            if not ev.get("ngb_letter") and ev.get("record_file_id") is None:
+                breaks.append(f"O13 REVERSAL_CONFIRMED on {r['mx_txn_id']} without NGB's letter or REV record")
+            confirmed.add(r["mx_txn_id"])
     for t in txns:
-        if t["state"] == "REVERSED" and t["e2e_id"] not in reversed_e2e:
-            breaks.append(f"O13 REVERSED {t['mx_txn_id']} without a REV record classified REVERSE")
+        if t["state"] == "REVERSED" and t["e2e_id"] not in reversed_e2e and t["mx_txn_id"] not in confirmed:
+            breaks.append(f"O13 REVERSED {t['mx_txn_id']} without a REV record, NGB letter or mx_resolve")
         if t["mx_txn_id"] in live_refund_of and t["e2e_id"] in reversed_e2e:
             breaks.append(f"O13 {t['mx_txn_id']} reversed by NGB and refunded (needs REFUND_AND_REVERSAL, never REVERSE)")
     for r in journal:
@@ -353,6 +383,60 @@ def check_reversals(txns, journal, records, rbreaks):
     return breaks
 
 
+BREAK_MOVES = {(None, "OPEN"), (None, "TIMING"), ("TIMING", "OPEN"), ("TIMING", "CLOSED"),
+               ("OPEN", "INVESTIGATING"), ("OPEN", "ESCALATED"), ("INVESTIGATING", "ESCALATED"),
+               ("BANK_QUERY", "ESCALATED"), ("ESCALATED", "INVESTIGATING"), ("INVESTIGATING", "BANK_QUERY"),
+               ("BANK_QUERY", "INVESTIGATING"), ("INVESTIGATING", "PROPOSED"), ("PROPOSED", "CLOSED"),
+               ("PROPOSED", "INVESTIGATING"), ("INVESTIGATING", "WRITE_OFF_PROPOSED"),
+               ("WRITE_OFF_PROPOSED", "CLOSED"), ("WRITE_OFF_PROPOSED", "INVESTIGATING")}
+
+
+def check_breaks(txns, journal, records, brks, events):
+    breaks = []
+    rec_by_key = {(r["file_id"], r["rec_no"]): r for r in records}
+    by_id = {b["break_id"]: b for b in brks}
+    chains = defaultdict(list)
+    for e in events:
+        chains[e["break_id"]].append(e)
+    for b in brks:
+        if b["status"] == "CLOSED":
+            if b.get("resolution") == "AUTO_MATCHED":
+                m = (b.get("evidence") or {}).get("matched_record") or {}
+                rec = rec_by_key.get((m.get("file_id"), m.get("rec_no")))
+                if rec is None or rec["outcome"] != "MATCH" or rec["e2e_id"] != b.get("e2e_id"):
+                    breaks.append(f"O14 break {b['break_id']} AUTO_MATCHED without a MATCH record of its payment")
+            else:
+                op_, ap, ap2 = b.get("operator"), b.get("approver"), b.get("approver2")
+                if not op_ or not ap or op_ == ap:
+                    breaks.append(f"O14 break {b['break_id']} CLOSED by {op_}/{ap} (two distinct names)")
+                if b.get("resolution") == "WRITTEN_OFF" and (not ap2 or ap2 in (op_, ap)):
+                    breaks.append(f"O14 break {b['break_id']} WRITTEN_OFF without a second distinct finance approver")
+        chain = chains.get(b["break_id"], [])
+        prev = None
+        for i, e in enumerate(chain):
+            if (e["from_status"], e["to_status"]) not in BREAK_MOVES:
+                breaks.append(f"O14 break {b['break_id']} moved {e['from_status']} -> {e['to_status']} (not in FIG-CH40-02)")
+            if i > 0 and e["from_status"] != prev:
+                breaks.append(f"O14 break {b['break_id']} event chain broken at {e['from_status']} (was {prev})")
+            prev = e["to_status"]
+        if not chain or prev != b["status"]:
+            breaks.append(f"O14 break {b['break_id']} events end in {prev}, register says {b['status']}")
+    for r in journal:
+        leaves = r["from_state"] == "RECON_EXCEPTION" and r["to_state"] not in (None, "RECON_EXCEPTION")
+        if leaves and r["entry_type"] != "MANUAL_RESOLUTION":
+            breaks.append(f"O15 {r['mx_txn_id']} left RECON_EXCEPTION by {r['entry_type']}, not mx_resolve")
+        if r["entry_type"] == "MANUAL_RESOLUTION":
+            ev = r.get("evidence") or {}
+            b = by_id.get(int(ev["break_id"])) if str(ev.get("break_id", "")).isdigit() else None
+            if r["from_state"] != "RECON_EXCEPTION":
+                breaks.append(f"O15 MANUAL_RESOLUTION on {r['mx_txn_id']} from {r['from_state']}")
+            if b is None or b["status"] != "CLOSED" or b.get("mx_txn_id") != r["mx_txn_id"]:
+                breaks.append(f"O15 MANUAL_RESOLUTION on {r['mx_txn_id']} without a CLOSED break of that payment")
+            elif ev.get("operator") != b.get("operator") or ev.get("approver") != b.get("approver"):
+                breaks.append(f"O15 MANUAL_RESOLUTION on {r['mx_txn_id']} names differ from break {b['break_id']}")
+    return breaks
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--compose-dir", default="deploy/compose")
@@ -368,10 +452,11 @@ def main() -> int:
     attempts = load_webhooks(a.orbitpay)
     sagas, sjournal = load_saga(a.compose_dir)
     records, rbreaks = load_recon(a.compose_dir)
+    brks, bevents = load_breaks(a.compose_dir)
     cpr_calls = load_cpr_calls(a.cpr)
     breaks = (check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
               + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks)
-              + check_reversals(txns, journal, records, rbreaks))
+              + check_reversals(txns, journal, records, rbreaks) + check_breaks(txns, journal, records, brks, bevents))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

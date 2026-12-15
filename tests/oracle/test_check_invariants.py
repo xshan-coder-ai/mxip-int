@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import check, check_recon, check_reversals, check_saga, check_webhooks
+from check_invariants import check, check_breaks, check_recon, check_reversals, check_saga, check_webhooks
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -203,6 +203,52 @@ class ReversalOracleTest(unittest.TestCase):
         self.assertEqual([], check_webhooks([t], GOOD_JOURNAL, dl, att))
         b = check_webhooks([t], GOOD_JOURNAL, dl, att[:2])
         self.assertTrue(any("latest webhook" in x and "REVERSING" in x for x in b))
+
+
+class BreakOracleTest(unittest.TestCase):
+    BRK = {"break_id": 7, "break_type": "FIELD_MISMATCH", "status": "CLOSED", "mx_txn_id": T, "e2e_id": E,
+           "resolution": "MANUAL_RESOLUTION", "operator": "ops.a", "approver": "ops.b", "approver2": None, "evidence": {}}
+    EVENTS = [{"id": 1, "break_id": 7, "from_status": None, "to_status": "OPEN", "actor": "r"},
+              {"id": 2, "break_id": 7, "from_status": "OPEN", "to_status": "INVESTIGATING", "actor": "ops.a"},
+              {"id": 3, "break_id": 7, "from_status": "INVESTIGATING", "to_status": "PROPOSED", "actor": "ops.a"},
+              {"id": 4, "break_id": 7, "from_status": "PROPOSED", "to_status": "CLOSED", "actor": "ops.b"}]
+    RES = j(5, "MANUAL_RESOLUTION", "RECON_EXCEPTION", "SETTLED", 5000,
+            {"break_id": 7, "operator": "ops.a", "approver": "ops.b"})
+
+    def test_four_eyes_closure_passes(self):
+        self.assertEqual([], check_breaks([TXN], [self.RES], [], [self.BRK], self.EVENTS))
+
+    def test_closed_by_one_name(self):
+        b = check_breaks([TXN], [], [], [dict(self.BRK, approver="ops.a")], self.EVENTS)
+        self.assertTrue(any("two distinct names" in x for x in b))
+
+    def test_write_off_needs_a_third_name(self):
+        b = check_breaks([TXN], [], [], [dict(self.BRK, resolution="WRITTEN_OFF", approver2="ops.a")], self.EVENTS)
+        self.assertTrue(any("second distinct finance approver" in x for x in b))
+
+    def test_auto_matched_needs_a_match_record(self):
+        auto = dict(self.BRK, resolution="AUTO_MATCHED", operator=None, approver=None,
+                    evidence={"matched_record": {"file_id": 2, "rec_no": 1}})
+        ev = [{"id": 1, "break_id": 7, "from_status": None, "to_status": "TIMING", "actor": "r"},
+              {"id": 2, "break_id": 7, "from_status": "TIMING", "to_status": "CLOSED", "actor": "r"}]
+        rec = {"file_id": 2, "rec_no": 1, "rec_type": "POST", "e2e_id": E, "outcome": "MATCH"}
+        self.assertEqual([], check_breaks([TXN], [], [rec], [auto], ev))
+        self.assertTrue(any("AUTO_MATCHED" in x for x in check_breaks([TXN], [], [dict(rec, outcome="NOTE")], [auto], ev)))
+
+    def test_event_chain_must_follow_the_lifecycle(self):
+        bad = self.EVENTS[:1] + [{"id": 2, "break_id": 7, "from_status": "OPEN", "to_status": "CLOSED", "actor": "x"}]
+        self.assertTrue(any("not in FIG-CH40-02" in x for x in check_breaks([TXN], [], [], [self.BRK], bad)))
+        self.assertTrue(any("events end in" in x for x in check_breaks([TXN], [], [], [self.BRK], self.EVENTS[:3])))
+
+    def test_leaving_exception_outside_mx_resolve(self):
+        sneaky = j(5, "SETTLEMENT_MATCH", "RECON_EXCEPTION", "SETTLED", 5000)
+        self.assertTrue(any("not mx_resolve" in x for x in check_breaks([TXN], [sneaky], [], [self.BRK], self.EVENTS)))
+
+    def test_resolution_must_name_the_closing_pair(self):
+        other = j(5, "MANUAL_RESOLUTION", "RECON_EXCEPTION", "SETTLED", 5000, {"break_id": 7, "operator": "x", "approver": "y"})
+        self.assertTrue(any("names differ" in x for x in check_breaks([TXN], [other], [], [self.BRK], self.EVENTS)))
+        orphan = j(5, "MANUAL_RESOLUTION", "RECON_EXCEPTION", "SETTLED", 5000, {"break_id": 99})
+        self.assertTrue(any("without a CLOSED break" in x for x in check_breaks([TXN], [orphan], [], [self.BRK], self.EVENTS)))
 
 
 if __name__ == "__main__":

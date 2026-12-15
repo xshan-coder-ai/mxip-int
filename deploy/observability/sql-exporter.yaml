@@ -33,3 +33,15 @@ collectors:
         help: Webhooks recorded undeliverable
         values: [n]
         query: SELECT count(*) AS n FROM mx_webhook_delivery WHERE status = 'UNDELIVERABLE'
+      - metric_name: mx_recon_breaks_open
+        type: gauge
+        help: Settlement breaks not CLOSED, by status and type (CH-40 §6; CH-50 RC-03, RC-04)
+        key_labels: [status, break_type]
+        values: [n]
+        query: SELECT status, break_type, count(*) AS n FROM mx_recon_break WHERE status <> 'CLOSED' GROUP BY status, break_type
+      - metric_name: mx_recon_breaks_overdue
+        type: gauge
+        help: Open settlement breaks past their due time, by owner (reconciliation-p1 = P1)
+        key_labels: [owner]
+        values: [n]
+        query: SELECT owner, count(*) AS n FROM mx_recon_break WHERE status NOT IN ('CLOSED', 'TIMING') AND due_at < now() GROUP BY owner

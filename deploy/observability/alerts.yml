@@ -36,3 +36,27 @@ groups:
         expr: increase(mx_webhook_undeliverable_total[15m]) > 0
         labels: { severity: ticket }
         annotations: { summary: "Webhook recorded undeliverable; partner relies on GET until re-delivery" }
+  - name: mxip-settlement
+    rules:
+      # MI reports every settlement-pull fault to MXTL (SettlementFetchFaultSeq -> mx_settlement_pull_faults_total).
+      - alert: SettlementPullPoolBusy
+        expr: increase(mx_settlement_pull_faults_total{code="700110"}[15m]) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "File connector pool exhausted (700110 FILE:POOL_BUSY): NGB SFTP stalled after login"
+          runbook: "Check NGB's SFTP server; the pool stays exhausted until MI restarts (lab finding F22, CH-40 D-CH40-1)"
+      - alert: SettlementPullFailing
+        expr: max(mx_settlement_pull_consecutive_faults) >= 3
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "Settlement pull failing for 3+ runs (700101 transport, 700109 breaker open; CH-50 RC-01)" }
+      - alert: ReconBreakP1Overdue
+        expr: mx_recon_breaks_overdue{owner="reconciliation-p1"} > 0
+        labels: { severity: page }
+        annotations: { summary: "P1 settlement break past due (CH-40 TBL-CH40-06; CH-50 RC-03)" }
+      - alert: ReconBreakEscalated
+        expr: mx_recon_breaks_open{status="ESCALATED"} > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Settlement break escalated past its due time (FIG-CH40-02)" }
+

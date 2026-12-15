@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Any fault ends the run; nothing was written at NGB. The next poll retries (CH-40 §4.3). Alert on repeats. -->
+<!--
+  Any fault ends the run; nothing was written at NGB. The next poll retries (CH-40 §4.3).
+  The fault is reported to MXTL (mx_settlement_pull_faults_total{code, phase}; alert rules in
+  deploy/observability/alerts.yml). 700110 FILE:POOL_BUSY means a stalled SFTP server holds the connector pool
+  (lab finding F22): every later poll fails until MI restarts. A failed report is logged and dropped.
+-->
 <sequence xmlns="http://ws.apache.org/ns/synapse" name="SettlementFetchFaultSeq">
   <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
   <log category="ERROR">
@@ -9,5 +14,20 @@
     <property name="error_code" expression="$ctx:ERROR_CODE"/>
     <property name="error_message" expression="$ctx:ERROR_MESSAGE"/>
   </log>
+  <property name="stl_fault_code" expression="$ctx:ERROR_CODE"/>
+  <property name="stl_fault_phase" expression="$ctx:stl_phase"/>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="uri.var.ledger_path" value="/v1/settlement-files/pull-faults"/>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <payloadFactory media-type="json">
+    <format>{"error_code":"$1","phase":"$2"}</format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:stl_fault_code"/>
+      <arg evaluator="xml" expression="$ctx:stl_fault_phase"/>
+    </args>
+  </payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="ContentType" value="application/json" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
   <drop/>
 </sequence>

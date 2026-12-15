@@ -407,6 +407,13 @@ public class LedgerRepository {
                 .param("id", mxTxnId).query(String.class).optional().map(TxnState::valueOf);
     }
 
+    public boolean isReversalRecord(String e2eId, long fileId, int recNo) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_settlement_record
+                                WHERE e2e_id = :e AND file_id = :f AND rec_no = :n AND rec_type = 'REV')""")
+                .param("e", e2eId).param("f", fileId).param("n", recNo).query(Boolean.class).single();
+    }
+
     /** A REV record for this e2e_id was already classified (D-CH40-3: no refund after a matched reversal). */
     public boolean hasMatchedReversal(String e2eId) {
         return jdbc.sql("""

@@ -85,6 +85,43 @@ public class ReversalService {
         return new Result(200, null, null, back.name());
     }
 
+    /**
+     * REVERSAL_CONFIRMED by operations (TBL-CH40-02 "Finished by"): REVERSAL_PENDING -> REVERSED on NGB's letter, or
+     * citing NGB's REV record of this payment (UNEXPECTED_REVERSAL resolution, TBL-CH40-06). Four-eyes.
+     */
+    @Transactional
+    public Result confirm(String mxTxnId, String operator, String approver, String letter, Long recordFileId, Integer recordNo) {
+        if (!fourEyes(operator, approver)) return new Result(422, "four-eyes", "operator and approver must differ", null);
+        boolean hasLetter = letter != null && !letter.isBlank();
+        if (!hasLetter && recordFileId == null) {
+            return new Result(422, "evidence", "NGB's letter or REV record is required (D-CH40-3)", null);
+        }
+        Optional<LedgerRepository.TxnRow> found = ledger.lockTxn(mxTxnId);
+        if (found.isEmpty()) return new Result(404, "not-found", null, null);
+        LedgerRepository.TxnRow t = found.get();
+        if (t.state() != TxnState.REVERSAL_PENDING) {
+            return new Result(409, "not-reversal-pending", "payment is " + t.state(), t.state().name());
+        }
+        if (recordFileId != null && !ledger.isReversalRecord(t.e2eId(), recordFileId, recordNo == null ? 0 : recordNo)) {
+            return new Result(422, "evidence", "the cited record is not NGB's REV record of this payment", null);
+        }
+        if (!ledger.transition(mxTxnId, t.claimVersion(), TxnState.REVERSAL_PENDING, TxnState.REVERSED, null, null)) {
+            return new Result(409, "stale", "payment changed; re-read", null);
+        }
+        Map<String, Object> ev = evidence(operator, approver);
+        ev.put("evidence_type", hasLetter ? "NGB_LETTER" : "REV_RECORD");
+        if (hasLetter) ev.put("ngb_letter", letter);
+        if (recordFileId != null) {
+            ev.put("record_file_id", recordFileId);
+            ev.put("record_no", recordNo == null ? 0 : recordNo);
+        }
+        ledger.journal(mxTxnId, "REVERSAL_CONFIRMED", TxnState.REVERSAL_PENDING, TxnState.REVERSED, t.claimVersion(),
+                Json.objectString(ev), null);
+        ledger.emitPaymentFinal(mxTxnId, TxnState.REVERSED);
+        sagas.onPaymentState(mxTxnId, TxnState.REVERSED);
+        return new Result(200, null, null, TxnState.REVERSED.name());
+    }
+
     private static boolean fourEyes(String operator, String approver) {
         return operator != null && approver != null && !operator.isBlank() && !approver.isBlank()
                 && !operator.equals(approver);

@@ -77,7 +77,7 @@ jobs:
           ./kubeconform -strict -ignore-missing-schemas -summary /tmp/rendered.yaml deploy/k8s/network-policies/*.yaml tests/k8s/namespaces.yaml tests/k8s/network-policies-lab.yaml tests/k8s/manifests/*.yaml
 
   e2e:
-    name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal cases + oracle)
+    name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal, break cases + oracle)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -110,7 +110,9 @@ jobs:
         run: scripts/e2e/saga-recon-cases.sh
       - name: Reversal cases V1-V5 (four-eyes request, refusal, REV records over SFTP, never both)
         run: scripts/e2e/reversal-cases.sh
-      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals)
+      - name: Break workflow cases X1-X8 (four-eyes mx_resolve per break type, write-off, pull-fault metric)
+        run: scripts/e2e/break-cases.sh
+      - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve)
         if: always() && steps.e2e.outcome != 'skipped'
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091
       - name: Stack logs on failure
