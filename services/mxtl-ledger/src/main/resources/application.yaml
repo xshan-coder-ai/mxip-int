@@ -64,6 +64,7 @@ mxtl:
     cpr-test-permit: ${MXTL_SAGA_CPRTESTPERMIT:}        # CPR-designated test permit (Q-065 (3)); empty: release at window end
     cpr-probe-interval: ${MXTL_SAGA_CPRPROBEINTERVAL:60s}  # after a failed test-permit call, the next one
     cpr-overrun-grace: ${MXTL_SAGA_CPROVERRUNGRACE:30m}    # past window end + grace with no OK call: an outage (clocks resume, escalate)
+    cpr-quote-resolution-bound: ${MXTL_SAGA_CPRQUOTERESOLUTIONBOUND:15m}  # quote cut-off: no quote whose validity + this reaches a window (placeholder)
     quote-skew: 60s
     step-event-deadline: 2m      # DUE step not attempted by then: re-driven at its current step_version
     attempt-deadline: 60s        # OPEN attempt past it: CPR_UNKNOWN (TBL-CH38-13; 20 + 20 + 20 s)

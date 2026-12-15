@@ -8,6 +8,11 @@
 #   K4 the window is cancelled four-eyes (shorten to a later end 422); the first two test-permit calls fail: the step
 #      stays HELD; after an OK call: clock resumed, step released, one RegisterFeePaid, REGISTERED
 #   K5 a future window shortened then cancelled four-eyes; cancel again 409
+#   K6 quote cut-off (CH-45 §3): a window starting in 20 min (within quote validity 30 min + lab resolution bound 2 min)
+#      refuses a new quote (503 cpr-window, Retry-After until it ends); cancelled, the quote is given
+#   K7 overrun (lab grace 20 s): every test-permit call fails -> CPR_WINDOW_OVERRUN, mx_cpr_window_overrun 1 and
+#      mx_cpr_held_steps >= 1 (the CprWindowOverrun alert condition), step still HELD; CPR answers again -> released,
+#      REGISTERED, both gauges back to 0
 set -euo pipefail
 source "$(dirname "$0")/approval.sh"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -52,6 +57,7 @@ quote_calls() { curl -s "$CPR/__admin/calls" | jq --arg p "$1" '[.calls[] | sele
 journal() { sql "SELECT count(*) FROM mx_saga_journal WHERE saga_id = '$SAGA' AND entry_type = '$1'"; }
 step() { sql "SELECT status || ':' || coalesce(held_reason,'-') FROM mx_saga_step WHERE saga_id = '$SAGA' ORDER BY step_id DESC LIMIT 1"; }
 iso() { date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ; }
+metric() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" '$1 == m || index($1, m "{") == 1 {print int($2); exit}'; }
 
 P="PMT-$RUN-WIN"
 QS=$(curl -sk -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$P/fee" -H "Authorization: Bearer $TOKEN")
@@ -124,5 +130,51 @@ four_eyes 200 "cancel" "/v1/cpr/windows/$FID/cancel" "$CANCEL"
 four_eyes 409 "cancel again" "/v1/cpr/windows/$FID/cancel" "$CANCEL"
 [[ "$(sql "SELECT string_agg(kind, ',' ORDER BY change_id) FROM mx_cpr_window_change WHERE window_id = $FID")" == SHORTEN,CANCEL ]] \
   || fail "changes not recorded"
+
+log "K6 quote cut-off: a window starting within quote validity + resolution bound refuses new quotes"
+SOON=$(jq -nc --arg s "$(iso '+20 minutes')" --arg e "$(iso '+30 minutes')" '{starts_at:$s, ends_at:$e, reason:"CPR patch (lab)", operator:"ops.a", approver:"ops.b"}')
+four_eyes 201 "window in 20 min" /v1/cpr/windows "$SOON"
+SID=$(jq -r .window_id /tmp/cw.body)
+C="PMT-$RUN-CUT"
+QS=$(curl -sk -D /tmp/cw.hdr -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$C/fee" -H "Authorization: Bearer $TOKEN")
+[[ "$QS" == 503 ]] || fail "quote with a window inside its validity returned $QS"
+RA=$(grep -i '^retry-after:' /tmp/cw.hdr | tr -dc '0-9' || true)
+[[ -n "$RA" ]] && (( RA > 1500 )) || fail "Retry-After '$RA' (the window ends in about 30 min)"
+[[ "$(quote_calls "$C")" == 0 && "$(sql "SELECT count(*) FROM mx_quote WHERE permit_id = '$C'")" == 0 ]] || fail "quote fetched or recorded"
+echo "  503 cpr-window, Retry-After ${RA} s, no QuoteFee"
+four_eyes 200 "window postponed (cancel)" "/v1/cpr/windows/$SID/cancel" "$CANCEL"
+QS=$(curl -sk -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$C/fee" -H "Authorization: Bearer $TOKEN")
+[[ "$QS" == 200 ]] || fail "quote after the cancel returned $QS"
+echo "  after the cancel the quote is given"
+
+log "K7 overrun: test-permit calls keep failing past the grace"
+R="PMT-$RUN-OVR"
+QS=$(curl -sk -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$R/fee" -H "Authorization: Bearer $TOKEN")
+[[ "$QS" == 200 ]] || fail "quote for $R: $QS"
+RQID=$(jq -r .quote_id /tmp/cw.body); RAMT=$(jq -r .amount /tmp/cw.body)
+curl -sf -X POST "$CPR/__admin/fail-quote" -d "{\"permit_id\":\"$TEST_PERMIT\",\"count\":1000}" >/dev/null
+OVW=$(jq -nc --arg s "$(iso '+3 seconds')" --arg e "$(iso '+1 hour')" '{starts_at:$s, ends_at:$e, reason:"CPR outage (lab)", operator:"ops.a", approver:"ops.b"}')
+four_eyes 201 "window" /v1/cpr/windows "$OVW"
+OID=$(jq -r .window_id /tmp/cw.body)
+sleep 4
+ID=$(pay "$RAMT" "FEE-$R" PERMIT_FEE "$RQID")
+t=0; until SAGA=$(curl -s "$MXTL/v1/sagas/by-payment/$ID" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
+  t=$((t+2)); (( t > 30 )) && fail "no saga for $ID"; sleep 2; done
+t=0; until [[ "$(step)" == HELD:CPR_WINDOW && "$(journal CLOCK_PAUSED)" == 1 ]]; do
+  t=$((t+2)); (( t > 60 )) && fail "step not HELD / clock not paused: $(step)"; sleep 2; done
+four_eyes 200 "window ended (cancel)" "/v1/cpr/windows/$OID/cancel" "$CANCEL"
+t=0; until [[ "$(journal CPR_WINDOW_OVERRUN)" -ge 1 ]]; do t=$((t+3)); (( t > 90 )) && fail "no overrun"; sleep 3; done
+sleep 6                                                       # one more timer tick refreshes the gauges
+[[ "$(metric mx_cpr_window_overrun)" == 1 ]] || fail "mx_cpr_window_overrun $(metric mx_cpr_window_overrun)"
+(( $(metric mx_cpr_held_steps) >= 1 )) || fail "mx_cpr_held_steps $(metric mx_cpr_held_steps)"
+[[ "$(step)" == HELD:CPR_WINDOW && "$(cpr_calls RegisterFeePaid "$SAGA")" == 0 ]] || fail "released during the overrun"
+[[ "$(sql "SELECT clock_paused_at IS NULL FROM mx_saga WHERE saga_id = '$SAGA'")" == t ]] || fail "clock still paused in the overrun"
+echo "  overrun: mx_cpr_window_overrun 1, mx_cpr_held_steps $(metric mx_cpr_held_steps), step HELD, clock running"
+curl -sf -X POST "$CPR/__admin/fail-quote" -d "{\"permit_id\":\"$TEST_PERMIT\",\"count\":0}" >/dev/null
+t=0; until [[ "$(saga_state "$SAGA")" == REGISTERED ]]; do t=$((t+3)); (( t > 120 )) && fail "saga not REGISTERED ($(saga_state "$SAGA"))"; sleep 3; done
+[[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 1 && "$(journal STEP_RELEASED)" == 1 ]] || fail "release after the overrun"
+t=0; until [[ "$(metric mx_cpr_window_overrun)" == 0 && "$(metric mx_cpr_held_steps)" == 0 ]]; do
+  t=$((t+3)); (( t > 30 )) && fail "gauges not reset"; sleep 3; done
+echo "  CPR back: released once, REGISTERED, gauges 0"
 echo
 echo "cpr window cases PASS"

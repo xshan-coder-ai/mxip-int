@@ -59,4 +59,18 @@ groups:
         expr: mx_recon_breaks_open{status="ESCALATED"} > 0
         labels: { severity: ticket }
         annotations: { summary: "Settlement break escalated past its due time (FIG-CH40-02)" }
-
+  - name: mxip-cpr
+    rules:
+      # MXTL gauges (CprWindowService, each saga timer tick). CH-45 TBL-CH45-10: past a CPR window's end plus the grace
+      # (30 min) without an OK test-permit call the overrun is an outage; clocks resume, steps stay HELD.
+      - alert: CprWindowOverrun
+        expr: max(mx_cpr_window_overrun) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "CPR window overrun: no OK test-permit call within the grace; fee steps held (CH-45 TBL-CH45-10)"
+          runbook: "CPR runbook 'window overrun': check the agency tunnel and CPR status; steps release on the first OK test-permit call"
+      - alert: CprStepsHeldLong
+        expr: max(mx_cpr_held_steps) > 0
+        for: 2h
+        labels: { severity: ticket }
+        annotations: { summary: "CPR fee steps held for a window for over 2 h (window, probe or overrun; CH-43 D-CH43-2)" }

@@ -2,11 +2,14 @@ package io.meridian.mxtl.saga;
 
 import io.meridian.mxtl.config.MxtlProperties;
 import io.meridian.mxtl.repo.LedgerRepository;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,10 +38,26 @@ public class CprWindowService {
     private final LedgerRepository ledger;
     private final MxtlProperties props;
 
-    public CprWindowService(JdbcClient jdbc, LedgerRepository ledger, MxtlProperties props) {
+    private final AtomicInteger heldSteps = new AtomicInteger();
+    private final AtomicInteger overrunNow = new AtomicInteger();
+
+    public CprWindowService(JdbcClient jdbc, LedgerRepository ledger, MxtlProperties props, MeterRegistry registry) {
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.props = props;
+        // CH-50: refreshed each timer tick. Overrun = past window end + grace without an OK test-permit call.
+        Gauge.builder("mx_cpr_window_overrun", overrunNow, AtomicInteger::get)
+                .description("1 while a CPR window overrun is an outage (no OK test-permit call within the grace)").register(registry);
+        Gauge.builder("mx_cpr_held_steps", heldSteps, AtomicInteger::get)
+                .description("CPR saga steps held for a CPR window").register(registry);
+    }
+
+    public int heldStepsGauge() {
+        return heldSteps.get();
+    }
+
+    public int overrunGauge() {
+        return overrunNow.get();
     }
 
     private long marginMs() {
@@ -55,6 +74,26 @@ public class CprWindowService {
                 SELECT EXISTS (SELECT 1 FROM mx_cpr_window
                                 WHERE now() >= starts_at - make_interval(secs => :m / 1000.0) AND now() < %s)""".formatted(EFF))
                 .param("m", marginMs()).query(Boolean.class).single();
+    }
+
+    /**
+     * Quote cut-off (CH-45 §3, D-CH43-2): a quote whose horizon (validity + the payment's resolution bound) reaches a
+     * window's drain margin, or any time CPR is closed, would be paid into a window: no new quote.
+     */
+    public boolean quoteCutOff(java.time.Instant horizon) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_cpr_window
+                                WHERE %s > now() AND starts_at - make_interval(secs => :m / 1000.0) <= :h)""".formatted(EFF))
+                .param("m", marginMs()).param("h", Timestamp.from(horizon)).query(Boolean.class).single();
+    }
+
+    /** Seconds until no window reaches the horizon any more (at least 1), for Retry-After on a cut-off. */
+    public long quoteRetryAfterSeconds(java.time.Instant horizon) {
+        long s = jdbc.sql("""
+                SELECT coalesce(CAST(ceil(extract(epoch FROM max(%s) - now())) AS bigint), 1) FROM mx_cpr_window
+                 WHERE %s > now() AND starts_at - make_interval(secs => :m / 1000.0) <= :h""".formatted(EFF, EFF))
+                .param("m", marginMs()).param("h", Timestamp.from(horizon)).query(Long.class).single();
+        return Math.max(1, s);
     }
 
     /** Seconds until CPR opens again (at least 1), for Retry-After while closed. */
@@ -103,6 +142,14 @@ public class CprWindowService {
     /** Timer step (SagaTimers): pause and hold while CPR is closed; when it opens, release after the test-permit call. */
     @Transactional
     public Tick tick() {
+        Tick t = gateTick();
+        overrunNow.set("OVERRUN".equals(t.gate()) ? 1 : 0);
+        heldSteps.set(jdbc.sql("SELECT count(*) FROM mx_saga_step WHERE status = 'HELD' AND held_reason = 'CPR_WINDOW'")
+                .query(Integer.class).single());
+        return t;
+    }
+
+    private Tick gateTick() {
         if (closed()) return new Tick(pause(), hold(), 0, 0, "CLOSED");
         boolean pending = jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM mx_saga_step WHERE status = 'HELD' AND held_reason = 'CPR_WINDOW')
@@ -137,18 +184,21 @@ public class CprWindowService {
         return d == null ? Duration.ofMinutes(30) : d;
     }
 
-    /** The latest effective end of a window that has ended (epoch if none). */
-    private static final String LAST_END = """
-            (SELECT coalesce(max(%s), TIMESTAMPTZ 'epoch') FROM mx_cpr_window WHERE %s <= now())""";
+    /** The latest effective end of a window that has ended and did close CPR (epoch if none). */
+    private String lastEnd() {
+        return """
+                (SELECT coalesce(max(%s), TIMESTAMPTZ 'epoch') FROM mx_cpr_window
+                  WHERE %s <= now() AND %s > starts_at - make_interval(secs => %d / 1000.0))""".formatted(EFF, EFF, EFF, marginMs());
+    }
 
     private Optional<Long> okProbeSinceLastEnd() {
         return jdbc.sql("""
                 SELECT probe_id FROM mx_cpr_probe WHERE result = 'OK' AND completed_at >= %s
-                 ORDER BY completed_at LIMIT 1""".formatted(LAST_END.formatted(EFF, EFF))).query(Long.class).optional();
+                 ORDER BY completed_at LIMIT 1""".formatted(lastEnd())).query(Long.class).optional();
     }
 
     private boolean pastGrace() {
-        return jdbc.sql("SELECT now() > " + LAST_END.formatted(EFF, EFF) + " + make_interval(secs => :g / 1000.0)")
+        return jdbc.sql("SELECT now() > " + lastEnd() + " + make_interval(secs => :g / 1000.0)")
                 .param("g", overrunGrace().toMillis()).query(Boolean.class).single();
     }
 

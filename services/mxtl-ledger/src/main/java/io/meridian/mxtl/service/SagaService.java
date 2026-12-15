@@ -73,8 +73,12 @@ public class SagaService {
                                    OffsetDateTime cprExpiresAt, String cprResponse) {
         Optional<SagaRepository.QuoteView> existing = sagas.findQuoteByRef(clientId, cprQuoteRef);
         if (existing.isPresent()) return new QuoteResult(200, null, null, existing.get());   // idempotent
-        if (windows.closed()) {                       // T43-04: no quote while CPR is closed (window or drain margin)
-            return new QuoteResult(503, "cpr-window", "CPR is in an operating window", null);
+        // T43-04 and the CH-45 §3 cut-off: no quote while CPR is closed, nor one whose validity plus the payment's
+        // resolution bound reaches a window's drain margin
+        OffsetDateTime capAt = OffsetDateTime.now(ZoneOffset.UTC).plus(props.saga().quoteValidity());
+        OffsetDateTime validTo = cprExpiresAt == null || cprExpiresAt.isAfter(capAt) ? capAt : cprExpiresAt;
+        if (windows.quoteCutOff(validTo.toInstant().plus(resolutionBound()))) {
+            return new QuoteResult(503, "cpr-window", "a CPR window falls within the quote's validity", null);
         }
 
         int exp = sagas.currencyExponent(currency);
@@ -139,13 +143,25 @@ public class SagaService {
 
     /** A new quote would follow (MI calls CPR): refused while CPR is closed (T43-04); a live quote is still reused. */
     private QuoteResult closedOr404(String detail) {
-        if (windows.closed()) return new QuoteResult(503, "cpr-window", "CPR is in an operating window", null);
+        if (windows.quoteCutOff(liveHorizon())) {
+            return new QuoteResult(503, "cpr-window", "a CPR window falls within a new quote's validity", null);
+        }
         return new QuoteResult(404, "not-found", detail, null);
     }
 
-    /** Seconds until CPR opens (Retry-After on a 503 cpr-window). */
+    private java.time.Duration resolutionBound() {
+        java.time.Duration d = props.saga().cprQuoteResolutionBound();
+        return d == null ? java.time.Duration.ofMinutes(15) : d;
+    }
+
+    /** A new quote's horizon: now + quote validity + the payment's resolution bound (CH-45 §3). */
+    private java.time.Instant liveHorizon() {
+        return java.time.Instant.now().plus(props.saga().quoteValidity()).plus(resolutionBound());
+    }
+
+    /** Seconds until no window falls within a new quote's horizon (Retry-After on a 503 cpr-window). */
     public long cprReopensInSeconds() {
-        return windows.reopensInSeconds();
+        return windows.quoteRetryAfterSeconds(liveHorizon());
     }
 
     // ================================================================ accept (TBL-CH45-03)

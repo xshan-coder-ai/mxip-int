@@ -135,6 +135,8 @@ class CprProbeIT {
                 + "WHERE window_id = :w").param("w", wa).update();
         CprWindowService.Tick over = windows.tick();
         assertEquals("OVERRUN", over.gate());
+        assertEquals(1, windows.overrunGauge());                                  // mx_cpr_window_overrun (CH-50)
+        assertTrue(windows.heldStepsGauge() >= 1);                                // mx_cpr_held_steps
         assertFalse(paused(a));                                                   // clocks resume (outage)
         assertEquals(1, journal(a, "CPR_WINDOW_OVERRUN"));
         assertEquals("HELD", step(a).status());                                   // steps stay HELD
@@ -145,6 +147,8 @@ class CprProbeIT {
         assertEquals("RELEASED", gate());
         assertEquals("DUE", step(a).status());
         assertEquals(1, stepEvents(a));
+        assertEquals(0, windows.overrunGauge());
+        assertEquals(0, windows.heldStepsGauge());
         assertEquals("OPEN", gate());
 
         // ---- B: quotes refused while closed, a live quote still reused
@@ -209,6 +213,25 @@ class CprProbeIT {
         assertEquals(1, jdbc.sql("""
                 SELECT count(*) FROM mx_cpr_window WHERE window_id = :w AND abs(extract(epoch FROM ends_at - :e)) < 0.001""")
                 .param("w", wf).param("e", java.sql.Timestamp.from(s.plusHours(1).toInstant())).query(Integer.class).single());
+        assertEquals("OPEN", gate());
+
+        // ---- quote cut-off (CH-45 §3): validity (30 min) + resolution bound (15 min) reaching a window's start
+        OffsetDateTime soon = OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(40);
+        assertEquals(201, windows.add(soon, soon.plusHours(1), "soon", "ops.a", "ops.b").status());
+        long wc = jdbc.sql("SELECT window_id FROM mx_cpr_window WHERE reason = 'soon'").query(Long.class).single();
+        assertFalse(windows.closed());
+        SagaService.QuoteResult cut = sagas.liveQuote(CLIENT, "P-CUT-1");
+        assertEquals(503, cut.status());
+        assertEquals("cpr-window", cut.problemType());
+        long cra = sagas.cprReopensInSeconds();
+        assertTrue(cra > 5900 && cra <= 6000, "Retry-After until the window ends: " + cra);
+        assertEquals(503, sagas.recordQuote(CLIENT, "P-CUT-1", "CPRQ-CUT-1", "5000", "IQD",
+                OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(30), "<QuoteFeeResponse/>").status());     // 45 min >= 40
+        assertEquals(201, sagas.recordQuote(CLIENT, "P-CUT-2", "CPRQ-CUT-2", "5000", "IQD",
+                OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(20), "<QuoteFeeResponse/>").status());     // 35 min < 40
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM mx_quote WHERE permit_id = 'P-CUT-1'").query(Integer.class).single());
+        assertEquals(200, windows.change(wc, "CANCEL", null, "postponed", "ops.a", "ops.b").status());
+        assertEquals(404, sagas.liveQuote(CLIENT, "P-CUT-1").status());           // a new quote may be fetched again
         assertEquals("OPEN", gate());
     }
 }

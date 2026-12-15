@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_cpr_release, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
+from check_invariants import (check, check_cpr_release, check_quote_cutoff, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -487,6 +487,17 @@ class M14OracleTest(unittest.TestCase):
         self.assertTrue(any("O28" in x for x in check_cpr_release(self.W, stale, [], [dict(rel, evidence={"probe_id": 3})])))
         self.assertEqual([], check_cpr_release(self.W, [], [], [dict(rel, evidence={"reason": "NO_TEST_PERMIT"})]))
         self.assertTrue(any("inside" in x for x in check_cpr_release(self.W, probes, [], [dict(rel, recorded_ms=20_000)])))
+
+
+class M15OracleTest(unittest.TestCase):
+    def test_quote_cutoff(self):
+        w = [{"window_id": 1, "created_ms": 1_000, "starts_ms": 100_000, "ends_ms": 200_000, "cancel_ms": None}]
+        q = {"quote_id": "Q1", "permit_id": "P", "created_ms": 2_000, "expires_ms": 50_000}
+        self.assertEqual([], check_quote_cutoff(w, [q], bound_ms=40_000))                       # 90 s < 100 s
+        self.assertTrue(any("O29" in x for x in check_quote_cutoff(w, [q], bound_ms=60_000)))    # 110 s >= 100 s
+        self.assertEqual([], check_quote_cutoff(w, [dict(q, created_ms=500)], bound_ms=60_000))  # window announced later
+        self.assertEqual([], check_quote_cutoff([dict(w[0], cancel_ms=1_500)], [q], bound_ms=60_000))   # cancelled first
+        self.assertEqual([], check_quote_cutoff(w, [dict(q, created_ms=250_000, expires_ms=300_000)], bound_ms=60_000))  # over
 
 
 if __name__ == "__main__":

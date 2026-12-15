@@ -1,0 +1,33 @@
+# promtool test rules (M15): the CPR overrun alert pages at once; held steps open a ticket after 2 h.
+rule_files: [ ../../deploy/observability/alerts.yml ]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'mx_cpr_window_overrun{job="mxtl", instance="mxtl:8080"}'
+        values: '0 0 1 1 1 0'
+      - series: 'mx_cpr_held_steps{job="mxtl", instance="mxtl:8080"}'
+        values: '0 1x150'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CprWindowOverrun
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CprWindowOverrun
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "CPR window overrun: no OK test-permit call within the grace; fee steps held (CH-45 TBL-CH45-10)"
+              runbook: "CPR runbook 'window overrun': check the agency tunnel and CPR status; steps release on the first OK test-permit call"
+      - eval_time: 5m
+        alertname: CprWindowOverrun
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CprStepsHeldLong
+        exp_alerts: []
+      - eval_time: 125m
+        alertname: CprStepsHeldLong
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "CPR fee steps held for a window for over 2 h (window, probe or overrun; CH-43 D-CH43-2)"

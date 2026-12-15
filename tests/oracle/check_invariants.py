@@ -65,6 +65,7 @@ Checks implemented here:
       once the window ended; a saga sent to review by its step clock had waited the review time net of paused time
   O27 no fee quote recorded while CPR was closed (T43-04, M14)
   O28 held steps released only after an OK test-permit call completed after the window's end (TBL-CH45-10, M14)
+  O29 no quote recorded with an announced CPR window inside its validity plus the resolution bound (CH-45 §3, M15)
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -674,6 +675,22 @@ def check_cpr_release(windows, probes, quotes, sjournal):
     return breaks
 
 
+def check_quote_cutoff(windows, quotes, bound_ms=0, margin_ms=0):
+    """O29 quote cut-off (CH-45 §3, M15): no quote recorded while an announced window (created before the quote, not
+    cancelled by then, not over) starts within the quote's validity plus the payment's resolution bound. The stored
+    expires_at is the validity minus the quote skew, so this horizon is slightly inside the one MXTL checked."""
+    breaks = []
+    for q in quotes:
+        horizon = (q.get("expires_ms") or 0) + bound_ms
+        for w in windows:
+            announced = w.get("created_ms") is not None and w["created_ms"] <= q["created_ms"]
+            live = w.get("cancel_ms") is None or w["cancel_ms"] > q["created_ms"]
+            if announced and live and w["ends_ms"] > q["created_ms"] and w["starts_ms"] - margin_ms <= horizon:
+                breaks.append(f"O29 quote {q['quote_id']} for {q['permit_id']} recorded with CPR window {w['window_id']} "
+                              f"inside its validity plus resolution bound")
+    return breaks
+
+
 BUSINESS_DAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 ... Thursday=3 (NGB placeholder, Q-058)
 NGB_TZ = dt.timezone(dt.timedelta(hours=3))
 
@@ -897,6 +914,7 @@ def main() -> int:
     ap.add_argument("--drain-seconds", type=int, default=120)
     ap.add_argument("--ngb-holidays", default="", help="NGB holidays (ISO dates, space or comma separated)")
     ap.add_argument("--dr-finality-hours", type=int, default=24, help="DR finality window (lab: 24)")
+    ap.add_argument("--cpr-quote-bound-s", type=int, default=0, help="quote cut-off resolution bound in seconds (lab: 120)")
     ap.add_argument("--pg-service", default="postgres", help="ledger database service (postgres-dc2 after the drill)")
     ap.add_argument("--pg-compose", default="", help="extra compose args to reach it, e.g. '--profile dr'")
     a = ap.parse_args()
@@ -923,14 +941,17 @@ def main() -> int:
     cpr_windows = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(w), '[]') FROM (
           SELECT window_id, (extract(epoch FROM starts_at) * 1000)::bigint AS starts_ms,
-                 (extract(epoch FROM least(ends_at, coalesce(cancelled_at, ends_at))) * 1000)::bigint AS ends_ms
+                 (extract(epoch FROM least(ends_at, coalesce(cancelled_at, ends_at))) * 1000)::bigint AS ends_ms,
+                 (extract(epoch FROM created_at) * 1000)::bigint AS created_ms,
+                 (extract(epoch FROM cancelled_at) * 1000)::bigint AS cancel_ms
             FROM mx_cpr_window) w""")
     cpr_probes = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(p), '[]') FROM (
           SELECT probe_id, result, (extract(epoch FROM completed_at) * 1000)::bigint AS completed_ms FROM mx_cpr_probe) p""")
     quotes = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(q), '[]') FROM (
-          SELECT quote_id, permit_id, (extract(epoch FROM created_at) * 1000)::bigint AS created_ms FROM mx_quote) q""")
+          SELECT quote_id, permit_id, (extract(epoch FROM created_at) * 1000)::bigint AS created_ms,
+                 (extract(epoch FROM expires_at) * 1000)::bigint AS expires_ms FROM mx_quote) q""")
     runbook = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(r ORDER BY r.id), '[]') FROM (
           SELECT id, step, operator, approver FROM mx_dr_runbook) r""")
@@ -945,7 +966,8 @@ def main() -> int:
               + check_failover(txns, journal, calls, attempts, runbook)
               + check_profiles(txns, profiles, currencies) + check_outbox(outbox)
               + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal)
-              + check_cpr_release(cpr_windows, cpr_probes, quotes, sjournal))
+              + check_cpr_release(cpr_windows, cpr_probes, quotes, sjournal)
+              + check_quote_cutoff(cpr_windows, quotes, a.cpr_quote_bound_s * 1000))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

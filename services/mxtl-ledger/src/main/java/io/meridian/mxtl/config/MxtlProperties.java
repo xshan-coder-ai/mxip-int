@@ -43,7 +43,7 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
                        Duration reviewAfter, Duration timerInterval, boolean lateRegistration,
                        java.util.List<String> listedRefusalCodes, String refundCreditorAccount,
                        Duration cprDrainMargin, String cprTestPermit, Duration cprProbeInterval,
-                       Duration cprOverrunGrace) {}
+                       Duration cprOverrunGrace, Duration cprQuoteResolutionBound) {}
 
     /**
      * Reconciliation (CH-40). missingToleranceDays: business days a COMPLETED row may be missing before it opens
