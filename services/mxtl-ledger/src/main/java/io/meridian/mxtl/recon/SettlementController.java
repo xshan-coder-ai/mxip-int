@@ -1,5 +1,6 @@
 package io.meridian.mxtl.recon;
 
+import io.meridian.mxtl.approval.ApprovalVerifier;
 import io.meridian.mxtl.domain.Json;
 import io.meridian.mxtl.web.Problems;
 import java.util.LinkedHashMap;
@@ -26,8 +27,11 @@ public class SettlementController {
     private final SettlementIngest ingest;
     private final ReconService recon;
     private final SettlementPullMetrics pullMetrics;
+    private final ApprovalVerifier approvals;
 
-    public SettlementController(SettlementIngest ingest, ReconService recon, SettlementPullMetrics pullMetrics) {
+    public SettlementController(SettlementIngest ingest, ReconService recon, SettlementPullMetrics pullMetrics,
+                                ApprovalVerifier approvals) {
+        this.approvals = approvals;
         this.pullMetrics = pullMetrics;
         this.ingest = ingest;
         this.recon = recon;
@@ -55,6 +59,26 @@ public class SettlementController {
         if (!recon.takePollSlot(minSeconds)) return ResponseEntity.noContent().build();
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_TYPE, "application/json")
                 .body(Json.object(Map.of("due", true)));
+    }
+
+    public record Revalidation(@jakarta.validation.constraints.NotBlank String operator) {}
+
+    /**
+     * Four-eyes revalidation of a QUARANTINED file (CH-40 §4.3, T40-24): its stored bytes are validated again (never
+     * re-uploaded). 201 staged, 202 held (sequence gap), 422 still-quarantined with the new reason, 409 not
+     * quarantined. The approver is the X-MX-Approval token's subject (action file.revalidate, target the file id).
+     */
+    @PostMapping(path = "/settlement-files/{id}/revalidate", consumes = "application/json")
+    public ResponseEntity<byte[]> revalidate(@org.springframework.web.bind.annotation.PathVariable long id,
+                                             @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
+                                             @jakarta.validation.Valid @RequestBody Revalidation b) {
+        ApprovalVerifier.Approval a = approvals.verify(token, "file.revalidate", String.valueOf(id), b.operator());
+        SettlementIngest.Result r = ingest.revalidate(id, b.operator(), a.subject(), a.jti());
+        if (r.status() >= 400) return Problems.of(r.status(), r.outcome(), r.reason(), null);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("file_id", id);
+        body.put("outcome", r.outcome());
+        return json(r.status(), Json.object(body));
     }
 
     public record PullFault(String errorCode, String phase) {}

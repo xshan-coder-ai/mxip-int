@@ -108,7 +108,11 @@ def write_settlement(cfg):
                  and (only is None or e in only)] if cfg.get("posts", True) else []
         known = {e: (_postings[e],) + _details[e] for e in _postings if e in _details}
     items.sort(key=lambda x: x[5])
-    lines = [f"H|NGB|MX|NGB-STL-{bd}-{seq:04d}|{bd}|{seq:04d}|{created}|1.0|"]
+    # A labelled correction (CH-40 §4.3): own NGB file ID, header field 9 names the file it replaces.
+    replaces = cfg.get("replaces")
+    suffix = cfg.get("correction_suffix", "C1")
+    file_id = f"NGB-STL-{bd}-{seq:04d}" + (f"-{suffix}" if replaces else "")
+    lines = [f"H|NGB|MX|{file_id}|{bd}|{seq:04d}|{created}|1.0|{replaces or ''}"]
     total = Decimal(0)
     n = 0
     for e2e, ref, amount, cur, cred, _ in items:
@@ -135,7 +139,7 @@ def write_settlement(cfg):
     data = ("\n".join(lines) + "\n").encode("utf-8")
     if cfg.get("truncate"):
         data = data[: data.rfind(b"T|")]
-    name = f"NGB_MX_SETTLE_{bd.replace('-', '')}_{seq:04d}.csv"
+    name = f"NGB_MX_SETTLE_{bd.replace('-', '')}_{seq:04d}" + (f"_{suffix}" if replaces else "") + ".csv"
     os.makedirs(SETTLEMENT_DIR, exist_ok=True)
     path = os.path.join(SETTLEMENT_DIR, name)
     with open(path + ".part", "wb") as f:
@@ -149,7 +153,7 @@ def write_settlement(cfg):
         f.write(marker)
     os.chmod(path + ".sha256.part", 0o644)
     os.replace(path + ".sha256.part", path + ".sha256")    # ... marker second (CH-10 §9A)
-    return name, n
+    return name, n, file_id
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -191,8 +195,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self._read_body()
         if self.path == "/__admin/settlement-file":
-            name, n = write_settlement(json.loads(body or "{}"))
-            self._send(201, json.dumps({"name": name, "records": n}), "application/json")
+            name, n, file_id = write_settlement(json.loads(body or "{}"))
+            self._send(201, json.dumps({"name": name, "records": n, "ngb_file_id": file_id}), "application/json")
             return
         if self.path == "/__admin/reset":
             with _lock:

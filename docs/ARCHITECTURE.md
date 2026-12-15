@@ -189,6 +189,13 @@ MANUAL_RESOLUTION applied when a proposal is approved (write-offs need two finan
 payment's own evidence proves (NGB's posting, REV record or letter). TIMING breaks close themselves when a later
 record matches; overdue breaks escalate. MI reports settlement-pull faults to MXTL, which exposes them as metrics.
 
+**Corrections and approver identity (M8, CH-40 §4.3, CH-47 G-02).** NGB's labelled correction (`replaces`) is
+staged after its original and outside the sequence: identical records repeat, changed ones open CORRECTION, dropped
+ones open WITHDRAWN_IN_CORRECTION with SETTLEMENT_BREAK on their row; nothing is undone automatically. A quarantined
+file is re-validated four-eyes from its stored bytes. Every approval (break closure, write-off, reversal action,
+refund release, saga resolution, revalidation) carries a separate RS256 token from the operations IdP; MXTL verifies
+it and records its single use (`mx_approval_use`) before acting, so the approver is authenticated, not asserted.
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

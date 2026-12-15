@@ -30,6 +30,9 @@ mxtl:
   # NGB settlement profile (CH-40): reversalMechanism stays "unknown" until Q-051 (every REVERSAL_REQUESTED is then
   # refused, D-CH40-3); debitAccount from Q-050 (empty only in test profiles).
   recon: { reversalMechanism: unknown, missingToleranceDays: "2", debitAccount: "" }
+  # Approver identity (CH-47 TM47-03/04, G-02): name of the ESO-synced Secret holding the operations IdP's public key
+  # (key issuer.pub.pem). Empty: every approval is refused (503, fail closed).
+  approvals: { issuer: mx-ops-idp, publicKeySecret: "" }
 
 webhookSigner:
   enabled: false                 # install in Z3 with mxtl

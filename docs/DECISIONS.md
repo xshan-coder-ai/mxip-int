@@ -59,3 +59,10 @@ A SUBMITTING payment with no outcome after 2 min moves to UNKNOWN with evidence 
 
 ### P-008 APIOps with apictl; workloads with Helm; images signed — Final
 One pipeline: build → test → lint (architecture, contract, manifests) → image + SBOM → scan → sign → deploy (Helm `--atomic`, `apictl import --rotate-revision`) → k6 invariants.
+
+### P-009 Approver identity by a signed, single-use token verified in MXTL — Final (M8; CH-47 TM47-03/04, G-02)
+The approver presents a separate RS256 JWT (issuer = operations IdP, audience `mxtl-approvals`, ≤ 15 min, `act` and
+`tgt` bind it to one action on one id). MXTL verifies it with the issuer's public key (Vault via ESO; empty key fails
+closed) and writes its `jti` to `mx_approval_use` before acting: replays, a second use as the other approver and
+tokens for another action or target are refused. No JWT library: JDK `SHA256withRSA` and a strict claims reader
+keep the approval path small and version-independent. The operator stays asserted until operator sessions exist.

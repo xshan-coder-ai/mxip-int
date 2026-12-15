@@ -13,6 +13,7 @@
 #   X7 DUPLICATE_REVERSAL  NO_STATE_CHANGE on NGB's letter (extra reversal undone at NGB)
 #   X8 alert-ready metric: SFTP down -> MI's fault sequence reports -> mx_settlement_pull_faults_total in MXTL
 set -euo pipefail
+source "$(dirname "$0")/approval.sh"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMPOSE_DIR="$ROOT/deploy/compose"
 TOKEN="$(cat "$COMPOSE_DIR/.e2e/partner-token")"
@@ -32,8 +33,9 @@ partner() { curl -sk "$GW/payments/v1/$1" -H "Authorization: Bearer $TOKEN" | jq
 bid() { sql "SELECT break_id FROM mx_recon_break WHERE break_type = '$1' AND status <> 'CLOSED' ORDER BY break_id LIMIT 1"; }
 btxn() { sql "SELECT mx_txn_id FROM mx_recon_break WHERE break_id = $1"; }
 bstatus() { sql "SELECT status FROM mx_recon_break WHERE break_id = $1"; }
-post() {  # path json -> status (body in /tmp/brk.body)
-  curl -s -o /tmp/brk.body -w '%{http_code}' -X POST "$MXTL$1" -H 'Content-Type: application/json' -d "$2"
+post() {  # path json -> status (body in /tmp/brk.body); approval endpoints carry the approver's signed token
+  approval_args "$1" "$2"
+  curl -s -o /tmp/brk.body -w '%{http_code}' -X POST "$MXTL$1" -H 'Content-Type: application/json' "${APPROVAL_ARGS[@]}" -d "$2"
 }
 expect() {  # expected-status description path json
   local got; got=$(post "$3" "$4"); [[ "$got" == "$1" ]] || fail "$2: HTTP $got (expect $1)"; echo "  $2: $got"
@@ -111,7 +113,7 @@ read -r RF RN <<<"$(rev_record "$T")"
 ack "$B"
 expect 200 "propose write-off, REVERSED on the REV record" "/v1/recon/breaks/$B/write-off" \
   "{\"operator\":\"ops.a\",\"target\":\"REVERSED\",\"record_file_id\":$RF,\"record_no\":$RN,\"note\":\"refund not recoverable (lab)\"}"
-expect 422 "one finance approver" "/v1/recon/breaks/$B/write-off/approve" '{"approver":"fin.a"}'
+expect 401 "one finance approver (no second token)" "/v1/recon/breaks/$B/write-off/approve" '{"approver":"fin.a"}'
 expect 422 "operator as second approver" "/v1/recon/breaks/$B/write-off/approve" '{"approver":"fin.a","approver2":"ops.a"}'
 expect 200 "two finance approvers" "/v1/recon/breaks/$B/write-off/approve" '{"approver":"fin.a","approver2":"fin.b"}'
 [[ "$(sql "SELECT resolution FROM mx_recon_break WHERE break_id = $B")" == WRITTEN_OFF ]] || fail "not WRITTEN_OFF"

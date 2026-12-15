@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M7; M1 baseline below)
+## Verification status (updated 2026-12-15, M8; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -38,6 +38,40 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M8 Settlement corrections + approver identity (2026-12-15)
+
+CH-40 §4.3 labelled corrections and four-eyes revalidation (T40-05, T40-24); CH-47 TM47-03/TM47-04 (G-02).
+- **Corrections:** header field 9 `replaces` names the corrected NGB file. A correction is refused into quarantine
+  when its original is unknown or HELD, or when a correction of that file was already accepted. It has its own NGB
+  file ID, stands outside the sequence (no gap check; `max(file_seq)` ignores corrections) and is reconciled only
+  after its original is DONE. Records: identical → `REPEAT`; changed (same e2e_id, ngb_ref, type) →
+  `BREAK_CORRECTION` (CORRECTION break; RECON_EXCEPTION from UNKNOWN/COMPLETED/SETTLED/FAILED); an original record
+  the correction drops → `WITHDRAWN_IN_CORRECTION` break (P1) with `SETTLEMENT_BREAK` → RECON_EXCEPTION on its row,
+  else a note. Never an automatic undo: rows leave RECON_EXCEPTION only through four-eyes `mx_resolve` (M7).
+- **Revalidation:** `POST /v1/settlement-files/{id}/revalidate` re-validates a QUARANTINED file's stored bytes
+  (never re-uploaded) with the same parser and register checks; success stages the same row once (STAGED, or HELD on
+  a gap), otherwise it stays quarantined with the new reason. Every attempt is kept in `mx_file_revalidation` (V7,
+  append-only, approver ≠ operator).
+- **Approver identity:** break approve/reject/write-off, reversal request/refusal/confirmation, refund release, saga
+  resolve and file revalidation need `X-MX-Approval` (write-off also `X-MX-Approval-2`): an RS256 JWT from the
+  operations IdP with `iss`, `aud=mxtl-approvals`, `sub`, `iat`/`exp` (≤ 15 min, 60 s skew), `jti`, `roles`
+  (`ops-approver`, or `finance-approver` for write-offs and refund releases), `act` (the action) and `tgt` (the id).
+  MXTL (`ApprovalVerifier`) checks the signature against the issuer's public key, then records the `jti` in
+  `mx_approval_use` (V7) before the action: single use, bound to action and target. The approver is the token's
+  `sub`; body `approver` fields are ignored. 401 missing/invalid/replayed/foreign/expired, 403 role, 422 approver =
+  operator or the same person twice, 503 no issuer key (fail closed). Chart `mxtl.approvals.publicKeySecret` (ESO
+  Secret from Vault, off by default); compose generates a dev-only keypair per run.
+- **Tests:** `CorrectionIT` (3), `ApprovalIT` (4); `scripts/e2e/correction-cases.sh` A1, C1–C4; every earlier case
+  script now mints approver tokens (`scripts/e2e/approval.sh`); oracle O16 (corrections) and O17 (approver tokens
+  for every closure, write-off, operator reversal action, refund release, saga resolution, revalidation).
+
+### M8 limits
+- The operator is still asserted by the caller (only the approver is authenticated); an operator session token is
+  the next step. Roles come from the IdP token; no role administration in MXTL.
+- A token is consumed even when the action it approves is then refused (409/422): the approver asks for a new one.
+- Year-end sequence reset (T40-24 third case) and the lost-window register are not built.
+- Ageing buckets and owners are still placeholders (Q-059).
+
 ## M7 Break workflow (2026-12-15, done)
 
 CH-40 §6 (TBL-CH40-06, FIG-CH40-02), the M6 limits and Gap 3's remainder.
@@ -72,9 +106,9 @@ CH-40 §6 (TBL-CH40-06, FIG-CH40-02), the M6 limits and Gap 3's remainder.
 **Verified: run 49452072001 (202657d), all 7 jobs green** (ledger incl. `BreakIT` 7, `ReversalIT` 7, `FeeSagaReconIT` 12; MI; contracts; Helm; compose e2e with X1–X8 and oracle O1–O15 PASS over 71 transactions; k8s-e2e; images). X1 own closure 422, second person → SETTLED; X2 bank query/answer, SETTLED without posting 422, COMPLETED on letter; X3–X7 every remaining break type CLOSED, UNEXPECTED_REVERSAL → REVERSAL_PENDING → REVERSED by its REV record, REFUND_AND_REVERSAL WRITTEN_OFF by two finance approvers; no payment left in RECON_EXCEPTION; X8 SFTP stopped → `mx_settlement_pull_faults_total{code="700101",phase="LIST"}` after 20 s.
 
 ### M7 limits
-- Approver identity is asserted by the caller (no separate authenticated session yet; TM47-03/TM47-04, G-02).
+- Approver identity is asserted by the caller (no separate authenticated session yet; TM47-03/TM47-04, G-02). **M8: done.**
 - Ageing buckets and owners are placeholders (1 h P1, 1 day otherwise; Q-059); no reassignment to a named person.
-- Corrections (`replaces`, `BREAK_CORRECTION`, `WITHDRAWN_IN_CORRECTION`) and the lost-window register are not built.
+- Corrections (`replaces`, `BREAK_CORRECTION`, `WITHDRAWN_IN_CORRECTION`) and the lost-window register are not built. **M8: corrections done; lost-window register open.**
 
 ## M6 Reversals + M5 production hardening (2026-12-15, done)
 

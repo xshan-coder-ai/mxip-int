@@ -30,6 +30,14 @@ Checks implemented here:
       FIG-CH40-02 and ends in its current status
   O15 a payment leaves RECON_EXCEPTION only through mx_resolve: a MANUAL_RESOLUTION journal row that names a CLOSED
       break of the same payment with the same operator and approver
+  O16 labelled corrections (CH-40 §4.3, T40-05, T40-24): one accepted correction per replaced file, staged after
+      its original; a record the original holds and the correction repeats is never MATCH or REVERSE (identical ->
+      REPEAT, changed -> BREAK_CORRECTION); every record the correction drops has a WITHDRAWN_IN_CORRECTION break and
+      no correction moves a row anywhere but RECON_EXCEPTION (never an automatic undo); a revalidation that staged a
+      file was four-eyes
+  O17 approver identity (CH-47 TM47-03/TM47-04, G-02): every closure, write-off, operator reversal action, refund
+      release, saga resolution and file revalidation names an approver that presented a verified, single-use token
+      for that action and target (mx_approval_use), distinct from the operator
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -272,6 +280,106 @@ def load_breaks(compose_dir: str):
     return rows, events
 
 
+def load_m8(compose_dir: str):
+    files = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(f ORDER BY f.file_id), '[]') FROM (
+          SELECT file_id, ngb_file_id, replaces, status FROM mx_settlement_file) f""")
+    full = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(r), '[]') FROM (
+          SELECT file_id, rec_no, rec_type, e2e_id, ngb_ref, outcome FROM mx_settlement_record) r""")
+    revals = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(v), '[]') FROM (
+          SELECT file_id, operator, approver, approval_jti, outcome FROM mx_file_revalidation) v""")
+    uses = psql_json(compose_dir, """
+        SELECT coalesce(json_agg(u), '[]') FROM (SELECT jti, subject, action, target FROM mx_approval_use) u""")
+    return files, full, revals, uses
+
+
+def check_corrections(journal, files, records, rbreaks, revals):
+    breaks = []
+    by_ngb = {f["ngb_file_id"]: f for f in files if f.get("ngb_file_id") and f["status"] != "QUARANTINED"}
+    accepted = Counter(f["replaces"] for f in files if f.get("replaces") and f["status"] != "QUARANTINED")
+    for rep, n in accepted.items():
+        if n > 1:
+            breaks.append(f"O16 {n} accepted corrections of {rep}")
+    recs = defaultdict(list)
+    for r in records:
+        recs[r["file_id"]].append(r)
+    withdrawn = {(b.get("e2e_id"), b.get("file_id"), b.get("rec_no")) for b in rbreaks
+                 if b["break_type"] == "WITHDRAWN_IN_CORRECTION"}
+    for f in files:
+        if not f.get("replaces") or f["status"] == "QUARANTINED":
+            continue
+        orig = by_ngb.get(f["replaces"])
+        if orig is None:
+            breaks.append(f"O16 correction {f['file_id']} accepted without its original {f['replaces']}")
+            continue
+        if orig["file_id"] > f["file_id"] and not any(v["file_id"] == f["file_id"] for v in revals):
+            breaks.append(f"O16 correction {f['file_id']} staged before its original")
+        okeys = {(r["e2e_id"], r["ngb_ref"], r["rec_type"]): r for r in recs[orig["file_id"]]}
+        ckeys = {(r["e2e_id"], r["ngb_ref"], r["rec_type"]) for r in recs[f["file_id"]]}
+        for r in recs[f["file_id"]]:
+            if (r["e2e_id"], r["ngb_ref"], r["rec_type"]) in okeys and r.get("outcome") in ("MATCH", "REVERSE"):
+                breaks.append(f"O16 correction record {f['file_id']}/{r['rec_no']} applied as {r['outcome']}")
+        if f["status"] == "DONE":
+            for k, r in okeys.items():
+                if k not in ckeys and (r["e2e_id"], r["file_id"], r["rec_no"]) not in withdrawn:
+                    breaks.append(f"O16 record {r['file_id']}/{r['rec_no']} dropped by correction {f['file_id']} "
+                                  f"without a WITHDRAWN_IN_CORRECTION break")
+    for r in journal:
+        ev = r.get("evidence") or {}
+        if ev.get("break_type") in ("WITHDRAWN_IN_CORRECTION", "CORRECTION") and r["from_state"] != r["to_state"] \
+                and r["to_state"] != "RECON_EXCEPTION":
+            breaks.append(f"O16 {r['mx_txn_id']} moved {r['from_state']} -> {r['to_state']} by a correction")
+    for v in revals:
+        if v["outcome"] in ("STAGED", "HELD") and (not v["approver"] or v["approver"] == v["operator"]):
+            breaks.append(f"O16 file {v['file_id']} revalidated by {v['operator']}/{v['approver']} (four-eyes)")
+    return breaks
+
+
+def check_approvals(journal, sjournal, brks, revals, uses):
+    breaks = []
+    have = {(u["action"], u["target"], u["subject"]) for u in uses}
+    by_jti = {u["jti"]: u for u in uses}
+
+    def need(action, target, who, operator, what):
+        if not who:
+            breaks.append(f"O17 {what}: no approver")
+        elif (action, str(target), who) not in have:
+            breaks.append(f"O17 {what}: approver {who} presented no verified {action} token for {target}")
+        elif operator and who == operator:
+            breaks.append(f"O17 {what}: approver {who} is the operator")
+
+    for b in brks:
+        if b["status"] != "CLOSED" or b.get("resolution") == "AUTO_MATCHED":
+            continue
+        if b.get("resolution") == "WRITTEN_OFF":
+            need("break.write-off", b["break_id"], b.get("approver"), b.get("operator"), f"break {b['break_id']} write-off")
+            need("break.write-off", b["break_id"], b.get("approver2"), b.get("operator"), f"break {b['break_id']} write-off (2nd)")
+        else:
+            need("break.approve", b["break_id"], b.get("approver"), b.get("operator"), f"break {b['break_id']} closure")
+    actions = {"REVERSAL_REQUESTED": "reversal.request", "REVERSAL_REFUSED": "reversal.refusal",
+               "REVERSAL_CONFIRMED": "reversal.confirmation"}
+    for r in journal:
+        ev = r.get("evidence") or {}
+        act = actions.get(r["entry_type"])
+        if act and ev.get("operator"):          # NGB's REV record confirms with no operator: no approval
+            need(act, r["mx_txn_id"], ev.get("approver"), ev.get("operator"), f"{r['entry_type']} on {r['mx_txn_id']}")
+    for r in sjournal:
+        if r["entry_type"] == "REFUND_RELEASED":
+            who = (r.get("actor") or "").split("+")
+            need("refund.release", r["saga_id"], who[1] if len(who) == 2 else None, who[0],
+                 f"refund release of saga {r['saga_id']}")
+        if r["entry_type"].startswith("RESOLVED_"):
+            ev = r.get("evidence") or {}
+            need("saga.resolve", r["saga_id"], ev.get("approver"), ev.get("operator"), f"resolution of saga {r['saga_id']}")
+    for v in revals:
+        u = by_jti.get(v["approval_jti"])
+        if u is None or u["action"] != "file.revalidate" or u["target"] != str(v["file_id"]) or u["subject"] != v["approver"]:
+            breaks.append(f"O17 revalidation of file {v['file_id']}: token {v['approval_jti']} does not match")
+    return breaks
+
+
 def load_cpr_calls(cpr: str):
     if not cpr:
         return []
@@ -454,16 +562,20 @@ def main() -> int:
     records, rbreaks = load_recon(a.compose_dir)
     brks, bevents = load_breaks(a.compose_dir)
     cpr_calls = load_cpr_calls(a.cpr)
+    files, full_records, revals, uses = load_m8(a.compose_dir)
     breaks = (check(txns, journal, idem, calls) + check_webhooks(txns, journal, deliveries, attempts)
               + check_saga(txns, sagas, sjournal, cpr_calls) + check_recon(txns, journal, records, rbreaks)
-              + check_reversals(txns, journal, records, rbreaks) + check_breaks(txns, journal, records, brks, bevents))
+              + check_reversals(txns, journal, records, rbreaks) + check_breaks(txns, journal, records, brks, bevents)
+              + check_corrections(journal, files, full_records, rbreaks, revals)
+              + check_approvals(journal, sjournal, brks, revals, uses))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "
           f"{len(deliveries)} webhook deliveries {dict(Counter(d['status'] for d in deliveries))}, "
           f"{len(attempts)} webhook attempts at the partner, {len(sagas)} sagas "
           f"{dict(Counter(x['state'] for x in sagas))}, {len(records)} settlement records "
-          f"{dict(Counter(r['outcome'] for r in records))}, {len(rbreaks)} recon breaks")
+          f"{dict(Counter(r['outcome'] for r in records))}, {len(rbreaks)} recon breaks, "
+          f"{sum(1 for f in files if f.get('replaces'))} correction files, {len(uses)} approver tokens used")
     for b in breaks:
         print("BREAK", b)
     print("oracle:", "PASS" if not breaks else f"FAIL ({len(breaks)} breaks)")

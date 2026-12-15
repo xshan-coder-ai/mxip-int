@@ -1,5 +1,6 @@
 package io.meridian.mxtl.saga;
 
+import io.meridian.mxtl.approval.ApprovalVerifier;
 import io.meridian.mxtl.domain.Json;
 import io.meridian.mxtl.repo.SagaRepository;
 import io.meridian.mxtl.service.SagaService;
@@ -33,10 +34,12 @@ public class SagaController {
 
     private final SagaService sagas;
     private final SagaRepository repo;
+    private final ApprovalVerifier approvals;
 
-    public SagaController(SagaService sagas, SagaRepository repo) {
+    public SagaController(SagaService sagas, SagaRepository repo, ApprovalVerifier approvals) {
         this.sagas = sagas;
         this.repo = repo;
+        this.approvals = approvals;
     }
 
     // ---------------------------------------------------------------- quotes (MI)
@@ -110,21 +113,25 @@ public class SagaController {
 
     // ---------------------------------------------------------------- operations (four-eyes) and reads
 
-    public record ReleaseBody(@NotBlank String operator, @NotBlank String approver) {}
+    public record ReleaseBody(@NotBlank String operator, String approver) {}
 
     @PostMapping("/sagas/{id}/refund-release")
-    public ResponseEntity<byte[]> release(@PathVariable String id, @Valid @RequestBody ReleaseBody b) {
-        SagaService.OpResult r = sagas.releaseRefund(id, b.operator(), b.approver());
+    public ResponseEntity<byte[]> release(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
+                                          @Valid @RequestBody ReleaseBody b) {
+        String approver = approvals.verify(token, "refund.release", id, b.operator()).subject();
+        SagaService.OpResult r = sagas.releaseRefund(id, b.operator(), approver);
         if (r.refundTxnId() == null) return Problems.of(r.status(), r.problem(), r.detail(), null);
         return json(r.status(), Json.object(Map.of("refund_txn_id", r.refundTxnId())));
     }
 
-    public record ResolveBody(@NotBlank String decision, @NotBlank String operator, @NotBlank String approver,
+    public record ResolveBody(@NotBlank String decision, @NotBlank String operator, String approver,
                               @NotBlank String evidence) {}
 
     @PostMapping("/sagas/{id}/resolve")
-    public ResponseEntity<byte[]> resolve(@PathVariable String id, @Valid @RequestBody ResolveBody b) {
-        SagaService.OpResult r = sagas.resolve(id, b.decision(), b.operator(), b.approver(), b.evidence());
+    public ResponseEntity<byte[]> resolve(@PathVariable String id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
+                                          @Valid @RequestBody ResolveBody b) {
+        String approver = approvals.verify(token, "saga.resolve", id, b.operator()).subject();
+        SagaService.OpResult r = sagas.resolve(id, b.decision(), b.operator(), approver, b.evidence());
         return r.status() == 200 ? ResponseEntity.noContent().build() : Problems.of(r.status(), r.problem(), r.detail(), null);
     }
 

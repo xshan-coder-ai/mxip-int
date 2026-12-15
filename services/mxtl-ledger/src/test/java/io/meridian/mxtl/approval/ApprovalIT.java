@@ -1,0 +1,180 @@
+package io.meridian.mxtl.approval;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import io.meridian.mxtl.recon.SettlementController;
+import io.meridian.mxtl.recon.SettlementIngest;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
+
+/**
+ * CH-47 TM47-03/TM47-04 (G-02): the approver presents a separate RS256 token, verified by MXTL, single use, bound to
+ * one action and one target, distinct from the operator. Keys are generated per run (test only).
+ */
+@Testcontainers
+@SpringBootTest(properties = {
+        "spring.flyway.enabled=true",
+        "mxtl.outbox.poll-interval=1h",
+        "mxtl.saga.timer-interval=1h",
+        "mxtl.recon.interval=1h"})
+class ApprovalIT {
+
+    @Container @ServiceConnection
+    static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
+
+    @Container @ServiceConnection
+    static RabbitMQContainer rabbit = new RabbitMQContainer("rabbitmq:4-management-alpine");
+
+    static final KeyPair ISSUER = keyPair();
+    static final KeyPair FOREIGN = keyPair();
+    static final Path PUB;
+
+    static {
+        try {
+            PUB = Files.createTempFile("approvals", ".pem");
+            Files.writeString(PUB, "-----BEGIN PUBLIC KEY-----\n"
+                    + Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(ISSUER.getPublic().getEncoded())
+                    + "\n-----END PUBLIC KEY-----\n");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void approvals(DynamicPropertyRegistry r) {
+        r.add("mxtl.approvals.public-key-file", PUB::toString);
+    }
+
+    @Autowired ApprovalVerifier verifier;
+    @Autowired ApprovalProperties props;
+    @Autowired SettlementController settlement;
+    @Autowired SettlementIngest ingest;
+    @Autowired JdbcClient jdbc;
+
+    private static KeyPair keyPair() {
+        try {
+            KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
+            g.initialize(2048);
+            return g.generateKeyPair();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String token(PrivateKey key, String sub, String role, String act, String tgt, long iatOffset, long life,
+                        String jti) throws Exception {
+        long now = Instant.now().getEpochSecond() + iatOffset;
+        Base64.Encoder b = Base64.getUrlEncoder().withoutPadding();
+        String h = b.encodeToString("{\"alg\":\"RS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+        String p = b.encodeToString(("{\"iss\":\"mx-ops-idp\",\"aud\":\"mxtl-approvals\",\"sub\":\"" + sub
+                + "\",\"roles\":[\"" + role + "\"],\"act\":\"" + act + "\",\"tgt\":\"" + tgt + "\",\"jti\":\"" + jti
+                + "\",\"iat\":" + now + ",\"exp\":" + (now + life) + "}").getBytes(StandardCharsets.UTF_8));
+        Signature s = Signature.getInstance("SHA256withRSA");
+        s.initSign(key);
+        s.update((h + "." + p).getBytes(StandardCharsets.US_ASCII));
+        return h + "." + p + "." + b.encodeToString(s.sign());
+    }
+
+    static String ok(String sub, String role, String act, String tgt) throws Exception {
+        return token(ISSUER.getPrivate(), sub, role, act, tgt, 0, 300, UUID.randomUUID().toString());
+    }
+
+    private int status(Runnable r) {
+        return assertThrows(ApprovalException.class, r::run).status();
+    }
+
+    @Test
+    void verifiedSingleUseBoundToActionAndTarget() throws Exception {
+        String t = ok("ops.b", "ops-approver", "break.approve", "41");
+        assertEquals("ops.b", verifier.verify(t, "break.approve", "41", "ops.a").subject());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_approval_use WHERE subject = 'ops.b' AND action = 'break.approve' AND target = '41'")
+                .query(Integer.class).single());
+        assertEquals(401, status(() -> verifier.verify(t, "break.approve", "41", "ops.a")));             // replay
+        assertEquals(401, status(() -> verifier.verify(null, "break.approve", "41", "ops.a")));
+        String other = ok("ops.b", "ops-approver", "break.approve", "42");
+        assertEquals(401, status(() -> verifier.verify(other, "break.approve", "41", "ops.a")));         // target
+        assertEquals(401, status(() -> verifier.verify(other, "break.reject", "42", "ops.a")));          // action
+        String foreign = token(FOREIGN.getPrivate(), "ops.b", "ops-approver", "break.approve", "43", 0, 300, "f1");
+        assertEquals(401, status(() -> verifier.verify(foreign, "break.approve", "43", "ops.a")));
+        String expired = token(ISSUER.getPrivate(), "ops.b", "ops-approver", "break.approve", "43", -1000, 300, "e1");
+        assertEquals(401, status(() -> verifier.verify(expired, "break.approve", "43", "ops.a")));
+        String longLived = token(ISSUER.getPrivate(), "ops.b", "ops-approver", "break.approve", "43", 0, 86_400, "l1");
+        assertEquals(401, status(() -> verifier.verify(longLived, "break.approve", "43", "ops.a")));
+        String tampered = ok("ops.b", "ops-approver", "break.approve", "43");
+        String[] parts = tampered.split("\\.");
+        String forged = parts[0] + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(
+                new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8).replace("ops.b", "ops.z")
+                        .getBytes(StandardCharsets.UTF_8)) + "." + parts[2];
+        assertEquals(401, status(() -> verifier.verify(forged, "break.approve", "43", "ops.a")));
+        String fin = ok("fin.a", "finance-approver", "break.approve", "43");
+        assertEquals(403, status(() -> verifier.verify(fin, "break.approve", "43", "ops.a")));          // role
+        String self = ok("ops.a", "ops-approver", "reversal.request", "T1");
+        assertEquals(422, status(() -> verifier.verify(self, "reversal.request", "T1", "ops.a")));      // four-eyes
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM mx_approval_use WHERE target IN ('42','43','T1')")
+                .query(Integer.class).single());                                                      // refused: unused
+    }
+
+    @Test
+    void twoApproversDistinct() throws Exception {
+        String a = ok("fin.a", "finance-approver", "break.write-off", "51");
+        String a2 = ok("fin.a", "finance-approver", "break.write-off", "51");
+        assertEquals(422, status(() -> verifier.verifyTwo(a, a2, "break.write-off", "51", "ops.a")));
+        String b = ok("fin.b", "finance-approver", "break.write-off", "52");
+        String c = ok("fin.c", "finance-approver", "break.write-off", "52");
+        assertEquals(401, status(() -> verifier.verifyTwo(b, b, "break.write-off", "52", "ops.a")));
+        assertEquals(2, verifier.verifyTwo(b, c, "break.write-off", "52", "ops.a").size());
+    }
+
+    @Test
+    void noIssuerKeyFailsClosed() throws Exception {
+        ApprovalVerifier closed = new ApprovalVerifier(new ApprovalProperties(props.issuer(), props.audience(), "",
+                Duration.ofMinutes(15), Duration.ofSeconds(60)), jdbc, Clock.fixed(Instant.now(), ZoneOffset.UTC));
+        String t = ok("ops.b", "ops-approver", "saga.resolve", "S1");
+        assertEquals(503, status(() -> closed.verify(t, "saga.resolve", "S1", "ops.a")));
+    }
+
+    @Test
+    void revalidationRecordsTheTokenSubjectAsApprover() throws Exception {
+        byte[] raw = "H|NGB|MX|NGB-STL-AP-1|2026-01-02|1|2026-01-02T18:00:00+03:00|1.0|\n".getBytes(StandardCharsets.UTF_8);
+        String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw));
+        SettlementIngest.Result q = ingest.ingest(raw, "ap-1.csv", "m1", sha);                       // no trailer
+        assertEquals("quarantined", q.outcome());
+        String f = String.valueOf(q.fileId());
+        ResponseEntity<byte[]> r = settlement.revalidate(q.fileId(), ok("ops.b", "ops-approver", "file.revalidate", f),
+                new SettlementController.Revalidation("ops.a"));
+        assertEquals(422, r.getStatusCode().value());
+        assertEquals("ops.b", jdbc.sql("SELECT approver FROM mx_file_revalidation WHERE file_id = :f")
+                .param("f", q.fileId()).query(String.class).single());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM mx_file_revalidation v JOIN mx_approval_use u ON u.jti = v.approval_jti
+                 WHERE v.file_id = :f AND u.action = 'file.revalidate' AND u.subject = v.approver""")
+                .param("f", q.fileId()).query(Integer.class).single());
+        assertEquals(401, status(() -> settlement.revalidate(q.fileId(), null, new SettlementController.Revalidation("ops.a"))));
+    }
+}

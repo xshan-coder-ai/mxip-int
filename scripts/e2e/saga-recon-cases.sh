@@ -14,6 +14,7 @@
 #   R3 missing in file -> RECON_EXCEPTION + MISSING_IN_FILE break; R4 unknown in file -> UNMATCHED_BANK_RECORD
 #   break, no transaction created; R5 truncated file -> QUARANTINED, no record staged
 set -euo pipefail
+source "$(dirname "$0")/approval.sh"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMPOSE_DIR="$ROOT/deploy/compose"
 TOKEN="$(cat "$COMPOSE_DIR/.e2e/partner-token")"
@@ -75,8 +76,9 @@ fee_payment() {  # permit -> sets QID, ID, SAGA
     t=$((t+2)); (( t > 30 )) && fail "no saga for payment $ID"; sleep 2; done
   echo "  permit $1 quote $QID payment $ID saga $SAGA"
 }
-op() {  # method path json -> status (body in /tmp/op.body)
-  curl -s -o /tmp/op.body -w '%{http_code}' -X "$1" "$MXTL$2" -H 'Content-Type: application/json' -d "$3"
+op() {  # method path json -> status (body in /tmp/op.body); approval endpoints carry the approver's signed token
+  approval_args "$2" "$3"
+  curl -s -o /tmp/op.body -w '%{http_code}' -X "$1" "$MXTL$2" -H 'Content-Type: application/json' "${APPROVAL_ARGS[@]}" -d "$3"
 }
 
 # ------------------------------------------------------------------------------------------------ saga

@@ -69,9 +69,11 @@ public class ReconService {
     /** One run at a time (run lock); files by business date and sequence, records in order. */
     public void run() {
         List<Long> files = jdbc.sql("""
-                SELECT file_id FROM mx_settlement_file WHERE status = 'STAGED' ORDER BY business_date, file_seq""")
+                SELECT file_id FROM mx_settlement_file WHERE status = 'STAGED'
+                 ORDER BY business_date, replaces IS NOT NULL, file_seq, file_id""")
                 .query(Long.class).list();
         for (Long fileId : files) {
+            if (!originalDone(fileId)) continue;   // a correction waits until its original is reconciled (§4.3)
             Boolean locked = tx.execute(st -> ledger.tryXactLock(RUN_LOCK) ? processFile(fileId) : null);
             if (locked == null) return;   // another replica runs
         }
@@ -95,7 +97,10 @@ public class ReconService {
             own.executeWithoutResult(st -> {
                 jdbc.sql("UPDATE mx_settlement_file SET status = 'DONE' WHERE file_id = :f AND status = 'STAGED'")
                         .param("f", fileId).update();
-                secondPass(fileId);
+                String replaces = jdbc.sql("SELECT replaces FROM mx_settlement_file WHERE file_id = :f")
+                        .param("f", fileId).query(String.class).optional().orElse(null);
+                if (replaces == null) secondPass(fileId);
+                else withdrawals(fileId, replaces);       // a correction says nothing about absent payments
             });
         }
         return true;
@@ -282,6 +287,65 @@ public class ReconService {
         }
         // NGB's creation time has second precision: a payment completed within that second is expected in the
         // next file, not flagged now. UNKNOWN rows without a record stay UNKNOWN (absence is not failure, CH-26 §5.3).
+    }
+
+    // ---------------------------------------------------------------- labelled corrections (§4.3, T40-05)
+
+    private boolean originalDone(long fileId) {
+        return jdbc.sql("""
+                SELECT f.replaces IS NULL OR EXISTS (SELECT 1 FROM mx_settlement_file o
+                                                      WHERE o.ngb_file_id = f.replaces AND o.status = 'DONE')
+                  FROM mx_settlement_file f WHERE f.file_id = :f""")
+                .param("f", fileId).query(Boolean.class).single();
+    }
+
+    /**
+     * Each record of the replaced file that the correction drops (no record with the same e2e_id, ngb_ref and type)
+     * opens WITHDRAWN_IN_CORRECTION; its row goes to RECON_EXCEPTION through SETTLEMENT_BREAK when its state allows,
+     * else a note. Never an automatic undo: no row returns to an earlier state; a person closes the break (mx_resolve).
+     */
+    private void withdrawals(long fileId, String replaces) {
+        List<Rec> dropped = jdbc.sql("""
+                SELECT o.file_id, o.rec_no, o.rec_type, o.e2e_id, o.ngb_ref, o.orig_ngb_ref, o.amount_minor, o.currency,
+                       o.debit_account, o.creditor_account
+                  FROM mx_settlement_record o JOIN mx_settlement_file f ON f.file_id = o.file_id
+                 WHERE f.ngb_file_id = :r AND f.status = 'DONE'
+                   AND NOT EXISTS (SELECT 1 FROM mx_settlement_record c
+                                    WHERE c.file_id = :f AND c.e2e_id = o.e2e_id AND c.ngb_ref = o.ngb_ref
+                                      AND c.rec_type = o.rec_type)
+                 ORDER BY o.rec_no""")
+                .param("r", replaces).param("f", fileId)
+                .query((rs, i) -> new Rec(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getString(6), rs.getLong(7), rs.getString(8), rs.getString(9), rs.getString(10)))
+                .list();
+        for (Rec r : dropped) {
+            Optional<TxnRow> row = ledger.lockTxnByE2e(r.e2e());
+            Map<String, Object> ev = new LinkedHashMap<>();
+            ev.put("evidence_type", "SETTLEMENT_BREAK");
+            ev.put("break_type", "WITHDRAWN_IN_CORRECTION");
+            ev.put("file_id", r.fileId());
+            ev.put("rec_no", r.recNo());
+            ev.put("correction_file_id", fileId);
+            ev.put("replaces", replaces);
+            ev.put("ngb_ref", r.ngbRef());
+            ev.put("rec_type", r.type());
+            String mxTxnId = null;
+            if (row.isPresent()) {
+                TxnRow t = row.get();
+                mxTxnId = t.mxTxnId();
+                if (t.flagged() == null && BREAK_TO_EXCEPTION.contains(t.state())
+                        && ledger.transition(t.mxTxnId(), t.claimVersion(), t.state(), TxnState.RECON_EXCEPTION, null, null)) {
+                    ledger.journal(t.mxTxnId(), "SETTLEMENT_BREAK", t.state(), TxnState.RECON_EXCEPTION, t.claimVersion(),
+                            Json.objectString(ev), null);
+                    sagas.onPaymentState(t.mxTxnId(), TxnState.RECON_EXCEPTION);
+                } else {
+                    ev.put("evidence_type", "SETTLEMENT_NOTE");
+                    ledger.journal(t.mxTxnId(), "SETTLEMENT_NOTE", t.state(), t.state(), t.claimVersion(), Json.objectString(ev), null);
+                }
+            }
+            insertBreak("WITHDRAWN_IN_CORRECTION:" + replaces + ":" + r.e2e() + ":" + r.ngbRef() + ":" + r.type(),
+                    "WITHDRAWN_IN_CORRECTION", mxTxnId, r.e2e(), r.fileId(), r.recNo(), r.minor(), "OPEN", true);
+        }
     }
 
     // ---------------------------------------------------------------- break register

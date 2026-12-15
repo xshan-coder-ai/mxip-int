@@ -1,6 +1,7 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import check, check_breaks, check_recon, check_reversals, check_saga, check_webhooks
+from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_recon, check_reversals,
+                              check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -249,6 +250,54 @@ class BreakOracleTest(unittest.TestCase):
         self.assertTrue(any("names differ" in x for x in check_breaks([TXN], [other], [], [self.BRK], self.EVENTS)))
         orphan = j(5, "MANUAL_RESOLUTION", "RECON_EXCEPTION", "SETTLED", 5000, {"break_id": 99})
         self.assertTrue(any("without a CLOSED break" in x for x in check_breaks([TXN], [orphan], [], [self.BRK], self.EVENTS)))
+
+
+class CorrectionApprovalTest(unittest.TestCase):
+    FILES = [{"file_id": 4, "ngb_file_id": "NGB-STL-4", "replaces": None, "status": "DONE"},
+             {"file_id": 5, "ngb_file_id": "NGB-STL-4-C1", "replaces": "NGB-STL-4", "status": "DONE"}]
+    ORIG = [{"file_id": 4, "rec_no": 1, "rec_type": "POST", "e2e_id": E, "ngb_ref": "N1", "outcome": "REPEAT"},
+            {"file_id": 4, "rec_no": 2, "rec_type": "POST", "e2e_id": "MXE2", "ngb_ref": "N2", "outcome": "REPEAT"}]
+    CORR = [{"file_id": 5, "rec_no": 1, "rec_type": "POST", "e2e_id": E, "ngb_ref": "N1", "outcome": "BREAK_CORRECTION"}]
+    WD = [{"break_type": "WITHDRAWN_IN_CORRECTION", "mx_txn_id": "T2", "e2e_id": "MXE2", "file_id": 4, "rec_no": 2,
+           "status": "OPEN"}]
+
+    def test_clean_correction_passes(self):
+        self.assertEqual([], check_corrections([], self.FILES, self.ORIG + self.CORR, self.WD, []))
+
+    def test_dropped_record_needs_withdrawn_break(self):
+        b = check_corrections([], self.FILES, self.ORIG + self.CORR, [], [])
+        self.assertTrue(any("WITHDRAWN_IN_CORRECTION" in x for x in b))
+
+    def test_correction_never_applies_or_undoes(self):
+        b = check_corrections([], self.FILES, self.ORIG + [dict(self.CORR[0], outcome="MATCH")], self.WD, [])
+        self.assertTrue(any("applied as MATCH" in x for x in b))
+        undo = j(9, "SETTLEMENT_BREAK", "SETTLED", "COMPLETED", 9000, {"break_type": "WITHDRAWN_IN_CORRECTION"})
+        self.assertTrue(any("by a correction" in x for x in check_corrections([undo], self.FILES, self.ORIG + self.CORR, self.WD, [])))
+
+    def test_one_correction_per_file(self):
+        two = self.FILES + [{"file_id": 6, "ngb_file_id": "NGB-STL-4-C2", "replaces": "NGB-STL-4", "status": "STAGED"}]
+        self.assertTrue(any("2 accepted corrections" in x for x in check_corrections([], two, self.ORIG + self.CORR, self.WD, [])))
+
+    BRK = {"break_id": 7, "status": "CLOSED", "resolution": "MANUAL_RESOLUTION", "operator": "ops.a", "approver": "ops.b"}
+    USE = {"jti": "j1", "subject": "ops.b", "action": "break.approve", "target": "7"}
+
+    def test_closure_needs_a_verified_token(self):
+        self.assertEqual([], check_approvals([], [], [self.BRK], [], [self.USE]))
+        self.assertTrue(any("presented no verified" in x for x in check_approvals([], [], [self.BRK], [], [])))
+        other = dict(self.USE, subject="ops.c")
+        self.assertTrue(any("presented no verified" in x for x in check_approvals([], [], [self.BRK], [], [other])))
+
+    def test_reversal_refund_and_revalidation_tokens(self):
+        req = j(3, "REVERSAL_REQUESTED", "SETTLED", "REVERSAL_PENDING", 3000, {"operator": "ops.a", "approver": "ops.b"})
+        self.assertTrue(any("reversal.request" in x for x in check_approvals([req], [], [], [], [])))
+        rel = {"saga_id": "S1", "entry_type": "REFUND_RELEASED", "actor": "fin.a+fin.b", "evidence": {}}
+        self.assertTrue(any("refund.release" in x for x in check_approvals([], [rel], [], [], [])))
+        ok = {"jti": "r1", "subject": "fin.b", "action": "refund.release", "target": "S1"}
+        self.assertEqual([], check_approvals([], [rel], [], [], [ok]))
+        rv = {"file_id": 2, "operator": "ops.a", "approver": "ops.b", "approval_jti": "x", "outcome": "STILL_QUARANTINED"}
+        self.assertTrue(any("revalidation of file 2" in x for x in check_approvals([], [], [], [rv], [])))
+        fine = {"jti": "x", "subject": "ops.b", "action": "file.revalidate", "target": "2"}
+        self.assertEqual([], check_approvals([], [], [], [rv], [fine]))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@
 #        REV of the refunded fee payment -> P1 REFUND_AND_REVERSAL, RECON_EXCEPTION
 #   V5 file 3: a second REV for V1's posting -> P1 DUPLICATE_REVERSAL, state stays REVERSED
 set -euo pipefail
+source "$(dirname "$0")/approval.sh"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMPOSE_DIR="$ROOT/deploy/compose"
 TOKEN="$(cat "$COMPOSE_DIR/.e2e/partner-token")"
@@ -31,8 +32,9 @@ dump() {
 }
 state() { sql "SELECT state FROM mx_transaction WHERE mx_txn_id = '$1'"; }
 partner() { curl -sk "$GW/payments/v1/$1" -H "Authorization: Bearer $TOKEN" | jq -r .status; }
-op() {  # path json -> status (body in /tmp/op.body)
-  curl -s -o /tmp/op.body -w '%{http_code}' -X POST "$MXTL$1" -H 'Content-Type: application/json' -d "$2"
+op() {  # path json -> status (body in /tmp/op.body); approval endpoints carry the approver's signed token
+  approval_args "$1" "$2"
+  curl -s -o /tmp/op.body -w '%{http_code}' -X POST "$MXTL$1" -H 'Content-Type: application/json' "${APPROVAL_ARGS[@]}" -d "$2"
 }
 wait_state() {
   local t=0; until [[ "$(state "$1")" == "$2" ]]; do

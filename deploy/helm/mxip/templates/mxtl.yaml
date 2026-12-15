@@ -86,6 +86,12 @@ spec:
             - { name: MXTL_RECON_MISSING_TOLERANCE_DAYS, value: {{ .missingToleranceDays | default "2" | quote }} }
             - { name: MXTL_RECON_DEBIT_ACCOUNT, value: {{ .debitAccount | default "" | quote }} }
             {{- end }}
+            {{- with $v.approvals }}
+            - { name: MXTL_APPROVALS_ISSUER, value: {{ .issuer | default "mx-ops-idp" | quote }} }
+            {{- if .publicKeySecret }}
+            - { name: MXTL_APPROVALS_PUBLIC_KEY_FILE, value: /run/mx-approvals/issuer.pub.pem }
+            {{- end }}
+            {{- end }}
             # Partner webhook registry as a file: env-var map keys would lose the dashes in client ids.
             - { name: SPRING_CONFIG_ADDITIONAL_LOCATION, value: "optional:file:/config/webhook-targets.yaml" }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5 }
@@ -95,10 +101,18 @@ spec:
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: webhook-targets, mountPath: /config, readOnly: true }
+            {{- if and $v.approvals $v.approvals.publicKeySecret }}
+            - { name: approvals, mountPath: /run/mx-approvals, readOnly: true }
+            {{- end }}
           {{- include "mxip.containerSecurity" (dict) | nindent 10 }}
       volumes:
         - { name: tmp, emptyDir: {} }
         - { name: webhook-targets, configMap: { name: mxtl-webhook-targets } }
+        {{- if and $v.approvals $v.approvals.publicKeySecret }}
+        # Approval issuer public key (CH-47 G-02): an ESO-synced Secret from Vault, key issuer.pub.pem; never in values.
+        - name: approvals
+          secret: { secretName: {{ $v.approvals.publicKeySecret | quote }}, items: [ { key: issuer.pub.pem, path: issuer.pub.pem } ] }
+        {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap

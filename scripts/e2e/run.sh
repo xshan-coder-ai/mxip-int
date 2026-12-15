@@ -41,7 +41,19 @@ services:
   apim:
     volumes:
       - ./.e2e/apim-deployment.toml:${APIM_HOME}/repository/conf/deployment.toml:ro
+  mxtl:
+    environment:
+      MXTL_APPROVALS_PUBLIC_KEY_FILE: /run/mx-approvals/issuer.pub.pem
+    volumes:
+      - ./.e2e/approvals/issuer.pub.pem:/run/mx-approvals/issuer.pub.pem:ro
 YAML
+
+log "2a. Dev-only approval issuer keypair (CH-47 TM47-03/04): scripts sign approver tokens, MXTL gets the public key"
+rm -rf "$OUT/approvals"; mkdir -p "$OUT/approvals"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUT/approvals/issuer.key.pem" 2>/dev/null
+openssl pkey -in "$OUT/approvals/issuer.key.pem" -pubout -out "$OUT/approvals/issuer.pub.pem"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUT/approvals/foreign.key.pem" 2>/dev/null
+chmod 644 "$OUT/approvals/issuer.pub.pem"   # dev-only, generated per run; production key comes from Vault via ESO
 
 log "2b. Dev-only SFTP keys for the settlement pull (CH-40 D-CH40-1): client key, pinned host key"
 rm -rf "$OUT/sftp" "$OUT/ssh"; mkdir -p "$OUT/sftp" "$OUT/ssh"

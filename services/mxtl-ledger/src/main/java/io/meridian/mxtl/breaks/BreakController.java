@@ -1,5 +1,8 @@
 package io.meridian.mxtl.breaks;
 
+import io.meridian.mxtl.approval.ApprovalVerifier;
+import java.util.List;
+
 import io.meridian.mxtl.web.Problems;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -10,6 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -23,9 +27,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class BreakController {
 
     private final BreakService breaks;
+    private final ApprovalVerifier approvals;
 
-    public BreakController(BreakService breaks) {
+    public BreakController(BreakService breaks, ApprovalVerifier approvals) {
         this.breaks = breaks;
+        this.approvals = approvals;
     }
 
     public record Actor(@NotBlank String actor, String note) {}
@@ -38,7 +44,8 @@ public class BreakController {
         }
     }
 
-    public record Approval(@NotBlank String approver, String approver2, String reason) {}
+    /** The approvers are the signed tokens' subjects (X-MX-Approval, X-MX-Approval-2); body names are ignored. */
+    public record Approval(String approver, String approver2, String reason) {}
 
     @GetMapping
     public ResponseEntity<byte[]> list(@RequestParam(value = "status", required = false) String status) {
@@ -72,13 +79,17 @@ public class BreakController {
     }
 
     @PostMapping("/{id}/approve")
-    public ResponseEntity<byte[]> approve(@PathVariable long id, @Valid @RequestBody Approval a) {
-        return answer(breaks.approve(id, a.approver()));
+    public ResponseEntity<byte[]> approve(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
+                                          @RequestBody(required = false) Approval a) {
+        String approver = approvals.verify(token, "break.approve", String.valueOf(id), null).subject();
+        return answer(breaks.approve(id, approver));
     }
 
     @PostMapping("/{id}/reject")
-    public ResponseEntity<byte[]> reject(@PathVariable long id, @Valid @RequestBody Approval a) {
-        return answer(breaks.reject(id, a.approver(), a.reason()));
+    public ResponseEntity<byte[]> reject(@PathVariable long id, @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
+                                         @RequestBody(required = false) Approval a) {
+        String approver = approvals.verify(token, "break.reject", String.valueOf(id), null).subject();
+        return answer(breaks.reject(id, approver, a == null ? null : a.reason()));
     }
 
     @PostMapping("/{id}/write-off")
@@ -87,8 +98,12 @@ public class BreakController {
     }
 
     @PostMapping("/{id}/write-off/approve")
-    public ResponseEntity<byte[]> approveWriteOff(@PathVariable long id, @Valid @RequestBody Approval a) {
-        return answer(breaks.approveWriteOff(id, a.approver(), a.approver2()));
+    public ResponseEntity<byte[]> approveWriteOff(@PathVariable long id,
+                                                  @RequestHeader(value = ApprovalVerifier.HEADER, required = false) String token,
+                                                  @RequestHeader(value = ApprovalVerifier.HEADER_2, required = false) String token2,
+                                                  @RequestBody(required = false) Approval a) {
+        List<ApprovalVerifier.Approval> two = approvals.verifyTwo(token, token2, "break.write-off", String.valueOf(id), null);
+        return answer(breaks.approveWriteOff(id, two.get(0).subject(), two.get(1).subject()));
     }
 
     private static ResponseEntity<byte[]> answer(BreakService.Result r) {

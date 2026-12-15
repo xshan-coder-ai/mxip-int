@@ -65,6 +65,12 @@ mxtl:
     late-registration: ${MXTL_SAGA_LATE_REGISTRATION:false}      # Q-066 (6): off until CPR confirms the operation
     listed-refusal-codes: ${MXTL_SAGA_LISTED_REFUSALS:}          # Q-069: none listed until CPR writes them
     refund-creditor-account: ${MXTL_SAGA_REFUND_CREDITOR:}       # test profiles only; Q-050 blocks go-live
+  approvals:                     # approver identity (CH-47 TM47-03/04, G-02); key from Vault via ESO
+    issuer: ${MXTL_APPROVALS_ISSUER:mx-ops-idp}
+    audience: mxtl-approvals
+    public-key-file: ${MXTL_APPROVALS_PUBLIC_KEY_FILE:}        # empty = every approval refused (fail closed)
+    max-lifetime: 15m
+    clock-skew: 60s
   recon:
     interval: 30s
     missing-tolerance-days: ${MXTL_RECON_MISSING_TOLERANCE_DAYS:2}
