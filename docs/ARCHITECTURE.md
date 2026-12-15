@@ -221,6 +221,11 @@ before") without spending retries; a sweep re-triggers it. CPR operating windows
 the drain margin to the window end: no step event, claims refused, waiting saga clocks paused; at the end the paused
 time is added to the step clock and held steps are released once.
 
+**CPR window completion (M14).** While CPR is closed new fee quotes get 503 with Retry-After. After a window MXTL
+asks for a test-permit call (MI's probe task calls CPR QuoteFee for the CPR test permit); held steps are released and
+clocks resumed only after an OK call completed after the window's end; past the end plus a grace the overrun resumes
+clocks and escalates while steps stay held. Windows can be cancelled or shortened four-eyes, never extended.
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

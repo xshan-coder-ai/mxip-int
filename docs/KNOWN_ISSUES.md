@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M13; M1 baseline below)
+## Verification status (updated 2026-12-15, M14; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,50 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M14 CPR window completion (2026-12-15)
+
+Remainders of Gap 2 and the M13 limits; D-011, D-015, D-016, D-021 unchanged.
+- **Quotes while CPR is closed** (CH-43 §7 rule 2, T43-04): from the drain margin to the window's end
+  `GET /v1/quotes/live` answers 503 `cpr-window` with `Retry-After` (seconds until CPR reopens) when a new quote would
+  follow, and `POST /v1/quotes` refuses a new quote the same way; an unexpired quote issued before the window is still
+  reused. MI relays the 503 and its `Retry-After` without calling CPR (it now copies MXTL's response headers on that
+  blocking call, F10).
+- **Release after a test-permit call** (CH-45 TBL-CH45-10, Q-065 (3)): when a window has ended and steps are HELD or
+  clocks paused, MXTL requests a probe (`mx_cpr_probe`, one open request at a time, the next one
+  `cpr-probe-interval` after a failure, a lost lease expires in 2 min). MI's `CprProbeTask` (10 s) leases it
+  (`POST /v1/cpr/probes/lease`), calls CPR `QuoteFee` for the CPR-designated test permit
+  (`mxtl.saga.cpr-test-permit`) and reports (`POST /v1/cpr/probes/{id}/result`; a fault or timeout is FAILED). Only an OK
+  result completed after the window's end resumes clocks (`CLOCK_RESUMED` reason CPR_PROBE_OK) and releases held steps
+  once (`STEP_RELEASED` with `probe_id`). Without a configured test permit the end itself releases (`NO_TEST_PERMIT`,
+  as CH-45 allows). Past the end plus `cpr-overrun-grace` (30 min) without an OK call the overrun is an outage: clocks
+  resume, `CPR_WINDOW_OVERRUN` per saga, steps stay HELD until an OK call.
+- **Calendar changes** (four-eyes, action `cpr.window`, target the window id): `POST /v1/cpr/windows/{id}/cancel` ends
+  a window now (or before it starts) and `/shorten` moves its end earlier (not before its start or now); never longer
+  (422 `not-shorter`), an ended or cancelled window 409. Every change in `mx_cpr_window_change`. V13 adds
+  `mx_cpr_window.cancelled_at`; the effective end is the earlier of `ends_at` and `cancelled_at`.
+- **Tests:** `CprProbeIT` (overrun, quote refusal and reuse, failed then OK probe, cancel/shorten rules), `CprWindowIT`
+  updated (quote before the window); `scripts/e2e/cpr-window-cases.sh` K1–K5; oracle O27 (no quote recorded while CPR
+  was closed) and O28 (no release before an OK test-permit call after the window's effective end).
+
+**Verified: run 49510358486 (986d65d), all 7 jobs green** (ledger 56 tests incl. `CprProbeIT`, `CprWindowIT` 2; compose e2e with every case script, the oracle on DC1 (881 transactions), the DR drill and the oracle on DC2 (886 transactions), O1–O28 PASS; k8s-e2e; images).
+- K2: quote inside the window → 503 `cpr-window`, `Retry-After` 595 s, no QuoteFee at CPR, nothing recorded.
+- K3: fee paid inside the window (quoted before it): step HELD, clock paused, no RegisterFeePaid.
+- K4: shorten to a later end 422, cancel by one person 422, cancel by two 200; the first two test-permit calls failed
+  and the step stayed HELD; released after OK call 3 (clock paused 40 s), RegisterFeePaid once, REGISTERED.
+- K5: a future window shortened by 30 min and cancelled (200, 200), cancelled again 409.
+
+### Defects found in M14
+58. M14 itself: MI dropped MXTL's `Retry-After` on the 503 because the blocking sender keeps the request headers
+    unless `BLOCKING_SENDER_PRESERVE_REQ_HEADERS` is false (F10); the K2 case caught it.
+
+### M14 limits
+- The quote cut-off (no quote whose validity plus the resolution bound would reach into a window, CH-45 §3) is not
+  built: quotes are refused only from the drain margin.
+- The probe is a QuoteFee on the test permit; a non-locking health operation (the Q-065 (3) alternative) is not
+  modelled. In Kubernetes no test permit is configured, so release happens at the window's end.
+- Overrun escalation is a journal entry per saga (`CPR_WINDOW_OVERRUN`) and the review timer running again; no
+  separate alert rule yet.
 
 ## M13 Webhook and CPR remainders (2026-12-15)
 
@@ -76,9 +120,7 @@ Gaps 1 and 2 (webhook remainders, CPR windows and paused clocks); D-011, D-015, 
   (55 s added), step released, RegisterFeePaid once, REGISTERED.
 
 ### M13 limits
-- Held steps are released automatically when the window ends; the handbook's test-permit probe before release
-  (TBL-CH45-10) is not modelled. Fee quotes during a window are not refused with 503 (T43-04).
-- Windows are added only (no edit or delete endpoint); a mistaken window is corrected by a DBA change.
+- (Closed in M14: test-permit probe before release, quote 503 inside a window, cancel/shorten endpoints.)
 - The not-before sweep re-triggers through the outbox, so a parked delivery is sent up to one sweep interval plus relay
   lag after its time.
 
@@ -582,7 +624,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 ## Gaps (not implemented in v0.1)
 
 1. ~~Webhook delivery~~ done in M3; operator re-delivery and partner "not before" done in M13.
-2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; remaining: test-permit probe before release, quote 503 inside a window, WS-Security.
+2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; remaining: quote cut-off before a window, WS-Security.
 3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; remaining: corrections, lost-window register, ops UI.
 4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
@@ -603,3 +645,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run 49446327812) |
 | M7 Break workflow | Four-eyes mx_resolve, write-off, letters, escalation, pull-fault metric | **Done 2026-12-15** (X1–X8, O14/O15; run 49452072001) |
 | M13 Webhook and CPR remainders | Re-delivery marking, partner not-before, CPR windows with paused clocks | **Done 2026-12-15** (H1–H3, K1–K3, O25/O26; run 49501608047) |
+| M14 CPR window completion | Quote 503 in a window, test-permit release, overrun, cancel/shorten | **Done 2026-12-15** (K1–K5, O27/O28; run 49510358486) |
