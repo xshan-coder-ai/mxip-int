@@ -144,6 +144,7 @@ public class DrRegisterService {
                   FROM mx_lost_window e
                   JOIN LATERAL (SELECT file_id, rec_no, e2e_id FROM mx_settlement_record r
                                  WHERE r.e2e_id = 'MXE' || e.listed_mx_txn_id AND r.rec_type = 'POST'
+                                   AND r.outcome IS NOT NULL        -- reconciled: its break (if any) exists
                                  ORDER BY file_id, rec_no LIMIT 1) r ON true
                  WHERE e.status IN ('OPEN', 'ESCALATED') AND e.listed_mx_txn_id IS NOT NULL
                  FOR UPDATE OF e""")
@@ -182,6 +183,12 @@ public class DrRegisterService {
             event((Long) d[0], "OPEN", "ESCALATED", "reconciliation", "{\"reason\":\"nothing by T+1 10:00\"}");
             escalated++;
         }
+        // A record's UNMATCHED_BANK_RECORD break joins its entry (CH-40 §6.3), also when it was opened later.
+        jdbc.sql("""
+                UPDATE mx_lost_window e SET break_id = b.break_id
+                  FROM mx_recon_break b
+                 WHERE e.break_id IS NULL AND e.e2e_id IS NOT NULL AND b.e2e_id = e.e2e_id
+                   AND b.break_type = 'UNMATCHED_BANK_RECORD'""").update();
         return new MatchResult(matched, candidates, escalated);
     }
 
