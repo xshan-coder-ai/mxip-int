@@ -119,6 +119,19 @@ class ApprovalIT {
     }
 
     @Test
+    void webhookRedeliveryAndCprCalendarAreFourEyes() throws Exception {      // M13
+        assertEquals("ops.a", verifier.verifyOperator(op("ops.a", "webhook.redeliver", "T13"), "webhook.redeliver", "T13").subject());
+        assertEquals("ops.b", verifier.verify(ok("ops.b", "ops-approver", "webhook.redeliver", "T13"),
+                "webhook.redeliver", "T13", "ops.a").subject());
+        String self = ok("ops.a", "ops-approver", "cpr.window", "calendar");
+        assertEquals(422, status(() -> verifier.verify(self, "cpr.window", "calendar", "ops.a")));
+        assertEquals("ops.b", verifier.verify(ok("ops.b", "ops-approver", "cpr.window", "calendar"),
+                "cpr.window", "calendar", "ops.a").subject());
+        String bound = ok("ops.b", "ops-approver", "webhook.redeliver", "T13");
+        assertEquals(401, status(() -> verifier.verify(bound, "webhook.redeliver", "T14", "ops.a")));
+    }
+
+    @Test
     void verifiedSingleUseBoundToActionAndTarget() throws Exception {
         String t = ok("ops.b", "ops-approver", "break.approve", "41");
         assertEquals("ops.b", verifier.verify(t, "break.approve", "41", "ops.a").subject());

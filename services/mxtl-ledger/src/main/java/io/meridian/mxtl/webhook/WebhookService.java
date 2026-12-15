@@ -5,6 +5,7 @@ import io.meridian.mxtl.domain.Json;
 import io.meridian.mxtl.repo.LedgerRepository;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
@@ -95,6 +96,76 @@ public class WebhookService {
         repo.journal(mxTxnId, "WEBHOOK_UNDELIVERABLE", null, null, null,
                 Json.objectString(evidence(eventId, d.get().sequence(), phase, status, reason)), correlationId);
         return true;
+    }
+
+    // ---------------------------------------------------------------- partner "not before" (CH-27 §5.1)
+
+    public record Parked(int status, String problem, String detail) {}
+
+    /**
+     * A partner asked for a long pause (Retry-After, seconds or HTTP-date): the delivery waits until then without
+     * spending retries; shorter values are left to the normal retry (422). Capped at not-before-max.
+     */
+    @Transactional
+    public Parked notBefore(String mxTxnId, String retryAfter, String status, String correlationId) {
+        Optional<LedgerRepository.WebhookDelivery> d = repo.lockWebhookDelivery(mxTxnId);
+        if (d.isEmpty()) return new Parked(404, "not-found", null);
+        Long seconds = retryAfterSeconds(retryAfter);
+        if (seconds == null) return new Parked(422, "retry-after-invalid", retryAfter);
+        java.time.Duration min = props.webhooks().notBeforeMin() == null ? java.time.Duration.ofSeconds(60) : props.webhooks().notBeforeMin();
+        java.time.Duration max = props.webhooks().notBeforeMax() == null ? java.time.Duration.ofHours(24) : props.webhooks().notBeforeMax();
+        if (seconds < min.toSeconds()) return new Parked(422, "retry-after-short", seconds + " s: normal retry");
+        long s = Math.min(seconds, max.toSeconds());
+        Instant until = Instant.now().plusSeconds(s);
+        if (!repo.webhookParkUntil(mxTxnId, until, status)) return new Parked(409, "not-pending", d.get().status());
+        Map<String, Object> ev = evidence(d.get().eventId(), d.get().sequence(), "POST", status, "not-before");
+        ev.put("retry_after_s", s);
+        ev.put("not_before_ms", until.toEpochMilli());
+        repo.journal(mxTxnId, "WEBHOOK_NOT_BEFORE", null, null, null, Json.objectString(ev), correlationId);
+        return new Parked(204, null, null);
+    }
+
+    static Long retryAfterSeconds(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String v = raw.trim();
+        if (v.matches("^[0-9]{1,9}$")) return Long.parseLong(v);
+        try {
+            Instant at = java.time.ZonedDateTime.parse(v, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+            return Math.max(0, java.time.Duration.between(Instant.now(), at).toSeconds());
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    /** Deliveries whose "not before" passed get a webhook-dispatch trigger (payment.webhook-retry only). */
+    @Transactional
+    public int releaseNotBefore() {
+        List<String> due = repo.releaseNotBefore(100);
+        for (String id : due) repo.outbox(id, "payment.webhook-retry", "{\"mx_txn_id\":\"" + id + "\",\"reason\":\"not-before\"}");
+        return due.size();
+    }
+
+    // ---------------------------------------------------------------- re-delivery marking (TBL-CH36-09)
+
+    /**
+     * Operator + approver (verified by the controller): an undelivered webhook is sent again with its original event_id
+     * and sequence (never a new one), through a webhook-dispatch trigger only. Already delivered: 409.
+     */
+    @Transactional
+    public Parked redeliver(String mxTxnId, String operator, String approver, String correlationId) {
+        Optional<LedgerRepository.WebhookDelivery> d = repo.lockWebhookDelivery(mxTxnId);
+        if (d.isEmpty()) return new Parked(404, "not-found", null);
+        LedgerRepository.WebhookDelivery del = d.get();
+        if (del.deliveredSequence() != null && del.deliveredSequence() >= del.sequence()) {
+            return new Parked(409, "already-delivered", "sequence " + del.sequence());
+        }
+        if (!repo.webhookMarkRedelivery(mxTxnId)) return new Parked(409, "not-redeliverable", del.status());
+        repo.outbox(mxTxnId, "payment.webhook-retry", "{\"mx_txn_id\":\"" + mxTxnId + "\",\"reason\":\"redelivery\"}");
+        Map<String, Object> ev = evidence(del.eventId(), del.sequence(), null, del.status(), "redelivery-marked");
+        ev.put("operator", operator);
+        ev.put("approver", approver);
+        repo.journal(mxTxnId, "WEBHOOK_REDELIVERY_MARKED", null, null, null, Json.objectString(ev), correlationId);
+        return new Parked(204, null, null);
     }
 
     private static Map<String, Object> evidence(String eventId, Integer seq, String phase, String status, String reason) {

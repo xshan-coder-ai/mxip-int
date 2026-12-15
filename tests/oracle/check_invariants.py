@@ -58,6 +58,11 @@ Checks implemented here:
       its partner's profile allows (else the currency default)
   O24 outbox (D-023, CH-08 §8C, M12): no row lost (every row published after the drain) and, per aggregate, rows are
       published in id order
+  O25 webhook operations (CH-36 TBL-CH36-09, CH-27 §5.1, M13): a re-delivered webhook reaches the partner with the
+      event_id and sequence recorded when it was marked; a parked delivery ("not before") gets no partner attempt
+      before its time and is then delivered with the same event_id
+  O26 CPR windows (D-CH43-2, M13): no CPR attempt and no step re-drive inside a window; every paused clock resumed
+      once the window ended; a saga sent to review by its step clock had waited the review time net of paused time
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -282,10 +287,14 @@ def check(txns, journal, idem, calls):
 def load_saga(compose_dir: str):
     sagas = psql_json(compose_dir, """
         SELECT coalesce(json_agg(s), '[]') FROM (
-          SELECT saga_id, state, mx_txn_id, refund_txn_id FROM mx_saga) s""")
+          SELECT saga_id, state, mx_txn_id, refund_txn_id,
+                 (extract(epoch FROM paid_at) * 1000)::bigint AS paid_ms,
+                 (extract(epoch FROM clock_paused_total) * 1000)::bigint AS paused_ms,
+                 clock_paused_at IS NOT NULL AS paused_now FROM mx_saga) s""")
     sjournal = psql_json(compose_dir, """
         SELECT coalesce(json_agg(j ORDER BY j.id), '[]') FROM (
-          SELECT id, saga_id, entry_type, from_state, to_state, actor, evidence FROM mx_saga_journal) j""")
+          SELECT id, saga_id, entry_type, from_state, to_state, actor, evidence,
+                 (extract(epoch FROM recorded_at) * 1000)::bigint AS recorded_ms FROM mx_saga_journal) j""")
     return sagas, sjournal
 
 
@@ -586,6 +595,58 @@ def check_outbox(rows):
     return breaks
 
 
+def check_webhook_ops(journal, attempts, tolerance_ms=1500):
+    breaks = []
+    by_event = defaultdict(list)
+    for a in attempts:
+        by_event[a.get("event_id")].append(a)
+    for r in journal:
+        ev = r.get("evidence") or {}
+        if r["entry_type"] == "WEBHOOK_REDELIVERY_MARKED":
+            ok = [a for a in by_event.get(ev.get("event_id"), []) if 200 <= int(a.get("status") or 0) < 300
+                  and int(a.get("sequence") or 0) == int(ev.get("sequence") or -1)
+                  and int(a.get("received_ms") or 0) >= r["recorded_ms"] - tolerance_ms]
+            if not ok:
+                breaks.append(f"O25 re-delivery of {ev.get('event_id')} (sequence {ev.get('sequence')}) for {r['mx_txn_id']} never "
+                              f"reached the partner with that event_id and sequence")
+        if r["entry_type"] == "WEBHOOK_NOT_BEFORE":
+            nb = int(ev.get("not_before_ms") or 0)
+            early = [a for a in by_event.get(ev.get("event_id"), [])
+                     if r["recorded_ms"] + tolerance_ms < int(a.get("received_ms") or 0) < nb - tolerance_ms]
+            if early:
+                breaks.append(f"O25 partner called for {ev.get('event_id')} before its not-before ({len(early)} attempts)")
+            later = [a for a in by_event.get(ev.get("event_id"), []) if 200 <= int(a.get("status") or 0) < 300
+                     and int(a.get("received_ms") or 0) >= nb - tolerance_ms]
+            if not later:
+                breaks.append(f"O25 parked webhook {ev.get('event_id')} for {r['mx_txn_id']} never delivered after its not-before")
+    return breaks
+
+
+def check_cpr_windows(windows, sagas, sjournal, review_ms=3_600_000, now_ms=None):
+    breaks = []
+    now_ms = now_ms or int(time.time() * 1000)
+    spans = [(w["starts_ms"], w["ends_ms"]) for w in windows]
+    by_saga = {x["saga_id"]: x for x in sagas}
+    for r in sjournal:
+        if r["entry_type"] in ("CPR_ATTEMPT_STARTED", "STEP_REDRIVEN") and any(s <= r["recorded_ms"] < e for s, e in spans):
+            breaks.append(f"O26 {r['entry_type']} for saga {r['saga_id']} inside a CPR window")
+        if r["entry_type"] == "STEP_CLOCK_REVIEW":
+            sg = by_saga.get(r["saga_id"]) or {}
+            if sg.get("paid_ms") and r["recorded_ms"] - sg["paid_ms"] - (sg.get("paused_ms") or 0) < review_ms:
+                breaks.append(f"O26 saga {r['saga_id']} sent to review before its step clock (net of pauses) ran out")
+    open_windows = any(s <= now_ms < e for s, e in spans)
+    if not open_windows:
+        for sg in sagas:
+            if sg.get("paused_now"):
+                breaks.append(f"O26 saga {sg['saga_id']} clock still paused with no CPR window open")
+    paused = Counter(r["saga_id"] for r in sjournal if r["entry_type"] == "CLOCK_PAUSED")
+    resumed = Counter(r["saga_id"] for r in sjournal if r["entry_type"] == "CLOCK_RESUMED")
+    for sid, n in paused.items():
+        if not open_windows and resumed.get(sid, 0) != n:
+            breaks.append(f"O26 saga {sid}: {n} pauses, {resumed.get(sid, 0)} resumes")
+    return breaks
+
+
 BUSINESS_DAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 ... Thursday=3 (NGB placeholder, Q-058)
 NGB_TZ = dt.timezone(dt.timedelta(hours=3))
 
@@ -832,6 +893,10 @@ def main() -> int:
     currencies = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(c), '[]') FROM (SELECT code, max_accept_decimals FROM mx_currency) c""")
     outbox = load_outbox(a.compose_dir)
+    cpr_windows = psql_json(a.compose_dir, """
+        SELECT coalesce(json_agg(w), '[]') FROM (
+          SELECT window_id, (extract(epoch FROM starts_at) * 1000)::bigint AS starts_ms,
+                 (extract(epoch FROM ends_at) * 1000)::bigint AS ends_ms FROM mx_cpr_window) w""")
     runbook = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(r ORDER BY r.id), '[]') FROM (
           SELECT id, step, operator, approver FROM mx_dr_runbook) r""")
@@ -844,7 +909,8 @@ def main() -> int:
               + check_lost_windows(files, brks, holidays=holidays)
               + check_dr(dr_entries, dr_holds, full_records, uses, a.dr_finality_hours * 3_600_000)
               + check_failover(txns, journal, calls, attempts, runbook)
-              + check_profiles(txns, profiles, currencies) + check_outbox(outbox))
+              + check_profiles(txns, profiles, currencies) + check_outbox(outbox)
+              + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

@@ -45,8 +45,12 @@
   <header name="X-MX-Sequence" scope="transport" expression="$ctx:wh_seq"/>
   <property name="messageType" value="application/json" scope="axis2"/>
   <property name="ContentType" value="application/json" scope="axis2"/>
+  <!-- 429/503 come back inline (not as faults) so the partner's Retry-After header can be read (M13) -->
+  <property name="non.error.http.status.codes" value="429,503" scope="axis2"/>
   <call blocking="true"><endpoint key="WebhookTargetEP"/></call>
   <property name="wh_status" expression="$axis2:HTTP_SC"/>
+  <property name="wh_retry_after" expression="$trp:Retry-After"/>
+  <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
   <filter source="$ctx:wh_status" regex="^2[0-9][0-9]$">
     <then/>
     <else><sequence key="WebhookClassifySeq"/></else>

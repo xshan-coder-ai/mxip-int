@@ -16,14 +16,20 @@ public class SagaTimers {
 
     private static final Logger log = LoggerFactory.getLogger(SagaTimers.class);
     private final SagaService sagas;
+    private final CprWindowService windows;
 
-    public SagaTimers(SagaService sagas) {
+    public SagaTimers(SagaService sagas, CprWindowService windows) {
         this.sagas = sagas;
+        this.windows = windows;
     }
 
     @Scheduled(fixedDelayString = "${mxtl.saga.timer-interval}", initialDelay = 10_000)
     public void tick() {
         try {
+            CprWindowService.Tick w = windows.tick();             // first: pause/hold or resume/release (D-CH43-2)
+            if (w.paused() + w.held() + w.resumed() + w.released() > 0) {
+                log.info("cpr window: paused={} held={} resumed={} released={}", w.paused(), w.held(), w.resumed(), w.released());
+            }
             int closed = sagas.closeExpiredQuotes();
             int cancelled = sagas.expirePendingPayments();
             int unknown = sagas.closeOpenAttemptsPastDeadline();

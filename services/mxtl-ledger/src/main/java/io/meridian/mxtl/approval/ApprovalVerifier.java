@@ -47,14 +47,15 @@ public class ApprovalVerifier {
             Map.entry("saga.resolve", OPS), Map.entry("file.revalidate", OPS),
             Map.entry("dr.register", OPS), Map.entry("dr.present", OPS), Map.entry("dr.absent", OPS),
             Map.entry("dr.declare", OPS), Map.entry("dr.epoch", OPS), Map.entry("dr.full-mode", OPS),
-            Map.entry("dr.recreate", OPS), Map.entry("dr.resume", OPS));
+            Map.entry("dr.recreate", OPS), Map.entry("dr.resume", OPS), Map.entry("webhook.redeliver", OPS),
+            Map.entry("cpr.window", OPS));
 
     /** Operations actions an operator performs (M9): each needs the operator's own signed token (use=operator). */
     public static final Set<String> OPERATOR_ACTIONS = Set.of(
             "break.acknowledge", "break.bank-query", "break.bank-answer", "break.propose", "break.write-off-propose",
             "reversal.request", "reversal.refusal", "reversal.confirmation", "refund.release", "saga.resolve",
             "file.revalidate", "dr.register", "dr.present", "dr.absent", "dr.declare", "dr.epoch", "dr.full-mode",
-            "dr.recreate", "dr.resume");
+            "dr.recreate", "dr.resume", "webhook.redeliver", "cpr.window");
 
     public record Approval(String subject, String jti, List<String> roles) {}
 

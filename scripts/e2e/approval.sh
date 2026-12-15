@@ -36,6 +36,7 @@ approval_args() {
     /v1/transactions/*/reversal-*|/v1/sagas/*/refund-release|/v1/sagas/*/resolve|/v1/settlement-files/*/revalidate) opact=x ;;
     /v1/dr/lost-window|/v1/dr/lost-window/*/present|/v1/dr/lost-window/*/absent|/v1/dr/lost-window/*/recreate) opact=x ;;
     /v1/dr/site/*) opact=x ;;
+    /v1/webhooks/*/redeliver|/v1/cpr/windows) opact=x ;;
   esac
   case "$path" in
     /v1/recon/breaks/*/write-off/approve) act=break.write-off; role=finance-approver ;;
@@ -55,9 +56,12 @@ approval_args() {
     /v1/dr/site/epoch) act=dr.epoch ;;
     /v1/dr/site/full-mode) act=dr.full-mode ;;
     /v1/dr/site/resume) act=dr.resume ;;
+    /v1/webhooks/*/redeliver) act=webhook.redeliver ;;
+    /v1/cpr/windows) act=cpr.window ;;
     *) [[ -z "$opact" ]] && return 0 ;;
   esac
-  tgt=$(sed -E 's#^/v1/(recon/breaks|transactions|sagas|settlement-files|dr/lost-window)/([^/]+)/.*#\2#' <<<"$path")
+  tgt=$(sed -E 's#^/v1/(recon/breaks|transactions|sagas|settlement-files|dr/lost-window|webhooks)/([^/]+)/.*#\2#' <<<"$path")
+  [[ "$path" == /v1/cpr/windows ]] && tgt=calendar
   [[ "$path" == /v1/dr/lost-window || "$path" == /v1/dr/site/* ]] && tgt=$(jq -r '.declaration_id' <<<"$json")
   [[ "$opact" == x ]] && opact="$act"
   op=$(jq -r '.operator // .actor // empty' <<<"$json")

@@ -48,6 +48,30 @@
       <drop/>
     </then>
     <else>
+      <!-- A long partner Retry-After parks the delivery in MXTL ("not before", CH-27 §5.1): ack without spending a
+           retry; MXTL re-triggers it when the time comes. A short one (MXTL answers 422) is an ordinary retry. -->
+      <filter xpath="$ctx:wh_phase = 'POST' and string-length($ctx:wh_retry_after) &gt; 0">
+        <then>
+          <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/not-before')"/>
+          <payloadFactory media-type="json">
+            <format>{"retry_after":"$1","status":"$2"}</format>
+            <args><arg evaluator="xml" expression="$ctx:wh_retry_after"/><arg evaluator="xml" expression="$ctx:wh_status"/></args>
+          </payloadFactory>
+          <property name="non.error.http.status.codes" value="404,409,422" scope="axis2"/>
+          <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+          <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
+          <filter source="$axis2:HTTP_SC" regex="204">
+            <then>
+              <log category="INFO">
+                <property name="event" value="webhook-not-before"/>
+                <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+                <property name="retry_after" expression="$ctx:wh_retry_after"/>
+              </log>
+              <drop/>
+            </then>
+          </filter>
+        </then>
+      </filter>
       <filter source="$ctx:wh_phase" regex="POST">
         <then>
           <property name="uri.var.ledger_path" expression="fn:concat('/v1/webhooks/', $ctx:mx_txn_id, '/attempt-failed')"/>

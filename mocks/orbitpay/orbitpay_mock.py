@@ -26,7 +26,7 @@ PORT = int(os.environ.get("PORT", "8080"))
 _lock = threading.Lock()
 _attempts = []          # every POST
 _accepted = set()       # event_ids accepted with 2xx
-_fail = {"count": 0, "status": 503}
+_fail = {"count": 0, "status": 503, "retry_after": None}   # retry_after: seconds sent as Retry-After (M13)
 
 
 def verify(ts, sig_header, body):
@@ -57,9 +57,11 @@ class Handler(BaseHTTPRequestHandler):
             return b"".join(parts)
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
 
-    def _send(self, status, obj):
+    def _send(self, status, obj, headers=None):
         data = json.dumps(obj).encode()
         self.send_response(status)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -81,6 +83,7 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 _fail["count"] = int(cfg.get("count", 1))
                 _fail["status"] = int(cfg.get("status", 503))
+                _fail["retry_after"] = cfg.get("retry_after")
             self._send(200, dict(_fail))
             return
         if self.path == "/__admin/reset":
@@ -97,12 +100,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             ok, reason, payload = False, "invalid-json", {}
         event_id = self.headers.get("X-MX-Event-Id") or payload.get("event_id")
+        extra = {}
         with _lock:
             if not ok:
                 status = 401
             elif _fail["count"] > 0:
                 _fail["count"] -= 1
                 status = _fail["status"]
+                if _fail.get("retry_after") is not None:
+                    extra = {"Retry-After": str(_fail["retry_after"])}
             else:
                 status = 200
                 if event_id in _accepted:
@@ -114,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
                 "payment_status": payload.get("status"), "body_event_id_matches_header":
                     (payload.get("event_id") == self.headers.get("X-MX-Event-Id")) if ok else None,
             })
-        self._send(status, {"received": status == 200})
+        self._send(status, {"received": status == 200}, extra)
 
     def log_message(self, fmt, *args):
         pass

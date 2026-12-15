@@ -79,6 +79,8 @@ services:
       MXTL_SAGA_REFUND_CREDITOR: NGB0099990001
       MXTL_SAGA_ATTEMPTDEADLINE: 30s       # relaxed binding: mxtl.saga.attempt-deadline
       MXTL_SAGA_TIMERINTERVAL: 5s
+      MXTL_SAGA_CPRDRAINMARGIN: 0s           # lab: CPR windows start exactly at starts_at (production 15 min)
+      MXTL_WEBHOOK_NOTBEFOREMIN: 10s         # lab: a partner Retry-After of 10 s or more parks the delivery (prod 60 s)
       MXTL_RECON_MISSING_TOLERANCE_DAYS: "0"   # lab: one business date per run; production 2 (CH-40 §5.2)
       MXTL_RECON_INTERVAL: 10s
       MXTL_RECON_DEBIT_ACCOUNT: OPSETTLE01     # the NGB mock's settlement debit account

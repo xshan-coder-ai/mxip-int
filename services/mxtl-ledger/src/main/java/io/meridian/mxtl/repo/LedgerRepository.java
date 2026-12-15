@@ -189,6 +189,35 @@ public class LedgerRepository {
                 .param("seq", sequence).param("id", mxTxnId).update();
     }
 
+    /** Partner "not before" (CH-27 §5.1): the delivery waits, lease released; the sweep re-triggers it after. */
+    public boolean webhookParkUntil(String mxTxnId, java.time.Instant notBefore, String status) {
+        return jdbc.sql("""
+                UPDATE mx_webhook_delivery SET not_before = :nb, delivering_until = NULL, last_phase = 'POST',
+                       last_status = :s, last_reason = 'not-before', attempts = attempts + 1, updated_at = now()
+                 WHERE mx_txn_id = :id AND status = 'PENDING'""")
+                .param("nb", java.sql.Timestamp.from(notBefore)).param("s", status).param("id", mxTxnId).update() == 1;
+    }
+
+    /** Deliveries whose "not before" passed: cleared and returned for a webhook-dispatch trigger. */
+    public List<String> releaseNotBefore(int limit) {
+        return jdbc.sql("""
+                UPDATE mx_webhook_delivery SET not_before = NULL, updated_at = now()
+                 WHERE mx_txn_id IN (SELECT mx_txn_id FROM mx_webhook_delivery
+                                      WHERE status = 'PENDING' AND not_before <= now()
+                                      ORDER BY not_before LIMIT :n FOR UPDATE SKIP LOCKED)
+                RETURNING mx_txn_id""").param("n", limit).query(String.class).list();
+    }
+
+    /** Re-delivery marking (TBL-CH36-09): same event_id and sequence, back to PENDING, nothing else changes. */
+    public boolean webhookMarkRedelivery(String mxTxnId) {
+        return jdbc.sql("""
+                UPDATE mx_webhook_delivery SET status = 'PENDING', delivering_until = NULL, not_before = NULL,
+                       last_reason = 'redelivery-marked', updated_at = now()
+                 WHERE mx_txn_id = :id AND status IN ('UNDELIVERABLE', 'PENDING')
+                   AND (delivered_sequence IS NULL OR delivered_sequence < sequence)""")
+                .param("id", mxTxnId).update() == 1;
+    }
+
     public void webhookUndeliverable(String mxTxnId, String phase, String status, String reason) {
         jdbc.sql("""
                 UPDATE mx_webhook_delivery

@@ -54,10 +54,13 @@ mxtl:
     lease: 15s                # >= MI webhook POST timeout (10 s) + margin (CH-27, COR-049)
     default-target: ${MXTL_WEBHOOK_DEFAULT_TARGET:}
     targets: {}
+    not-before-min: ${MXTL_WEBHOOK_NOTBEFOREMIN:60s}   # a partner Retry-After at least this long parks the delivery
+    not-before-max: 24h                                  # longer values are capped (CH-27 §5.1)
   dispatch:
     max-not-sent-retries: 120 # ~10 min at the 5 s retry TTL; then the D-021 re-drive takes over
   saga:
     quote-validity: 30m          # CPR's expiry when it gives none (fictional, CH-45 TBL-CH45-02)
+    cpr-drain-margin: ${MXTL_SAGA_CPRDRAINMARGIN:15m}   # no CPR step event from this long before a window (D-CH43-2)
     quote-skew: 60s
     step-event-deadline: 2m      # DUE step not attempted by then: re-driven at its current step_version
     attempt-deadline: 60s        # OPEN attempt past it: CPR_UNKNOWN (TBL-CH38-13; 20 + 20 + 20 s)

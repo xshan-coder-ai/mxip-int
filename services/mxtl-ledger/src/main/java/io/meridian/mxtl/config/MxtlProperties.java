@@ -27,7 +27,7 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
      * CH-12 §7); defaultTarget is for labs only and empty in production.
      */
     public record Webhooks(String signerUrl, Duration signerTimeout, Duration lease, String defaultTarget,
-                           java.util.Map<String, String> targets) {}
+                           java.util.Map<String, String> targets, Duration notBeforeMin, Duration notBeforeMax) {}
 
     public record Redrive(Duration receivedOlderThan, Duration submittingDeadline) {}
 
@@ -41,7 +41,8 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
      */
     public record Saga(Duration quoteValidity, Duration quoteSkew, Duration stepEventDeadline, Duration attemptDeadline,
                        Duration reviewAfter, Duration timerInterval, boolean lateRegistration,
-                       java.util.List<String> listedRefusalCodes, String refundCreditorAccount) {}
+                       java.util.List<String> listedRefusalCodes, String refundCreditorAccount,
+                       Duration cprDrainMargin) {}
 
     /**
      * Reconciliation (CH-40). missingToleranceDays: business days a COMPLETED row may be missing before it opens

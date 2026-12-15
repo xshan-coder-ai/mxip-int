@@ -112,7 +112,7 @@ public class SagaRepository {
     private static final String SAGA_COLS = """
             s.saga_id, s.quote_id, s.permit_id, s.client_id, s.mx_txn_id, s.refund_txn_id, s.state, s.saga_version,
             q.cpr_quote_ref, q.amount_minor, q.amount_text, q.currency, q.expires_at <= now(),
-            coalesce(s.paid_at <= now() - CAST(:review AS interval), false)""";
+            coalesce(s.paid_at + s.clock_paused_total <= now() - CAST(:review AS interval), false)""";
 
     private static SagaRow saga(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new SagaRow(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
@@ -177,6 +177,11 @@ public class SagaRepository {
     }
 
     // ---------------------------------------------------------------- steps
+
+    public void holdStep(String stepId, String reason) {
+        jdbc.sql("UPDATE mx_saga_step SET status = 'HELD', held_reason = :r, deadline_at = NULL WHERE step_id = :id AND status = 'DUE'")
+                .param("r", reason).param("id", stepId).update();
+    }
 
     public void insertStep(String stepId, String sagaId, String kind, int attemptNo, Duration eventDeadline) {
         jdbc.sql("""
@@ -260,7 +265,8 @@ public class SagaRepository {
     public List<String> sagasForReview(Duration review, int limit) {
         return jdbc.sql("""
                 SELECT saga_id FROM mx_saga s
-                 WHERE state IN ('PAID','LATE_REG_REQUESTED','CPR_UNKNOWN') AND paid_at <= now() - CAST(:r AS interval)
+                 WHERE state IN ('PAID','LATE_REG_REQUESTED','CPR_UNKNOWN')
+                   AND paid_at + clock_paused_total <= now() - CAST(:r AS interval)   -- paused CPR windows excluded
                    AND clock_paused_at IS NULL
                    AND NOT EXISTS (SELECT 1 FROM mx_saga_step st WHERE st.saga_id = s.saga_id AND st.status = 'OPEN')
                  LIMIT :n FOR UPDATE SKIP LOCKED""")

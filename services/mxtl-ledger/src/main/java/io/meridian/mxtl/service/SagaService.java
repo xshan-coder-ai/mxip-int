@@ -49,8 +49,11 @@ public class SagaService {
     private final LedgerRepository ledger;
     private final SagaRepository sagas;
     private final MxtlProperties props;
+    private final io.meridian.mxtl.saga.CprWindowService windows;
 
-    public SagaService(LedgerRepository ledger, SagaRepository sagas, MxtlProperties props) {
+    public SagaService(LedgerRepository ledger, SagaRepository sagas, MxtlProperties props,
+                       io.meridian.mxtl.saga.CprWindowService windows) {
+        this.windows = windows;
         this.ledger = ledger;
         this.sagas = sagas;
         this.props = props;
@@ -231,6 +234,11 @@ public class SagaService {
     private void newStep(String sagaId, String kind) {
         String stepId = Ulid.next();
         sagas.insertStep(stepId, sagaId, kind, sagas.nextAttemptNo(sagaId, kind), props.saga().stepEventDeadline());
+        if (windows.closed()) {                       // CPR window (D-CH43-2): no step event; released when it ends
+            sagas.holdStep(stepId, "CPR_WINDOW");
+            sagas.journal(sagaId, "STEP_HELD", null, null, stepId, null, "mxtl", "{\"reason\":\"CPR_WINDOW\"}");
+            return;
+        }
         publishStep(sagaId, stepId, 1);
     }
 
@@ -277,6 +285,7 @@ public class SagaService {
         SagaRow s = sagas.lockSaga(st.get().sagaId(), review()).orElseThrow();
         if (!STEP_STATES.contains(s.state())) return new StepClaim(409, "saga-not-runnable", null);
         if (sagas.hasOpenStep(s.sagaId())) return new StepClaim(409, "attempt-open", null);
+        if (windows.closed()) return new StepClaim(409, "cpr-window", null);   // claims refused while CPR is closed
         if (!sagas.claimStep(stepId, version, props.saga().stepEventDeadline())) return new StepClaim(409, "stale-step", null);
         LedgerRepository.TxnRow pay = ledger.lockTxn(s.mxTxnId()).orElseThrow();
         Map<String, Object> m = new LinkedHashMap<>();

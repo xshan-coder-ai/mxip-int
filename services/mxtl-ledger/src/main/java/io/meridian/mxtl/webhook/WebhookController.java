@@ -63,6 +63,16 @@ public class WebhookController {
                 ? ResponseEntity.noContent().build() : Problems.of(404, "not-found", "no webhook for this payment", id);
     }
 
+    public record NotBefore(String retryAfter, String status) {}
+
+    /** MI reports a partner Retry-After: 204 parked until then (MI acks); 422 too short (MI retries normally). */
+    @PostMapping("/not-before")
+    public ResponseEntity<byte[]> notBefore(@PathVariable String id, @RequestBody NotBefore body,
+                                            @RequestHeader(name = "X-Correlation-ID", required = false) String corr) {
+        WebhookService.Parked p = webhooks.notBefore(id, body.retryAfter(), body.status(), corr);
+        return p.status() == 204 ? ResponseEntity.noContent().build() : Problems.of(p.status(), p.problem(), p.detail(), id);
+    }
+
     public record Undeliverable(String eventId, @NotBlank String phase, String status, String reason) {}
 
     @PostMapping("/undeliverable")

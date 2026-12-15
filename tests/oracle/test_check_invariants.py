@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
+from check_invariants import (check, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -430,6 +430,42 @@ class ProfileOutboxTest(unittest.TestCase):
         self.assertTrue(any("never published" in x for x in check_outbox(rows + [dict(rows[1], id=3, published_us=None)])))
         swapped = [dict(rows[0], published_us=30), rows[1]]
         self.assertTrue(any("before earlier row" in x for x in check_outbox(swapped)))
+
+
+class M13OracleTest(unittest.TestCase):
+    def test_redelivery_keeps_event_and_sequence(self):
+        j = [{"mx_txn_id": "T1", "entry_type": "WEBHOOK_REDELIVERY_MARKED", "recorded_ms": 1000,
+              "evidence": {"event_id": "evt-1", "sequence": 2}}]
+        ok = [{"event_id": "evt-1", "sequence": 2, "status": 200, "received_ms": 1500}]
+        self.assertEqual([], check_webhook_ops(j, ok))
+        self.assertTrue(any("O25" in x for x in check_webhook_ops(j, [dict(ok[0], sequence=3)])))   # new sequence
+        self.assertTrue(any("O25" in x for x in check_webhook_ops(j, [dict(ok[0], event_id="evt-9")])))
+
+    def test_not_before_honoured(self):
+        j = [{"mx_txn_id": "T1", "entry_type": "WEBHOOK_NOT_BEFORE", "recorded_ms": 1000,
+              "evidence": {"event_id": "evt-1", "sequence": 1, "not_before_ms": 21000}}]
+        first = {"event_id": "evt-1", "sequence": 1, "status": 503, "received_ms": 900}
+        done = {"event_id": "evt-1", "sequence": 1, "status": 200, "received_ms": 21500}
+        self.assertEqual([], check_webhook_ops(j, [first, done]))
+        early = dict(done, status=503, received_ms=8000)
+        self.assertTrue(any("before its not-before" in x for x in check_webhook_ops(j, [first, early, done])))
+        self.assertTrue(any("never delivered" in x for x in check_webhook_ops(j, [first])))
+
+    def test_cpr_window_pauses_clocks(self):
+        w = [{"window_id": 1, "starts_ms": 10_000, "ends_ms": 70_000}]
+        sg = [{"saga_id": "S1", "paid_ms": 20_000, "paused_ms": 50_000, "paused_now": False}]
+        j = [{"saga_id": "S1", "entry_type": "CLOCK_PAUSED", "recorded_ms": 20_100},
+             {"saga_id": "S1", "entry_type": "CLOCK_RESUMED", "recorded_ms": 70_100},
+             {"saga_id": "S1", "entry_type": "CPR_ATTEMPT_STARTED", "recorded_ms": 71_000}]
+        self.assertEqual([], check_cpr_windows(w, sg, j, review_ms=100_000, now_ms=200_000))
+        inside = j + [{"saga_id": "S1", "entry_type": "CPR_ATTEMPT_STARTED", "recorded_ms": 30_000}]
+        self.assertTrue(any("inside a CPR window" in x for x in check_cpr_windows(w, sg, inside, now_ms=200_000)))
+        review = j + [{"saga_id": "S1", "entry_type": "STEP_CLOCK_REVIEW", "recorded_ms": 130_000}]   # 110 s gross, 60 s net
+        self.assertTrue(any("review" in x for x in check_cpr_windows(w, sg, review, review_ms=100_000, now_ms=200_000)))
+        self.assertEqual([], check_cpr_windows(w, sg, j + [{"saga_id": "S1", "entry_type": "STEP_CLOCK_REVIEW",
+                                                             "recorded_ms": 171_000}], review_ms=100_000, now_ms=200_000))
+        self.assertTrue(any("still paused" in x for x in check_cpr_windows(w, [dict(sg[0], paused_now=True)], j[:1], now_ms=200_000)))
+        self.assertEqual([], check_cpr_windows(w, [dict(sg[0], paused_now=True)], j[:1], now_ms=40_000))   # window open
 
 
 if __name__ == "__main__":
