@@ -42,7 +42,8 @@ public record MxtlProperties(Accept accept, Idempotency idempotency, Outbox outb
     public record Saga(Duration quoteValidity, Duration quoteSkew, Duration stepEventDeadline, Duration attemptDeadline,
                        Duration reviewAfter, Duration timerInterval, boolean lateRegistration,
                        java.util.List<String> listedRefusalCodes, String refundCreditorAccount,
-                       Duration cprDrainMargin) {}
+                       Duration cprDrainMargin, String cprTestPermit, Duration cprProbeInterval,
+                       Duration cprOverrunGrace) {}
 
     /**
      * Reconciliation (CH-40). missingToleranceDays: business days a COMPLETED row may be missing before it opens

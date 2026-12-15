@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A test-permit call that faulted or timed out is FAILED; MXTL asks again after its probe interval. -->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="CprProbeFaultSeq">
+  <log category="WARN">
+    <property name="event" value="cpr-probe-failed"/>
+    <property name="probe_id" expression="$ctx:probe_id"/>
+    <property name="error_code" expression="$ctx:ERROR_CODE"/>
+  </log>
+  <filter xpath="string-length($ctx:probe_id) = 0 or $ctx:probe_id = 'null'">
+    <then><drop/></then>
+  </filter>
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/cpr/probes/', $ctx:probe_id, '/result')"/>
+  <payloadFactory media-type="json">
+    <format>{"ok":false,"detail":"$1"}</format>
+    <args><arg evaluator="xml" expression="fn:concat('fault ', $ctx:ERROR_CODE)"/></args>
+  </payloadFactory>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <drop/>
+</sequence>

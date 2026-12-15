@@ -5,7 +5,8 @@
     2. one QuoteFee to CPR; a fault or timeout is 503 + Retry-After, never retried here (the lock may exist)
     3. record the MAPPED fields in MXTL (POST /v1/quotes) before answering; an unrecorded quote cannot be paid
   Only mapped fields leave MI: the permit holder's name never reaches MXTL, events or logs (T44-12, T45-15).
-  Window check (CH-43 §7 rule 2) is not built: the lab has no agency calendar.
+  Window check (CH-43 §7 rule 2, T43-04): MXTL reads the calendar; while CPR is closed /v1/quotes/live answers 503
+  cpr-window with Retry-After (a live quote is still reused) and MI relays it without calling CPR (M14).
 -->
 <api xmlns="http://ws.apache.org/ns/synapse" name="PermitFeesAPI" context="/permits/{version}" version="v1" version-type="context">
   <resource methods="GET" uri-template="/{permit_id}/fee">
@@ -31,10 +32,11 @@
       <property name="fee_phase" value="LIVE"/>
       <property name="uri.var.ledger_path" expression="fn:concat('/v1/quotes/live?permit_id=', $ctx:permit_id)"/>
       <!-- answers this flow handles itself; any other error status is a fault (CH-25 §5.1) -->
-      <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+      <property name="non.error.http.status.codes" value="404,409,503" scope="axis2"/>
       <call blocking="true"><endpoint key="MxtlLedgerGetEP"/></call>
       <property name="ledger_status" expression="$axis2:HTTP_SC"/>
-      <filter source="$ctx:ledger_status" regex="^(200|409)$">
+      <property name="fee_retry_after" expression="$trp:Retry-After"/>
+      <filter source="$ctx:ledger_status" regex="^(200|409|503)$">
         <then>
           <log category="INFO"><property name="event" value="permit-fee-from-ledger"/><property name="status" expression="$ctx:ledger_status"/></log>
           <!-- after a blocking GET the message type is not JSON: the formatter would drop the body -->
@@ -87,9 +89,10 @@
       <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
       <header name="X-MX-Client-Id" scope="transport" expression="$ctx:client_id"/>
       <property name="uri.var.ledger_path" value="/v1/quotes"/>
-      <property name="non.error.http.status.codes" value="409" scope="axis2"/>
+      <property name="non.error.http.status.codes" value="409,503" scope="axis2"/>
       <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
       <property name="ledger_status" expression="$axis2:HTTP_SC"/>
+      <property name="fee_retry_after" expression="$trp:Retry-After"/>
       <filter source="$ctx:ledger_status" regex="^(200|201)$">
         <then>
           <log category="INFO"><property name="event" value="permit-fee-quoted"/><property name="cpr_quote_ref" expression="$ctx:cpr_quote_ref"/></log>
@@ -97,7 +100,7 @@
           <sequence key="PermitFeeRelaySeq"/>
         </then>
       </filter>
-      <filter source="$ctx:ledger_status" regex="409">
+      <filter source="$ctx:ledger_status" regex="^(409|503)$">
         <then><sequence key="PermitFeeRelaySeq"/></then>
       </filter>
       <property name="fee_problem" value="quote-not-recorded"/>

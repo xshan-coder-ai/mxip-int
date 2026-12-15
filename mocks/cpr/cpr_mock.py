@@ -12,6 +12,8 @@ Fictional Class 4 behaviour, chosen by the permit id's suffix so tests are deter
 CPR deduplicates on the business reference (Q-062 (5)): a second RegisterFeePaid for a registered business
 reference answers ALREADY_PAID with the mapped fields. QuoteFee returns a permit-holder name that MX must never
 store (T45-15). Every call is journalled for the oracle: GET /__admin/calls; POST /__admin/reset.
+POST /__admin/fail-quote {"permit_id": P, "count": N}: the next N QuoteFee calls for P answer a SOAP fault (M14: a
+failing test-permit call after a window).
 """
 import json
 import os
@@ -34,6 +36,7 @@ _lock = threading.Lock()
 _quotes = {}        # quote_ref -> (permit_id, amount, currency, expires)
 _registered = {}    # business_ref -> (registration_ref, permit_id, amount, currency)
 _calls = []         # oracle journal
+_fail_quote = {}    # permit_id -> remaining QuoteFee faults
 
 
 def tag(body, name):
@@ -65,6 +68,12 @@ def handle(body):
     """Returns (status, xml, delay_seconds, operation)."""
     if "QuoteFee" in body and "RegisterFeePaid" not in body:
         permit = tag(body, "PermitId") or ""
+        with _lock:
+            left = _fail_quote.get(permit, 0)
+            if left > 0:
+                _fail_quote[permit] = left - 1
+        if left > 0:
+            return (*fault("soapenv:Server", "service unavailable"), 0, "QuoteFee")
         ref = "CPRQ-" + uuid.uuid4().hex[:10].upper()
         expires = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(timespec="seconds")
         with _lock:
@@ -144,6 +153,13 @@ class Handler(BaseHTTPRequestHandler):
                 _quotes.clear()
                 _registered.clear()
                 _calls.clear()
+                _fail_quote.clear()
+            self._send(200, "{}", "application/json")
+            return
+        if self.path == "/__admin/fail-quote":
+            req = json.loads(body or "{}")
+            with _lock:
+                _fail_quote[req.get("permit_id", "")] = int(req.get("count", 1))
             self._send(200, "{}", "application/json")
             return
         status, xml, delay, op = handle(body)

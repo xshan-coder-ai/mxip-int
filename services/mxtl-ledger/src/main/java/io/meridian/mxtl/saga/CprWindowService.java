@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +18,13 @@ import org.springframework.transaction.annotation.Transactional;
  * (clock_paused_at); a saga with an OPEN attempt is not paused, its attempt deadline runs as usual. When CPR opens
  * again the paused time is added to clock_paused_total (the 60 min review counts from paid_at + that), and held steps
  * are released with a fresh step event at their current version. The calendar changes four-eyes.
+ *
+ * <p>M14: fee quotes are refused while CPR is closed (503 + Retry-After, T43-04). Release waits for a test-permit call
+ * (Q-065 (3), TBL-CH45-10): MXTL requests a probe, MI calls CPR's QuoteFee for the CPR-designated test permit and
+ * reports; only an OK result completed after the window's end releases held steps and resumes clocks (without a test
+ * permit configured: the end itself). Failed calls are repeated every {@code cpr-probe-interval}; past the end plus
+ * {@code cpr-overrun-grace} the overrun is an outage: clocks resume and the saga is escalated, steps stay HELD. A window
+ * can be cancelled or shortened four-eyes, never extended.
  */
 @Service
 public class CprWindowService {
@@ -38,12 +46,24 @@ public class CprWindowService {
         return d == null ? Duration.ofMinutes(15).toMillis() : d.toMillis();
     }
 
+    /** A window's effective end: its end, or the moment it was cancelled if earlier. */
+    static final String EFF = "least(ends_at, coalesce(cancelled_at, ends_at))";
+
     /** CPR closed now: inside a window or its drain margin. */
     public boolean closed() {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM mx_cpr_window
-                                WHERE now() >= starts_at - make_interval(secs => :m / 1000.0) AND now() < ends_at)""")
+                                WHERE now() >= starts_at - make_interval(secs => :m / 1000.0) AND now() < %s)""".formatted(EFF))
                 .param("m", marginMs()).query(Boolean.class).single();
+    }
+
+    /** Seconds until CPR opens again (at least 1), for Retry-After while closed. */
+    public long reopensInSeconds() {
+        long s = jdbc.sql("""
+                SELECT coalesce(CAST(ceil(extract(epoch FROM max(%s) - now())) AS bigint), 1) FROM mx_cpr_window
+                 WHERE now() >= starts_at - make_interval(secs => :m / 1000.0) AND now() < %s""".formatted(EFF, EFF))
+                .param("m", marginMs()).query(Long.class).single();
+        return Math.max(1, s);
     }
 
     public record Result(int status, String problem, String detail, String json) {}
@@ -64,24 +84,160 @@ public class CprWindowService {
     public String list() {
         return jdbc.sql("""
                 SELECT coalesce(json_agg(json_build_object('window_id', window_id, 'starts_at', starts_at, 'ends_at', ends_at,
-                         'reason', reason, 'operator', operator, 'approver', approver) ORDER BY starts_at), '[]'::json)::text
+                         'reason', reason, 'operator', operator, 'approver', approver, 'cancelled_at', cancelled_at)
+                         ORDER BY starts_at), '[]'::json)::text
                   FROM mx_cpr_window""").query(String.class).single();
     }
 
     private String view(long id) {
         return jdbc.sql("""
                 SELECT json_build_object('window_id', window_id, 'starts_at', starts_at, 'ends_at', ends_at, 'reason', reason,
-                         'operator', operator, 'approver', approver, 'closed_now',
-                         now() >= starts_at - make_interval(secs => :m / 1000.0) AND now() < ends_at)::text
-                  FROM mx_cpr_window WHERE window_id = :id""").param("id", id).param("m", marginMs()).query(String.class).single();
+                         'operator', operator, 'approver', approver, 'cancelled_at', cancelled_at, 'closed_now',
+                         now() >= starts_at - make_interval(secs => :m / 1000.0) AND now() < %s)::text
+                  FROM mx_cpr_window WHERE window_id = :id""".formatted(EFF)).param("id", id).param("m", marginMs()).query(String.class).single();
     }
 
-    public record Tick(int paused, int held, int resumed, int released) {}
+    /** gate: CLOSED, OPEN (nothing held), PROBE_PENDING (waiting for an OK test-permit call), RELEASED, OVERRUN. */
+    public record Tick(int paused, int held, int resumed, int released, String gate) {}
 
-    /** Timer step (SagaTimers): pause and hold while CPR is closed, resume and release when it opens. */
+    /** Timer step (SagaTimers): pause and hold while CPR is closed; when it opens, release after the test-permit call. */
     @Transactional
     public Tick tick() {
-        return closed() ? new Tick(pause(), hold(), 0, 0) : new Tick(0, 0, resume(), release());
+        if (closed()) return new Tick(pause(), hold(), 0, 0, "CLOSED");
+        boolean pending = jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_saga_step WHERE status = 'HELD' AND held_reason = 'CPR_WINDOW')
+                    OR EXISTS (SELECT 1 FROM mx_saga WHERE clock_paused_at IS NOT NULL)""").query(Boolean.class).single();
+        if (!pending) return new Tick(0, 0, 0, 0, "OPEN");
+        String permit = testPermit();
+        if (permit == null) {                                                   // no test permit: the end releases
+            return new Tick(0, 0, resume("WINDOW_ENDED"), release("{\"reason\":\"NO_TEST_PERMIT\"}"), "RELEASED");
+        }
+        Optional<Long> ok = okProbeSinceLastEnd();
+        if (ok.isPresent()) {
+            String ev = "{\"reason\":\"CPR_PROBE_OK\",\"probe_id\":" + ok.get() + "}";
+            return new Tick(0, 0, resume("CPR_PROBE_OK"), release(ev), "RELEASED");
+        }
+        requestProbe(permit);
+        if (pastGrace()) return new Tick(0, 0, overrun(), 0, "OVERRUN");
+        return new Tick(0, 0, 0, 0, "PROBE_PENDING");
+    }
+
+    private String testPermit() {
+        String p = props.saga().cprTestPermit();
+        return p == null || p.isBlank() ? null : p.trim();
+    }
+
+    private Duration probeInterval() {
+        Duration d = props.saga().cprProbeInterval();
+        return d == null ? Duration.ofSeconds(60) : d;
+    }
+
+    private Duration overrunGrace() {
+        Duration d = props.saga().cprOverrunGrace();
+        return d == null ? Duration.ofMinutes(30) : d;
+    }
+
+    /** The latest effective end of a window that has ended (epoch if none). */
+    private static final String LAST_END = """
+            (SELECT coalesce(max(%s), TIMESTAMPTZ 'epoch') FROM mx_cpr_window WHERE %s <= now())""";
+
+    private Optional<Long> okProbeSinceLastEnd() {
+        return jdbc.sql("""
+                SELECT probe_id FROM mx_cpr_probe WHERE result = 'OK' AND completed_at >= %s
+                 ORDER BY completed_at LIMIT 1""".formatted(LAST_END.formatted(EFF, EFF))).query(Long.class).optional();
+    }
+
+    private boolean pastGrace() {
+        return jdbc.sql("SELECT now() > " + LAST_END.formatted(EFF, EFF) + " + make_interval(secs => :g / 1000.0)")
+                .param("g", overrunGrace().toMillis()).query(Boolean.class).single();
+    }
+
+    /** One open request at a time; after a failed call the next waits cpr-probe-interval; a lost lease expires in 2 min. */
+    private void requestProbe(String permit) {
+        jdbc.sql("""
+                INSERT INTO mx_cpr_probe (permit_id)
+                SELECT :p WHERE NOT EXISTS (SELECT 1 FROM mx_cpr_probe WHERE completed_at IS NULL
+                                              AND (claimed_at IS NULL OR claimed_at > now() - interval '2 minutes'))
+                            AND NOT EXISTS (SELECT 1 FROM mx_cpr_probe WHERE result = 'FAILED'
+                                              AND completed_at > now() - make_interval(secs => :i / 1000.0))""")
+                .param("p", permit).param("i", probeInterval().toMillis()).update();
+    }
+
+    /** Past end + grace without an OK call: an outage. Clocks resume (the review timer runs again), steps stay HELD. */
+    private int overrun() {
+        List<String> ids = jdbc.sql("SELECT saga_id FROM mx_saga WHERE clock_paused_at IS NOT NULL").query(String.class).list();
+        int n = resume("OVERRUN");
+        for (String id : ids) journal(id, "CPR_WINDOW_OVERRUN", "{\"reason\":\"no OK test-permit call within the grace\"}");
+        return n;
+    }
+
+    // ---------------------------------------------------------------- test-permit calls (MI)
+
+    public record Probe(long probeId, String permitId) {}
+
+    /** MI's probe task: the oldest open request, leased for 2 min. Nothing while CPR is closed. */
+    @Transactional
+    public Optional<Probe> leaseProbe() {
+        if (closed() || testPermit() == null) return Optional.empty();
+        return jdbc.sql("""
+                UPDATE mx_cpr_probe SET claimed_at = now()
+                 WHERE probe_id = (SELECT probe_id FROM mx_cpr_probe WHERE completed_at IS NULL
+                                     AND (claimed_at IS NULL OR claimed_at <= now() - interval '2 minutes')
+                                   ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+                RETURNING probe_id, permit_id""")
+                .query((rs, i) -> new Probe(rs.getLong(1), rs.getString(2))).optional();
+    }
+
+    /** 204 recorded, 404 unknown, 409 already completed. */
+    @Transactional
+    public int probeResult(long probeId, boolean ok, String detail) {
+        String d = detail == null ? null : detail.length() > 200 ? detail.substring(0, 200) : detail;
+        int n = jdbc.sql("""
+                UPDATE mx_cpr_probe SET completed_at = now(), result = :r, detail = :d
+                 WHERE probe_id = :id AND completed_at IS NULL""")
+                .param("r", ok ? "OK" : "FAILED").param("d", d).param("id", probeId).update();
+        if (n == 1) return 204;
+        return jdbc.sql("SELECT count(*) FROM mx_cpr_probe WHERE probe_id = :id").param("id", probeId)
+                .query(Integer.class).single() == 0 ? 404 : 409;
+    }
+
+    // ---------------------------------------------------------------- calendar changes (four-eyes)
+
+    /** CANCEL ends the window now (or before it starts); SHORTEN moves its end earlier, never later. */
+    @Transactional
+    public Result change(long windowId, String kind, OffsetDateTime newEndsAt, String reason, String operator, String approver) {
+        if (reason == null || reason.isBlank()) return new Result(422, "validation", "reason required", null);
+        if (operator.equals(approver)) return new Result(422, "four-eyes", "operator and approver must differ", null);
+        Optional<Object[]> w = jdbc.sql("""
+                SELECT starts_at, ends_at, cancelled_at IS NOT NULL, %s <= now() FROM mx_cpr_window
+                 WHERE window_id = :id FOR UPDATE""".formatted(EFF)).param("id", windowId)
+                .query((rs, i) -> new Object[] {rs.getTimestamp(1).toInstant(), rs.getTimestamp(2).toInstant(),
+                        rs.getBoolean(3), rs.getBoolean(4)}).optional();
+        if (w.isEmpty()) return new Result(404, "not-found", null, null);
+        java.time.Instant starts = (java.time.Instant) w.get()[0], ends = (java.time.Instant) w.get()[1];
+        if ((Boolean) w.get()[2]) return new Result(409, "window-cancelled", null, null);
+        if ((Boolean) w.get()[3]) return new Result(409, "window-ended", null, null);
+        java.time.Instant newEnd;
+        if ("CANCEL".equals(kind)) {
+            jdbc.sql("UPDATE mx_cpr_window SET cancelled_at = now() WHERE window_id = :id").param("id", windowId).update();
+            newEnd = jdbc.sql("SELECT cancelled_at FROM mx_cpr_window WHERE window_id = :id").param("id", windowId)
+                    .query(java.sql.Timestamp.class).single().toInstant();
+            if (newEnd.isAfter(ends)) newEnd = ends;
+        } else {
+            if (newEndsAt == null) return new Result(422, "validation", "ends_at required", null);
+            newEnd = newEndsAt.toInstant();
+            if (!newEnd.isBefore(ends)) return new Result(422, "not-shorter", "a window can only be shortened", null);
+            if (!newEnd.isAfter(starts)) return new Result(422, "validation", "ends_at after starts_at (cancel instead)", null);
+            if (newEnd.isBefore(java.time.Instant.now())) return new Result(422, "validation", "ends_at in the past (cancel instead)", null);
+            jdbc.sql("UPDATE mx_cpr_window SET ends_at = :e WHERE window_id = :id")
+                    .param("e", Timestamp.from(newEnd)).param("id", windowId).update();
+        }
+        jdbc.sql("""
+                INSERT INTO mx_cpr_window_change (window_id, kind, old_ends_at, new_ends_at, reason, operator, approver)
+                VALUES (:w, :k, :o, :n, :r, :op, :ap)""")
+                .param("w", windowId).param("k", kind).param("o", Timestamp.from(ends)).param("n", Timestamp.from(newEnd))
+                .param("r", reason).param("op", operator).param("ap", approver).update();
+        return new Result(200, null, null, view(windowId));
     }
 
     private int pause() {
@@ -103,7 +259,7 @@ public class CprWindowService {
         return steps.size();
     }
 
-    private int resume() {
+    private int resume(String reason) {
         List<String[]> ids = jdbc.sql("""
                 WITH r AS (
                   SELECT saga_id, now() - clock_paused_at AS paused FROM mx_saga WHERE clock_paused_at IS NOT NULL FOR UPDATE)
@@ -111,11 +267,11 @@ public class CprWindowService {
                   FROM r WHERE s.saga_id = r.saga_id
                 RETURNING s.saga_id, CAST(round(extract(epoch FROM r.paused)) AS bigint)""")
                 .query((rs, i) -> new String[] {rs.getString(1), Long.toString(rs.getLong(2))}).list();
-        for (String[] r : ids) journal(r[0], "CLOCK_RESUMED", "{\"paused_seconds\":" + r[1] + "}");
+        for (String[] r : ids) journal(r[0], "CLOCK_RESUMED", "{\"paused_seconds\":" + r[1] + ",\"reason\":\"" + reason + "\"}");
         return ids.size();
     }
 
-    private int release() {
+    private int release(String evidence) {
         List<Object[]> steps = jdbc.sql("""
                 UPDATE mx_saga_step SET status = 'DUE', held_reason = NULL,
                        deadline_at = now() + make_interval(secs => :d / 1000.0)
@@ -126,7 +282,7 @@ public class CprWindowService {
         for (Object[] s : steps) {
             ledger.outbox((String) s[0], "saga.cpr_step",
                     "{\"saga_id\":\"" + s[0] + "\",\"step_id\":\"" + s[1] + "\",\"step_version\":" + s[2] + "}");
-            stepJournal((String) s[0], (String) s[1], "STEP_RELEASED", "{\"reason\":\"CPR_WINDOW_ENDED\"}");
+            stepJournal((String) s[0], (String) s[1], "STEP_RELEASED", evidence);
         }
         return steps.size();
     }

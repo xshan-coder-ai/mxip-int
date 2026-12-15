@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# M13 CPR operating window with a paused saga clock on the live compose stack (before saga-recon-cases.sh, so the fee
-# payment is in the lab settlement file). CH-43 D-CH43-2, T43-05; CH-45 TBL-CH45-10. Lab drain margin 0 s.
+# M13/M14 CPR operating windows on the live compose stack (before saga-recon-cases.sh, so the fee payment is in the
+# lab settlement file). CH-43 D-CH43-2, T43-04, T43-05; CH-45 TBL-CH45-10; Q-065 (3). Lab drain margin 0 s, test
+# permit CPR-TEST-PERMIT, probe interval 5 s.
 #   K1 the calendar changes four-eyes: without tokens 401, one person 422, two people 201
-#   K2 a fee payment COMPLETED inside the window: saga PAID, step HELD, clock paused, no RegisterFeePaid
-#   K3 the window ends: clock resumed (paused time added to the step clock), step released, one RegisterFeePaid
-#      after the end, saga REGISTERED
+#   K2 a fee quote inside the window: 503 cpr-window with Retry-After, CPR not called, nothing recorded
+#   K3 a fee payment (quoted before the window) COMPLETED inside it: saga PAID, step HELD, clock paused, no CPR call
+#   K4 the window is cancelled four-eyes (shorten to a later end 422); the first two test-permit calls fail: the step
+#      stays HELD; after an OK call: clock resumed, step released, one RegisterFeePaid, REGISTERED
+#   K5 a future window shortened then cancelled four-eyes; cancel again 409
 set -euo pipefail
 source "$(dirname "$0")/approval.sh"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,19 +16,26 @@ TOKEN="$(cat "$COMPOSE_DIR/.e2e/partner-token")"
 GW="https://localhost:8243"
 MXTL="http://localhost:8080"
 CPR="http://localhost:8091"
+TEST_PERMIT="CPR-TEST-PERMIT"
 RUN=$(date -u +%H%M%S)
 log() { printf '\n== %s\n' "$*"; }
 sql() { (cd "$COMPOSE_DIR" && docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -c "$1"); }
 fail() {
   echo "CASE FAILED: $*" >&2
   echo "saga journal: $(sql "SELECT string_agg(entry_type || coalesce('>' || to_state, ''), ' ' ORDER BY id) FROM mx_saga_journal WHERE saga_id = '${SAGA:-x}'" 2>/dev/null)"
+  echo "probes: $(sql "SELECT string_agg(probe_id || ':' || coalesce(result, 'open'), ' ' ORDER BY probe_id) FROM mx_cpr_probe" 2>/dev/null)"
   echo "last response: $(head -c 400 /tmp/cw.body 2>/dev/null)"
+  (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mi) | grep -E 'cpr-probe|permit-fee' | tail -10 || true
   exit 1
 }
-call() {  # status description json [header...]
-  local want="$1" what="$2" json="$3"; shift 3
-  local got; got=$(curl -s -o /tmp/cw.body -w '%{http_code}' -X POST "$MXTL/v1/cpr/windows" -H 'Content-Type: application/json' "$@" -d "$json")
+post() {  # status description path json [header...]
+  local want="$1" what="$2" path="$3" json="$4"; shift 4
+  local got; got=$(curl -s -o /tmp/cw.body -w '%{http_code}' -X POST "$MXTL$path" -H 'Content-Type: application/json' "$@" -d "$json")
   [[ "$got" == "$want" ]] || fail "$what: HTTP $got (expect $want)"; echo "  $what: $got"
+}
+four_eyes() {  # status description path json
+  approval_args "$3" "$4"
+  post "$1" "$2" "$3" "$4" "${APPROVAL_ARGS[@]}"
 }
 pay() {  # amount ref purpose quote_id -> mx_txn_id
   local body r
@@ -38,46 +48,81 @@ pay() {  # amount ref purpose quote_id -> mx_txn_id
 }
 saga_state() { curl -s "$MXTL/v1/sagas/$1" | jq -r .state; }
 cpr_calls() { curl -s "$CPR/__admin/calls" | jq --arg o "$1" --arg s "$2" '[.calls[] | select(.op == $o and .business_ref == $s)] | length'; }
+quote_calls() { curl -s "$CPR/__admin/calls" | jq --arg p "$1" '[.calls[] | select(.op == "QuoteFee" and .permit_id == $p)] | length'; }
 journal() { sql "SELECT count(*) FROM mx_saga_journal WHERE saga_id = '$SAGA' AND entry_type = '$1'"; }
+step() { sql "SELECT status || ':' || coalesce(held_reason,'-') FROM mx_saga_step WHERE saga_id = '$SAGA' ORDER BY step_id DESC LIMIT 1"; }
 iso() { date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ; }
 
-START=$(iso '+3 seconds'); END=$(iso '+60 seconds')
-WIN=$(jq -nc --arg s "$START" --arg e "$END" '{starts_at:$s, ends_at:$e, reason:"CPR maintenance (lab)", operator:"ops.a", approver:"ops.b"}')
-log "K1 CPR window $START .. $END (four-eyes calendar)"
-call 401 "window without tokens" "$WIN"
-call 422 "window by one person" "$WIN" -H "X-MX-Operator: $(operator_jwt ops.a cpr.window calendar)" \
-  -H "X-MX-Approval: $(approval_jwt ops.a ops-approver cpr.window calendar)"
-approval_args /v1/cpr/windows "$WIN"
-call 201 "window (ops.a + ops.b)" "$WIN" "${APPROVAL_ARGS[@]}"
-sleep 4
-
-log "K2 fee payment inside the window: step HELD, clock paused, CPR not called"
 P="PMT-$RUN-WIN"
 QS=$(curl -sk -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$P/fee" -H "Authorization: Bearer $TOKEN")
-[[ "$QS" == 200 ]] || fail "quote $QS: $(cat /tmp/cw.body)"
+[[ "$QS" == 200 ]] || fail "quote before the window: $QS"
 QID=$(jq -r .quote_id /tmp/cw.body); AMT=$(jq -r .amount /tmp/cw.body)
+echo "  quoted $P before the window: $QID"
+
+START=$(iso '+3 seconds'); END=$(iso '+10 minutes')
+WIN=$(jq -nc --arg s "$START" --arg e "$END" '{starts_at:$s, ends_at:$e, reason:"CPR maintenance (lab)", operator:"ops.a", approver:"ops.b"}')
+log "K1 CPR window $START .. $END (four-eyes calendar)"
+post 401 "window without tokens" /v1/cpr/windows "$WIN"
+post 422 "window by one person" /v1/cpr/windows "$WIN" -H "X-MX-Operator: $(operator_jwt ops.a cpr.window calendar)" \
+  -H "X-MX-Approval: $(approval_jwt ops.a ops-approver cpr.window calendar)"
+four_eyes 201 "window (ops.a + ops.b)" /v1/cpr/windows "$WIN"
+WID=$(jq -r .window_id /tmp/cw.body)
+sleep 4
+
+log "K2 fee quote inside the window: 503 cpr-window, Retry-After, CPR not called"
+Q="PMT-$RUN-INWIN"
+QS=$(curl -sk -D /tmp/cw.hdr -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$Q/fee" -H "Authorization: Bearer $TOKEN")
+[[ "$QS" == 503 ]] || fail "quote inside the window returned $QS"
+jq -e '.type | endswith("cpr-window")' /tmp/cw.body >/dev/null || fail "problem type: $(cat /tmp/cw.body)"
+RA=$(grep -i '^retry-after:' /tmp/cw.hdr | tr -dc '0-9')
+[[ -n "$RA" ]] && (( RA > 60 )) || fail "Retry-After '$RA' (window ends in about 10 min)"
+[[ "$(quote_calls "$Q")" == 0 ]] || fail "CPR QuoteFee called inside the window"
+[[ "$(sql "SELECT count(*) FROM mx_quote WHERE permit_id = '$Q'")" == 0 ]] || fail "quote recorded inside the window"
+echo "  503 cpr-window, Retry-After ${RA} s, no QuoteFee, nothing recorded"
+
+log "K3 fee payment inside the window: step HELD, clock paused, CPR not called"
 ID=$(pay "$AMT" "FEE-$P" PERMIT_FEE "$QID")
 t=0; until SAGA=$(curl -s "$MXTL/v1/sagas/by-payment/$ID" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
   t=$((t+2)); (( t > 30 )) && fail "no saga for $ID"; sleep 2; done
 t=0; until [[ "$(saga_state "$SAGA")" == PAID ]]; do t=$((t+2)); (( t > 60 )) && fail "saga not PAID ($(saga_state "$SAGA"))"; sleep 2; done
 t=0; until [[ "$(journal CLOCK_PAUSED)" == 1 ]]; do t=$((t+2)); (( t > 20 )) && fail "clock not paused"; sleep 2; done
-[[ "$(sql "SELECT status || ':' || coalesce(held_reason,'-') FROM mx_saga_step WHERE saga_id = '$SAGA'")" == HELD:CPR_WINDOW ]] \
-  || fail "step: $(sql "SELECT status || ':' || coalesce(held_reason,'-') FROM mx_saga_step WHERE saga_id = '$SAGA'")"
-echo "  saga $SAGA PAID, step HELD (CPR_WINDOW), clock paused"
-while (( $(date -u +%s) < $(date -u -d "$END" +%s) - 3 )); do
-  [[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 0 ]] || fail "RegisterFeePaid inside the window"; sleep 3
-done
-[[ "$(saga_state "$SAGA")" == PAID ]] || fail "saga moved inside the window: $(saga_state "$SAGA")"
-echo "  no RegisterFeePaid until the window ended"
+[[ "$(step)" == HELD:CPR_WINDOW ]] || fail "step: $(step)"
+sleep 10
+[[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 0 ]] || fail "RegisterFeePaid inside the window"
+echo "  saga $SAGA PAID, step HELD (CPR_WINDOW), clock paused, no RegisterFeePaid"
 
-log "K3 window ends: clock resumed, step released, one RegisterFeePaid, REGISTERED"
-t=0; until [[ "$(saga_state "$SAGA")" == REGISTERED ]]; do t=$((t+3)); (( t > 90 )) && fail "saga not REGISTERED ($(saga_state "$SAGA"))"; sleep 3; done
+log "K4 cancel the window four-eyes; failing test-permit calls keep the step HELD; an OK call releases it"
+LATER=$(jq -nc --arg e "$(iso '+20 minutes')" '{ends_at:$e, reason:"extend", operator:"ops.a", approver:"ops.b"}')
+four_eyes 422 "shorten to a later end" "/v1/cpr/windows/$WID/shorten" "$LATER"
+CANCEL='{"reason":"CPR back early (lab)","operator":"ops.a","approver":"ops.b"}'
+post 422 "cancel by one person" "/v1/cpr/windows/$WID/cancel" "$CANCEL" \
+  -H "X-MX-Operator: $(operator_jwt ops.a cpr.window "$WID")" -H "X-MX-Approval: $(approval_jwt ops.a ops-approver cpr.window "$WID")"
+curl -sf -X POST "$CPR/__admin/fail-quote" -d "{\"permit_id\":\"$TEST_PERMIT\",\"count\":2}" >/dev/null
+four_eyes 200 "cancel (ops.a + ops.b)" "/v1/cpr/windows/$WID/cancel" "$CANCEL"
+CANCELLED_MS=$(sql "SELECT (extract(epoch FROM cancelled_at) * 1000)::bigint FROM mx_cpr_window WHERE window_id = $WID")
+t=0; until [[ "$(sql "SELECT count(*) FROM mx_cpr_probe WHERE result = 'FAILED' AND completed_at >= to_timestamp($CANCELLED_MS / 1000.0)")" -ge 2 ]]; do
+  t=$((t+3)); (( t > 120 )) && fail "two failed test-permit calls not seen"; sleep 3; done
+[[ "$(step)" == HELD:CPR_WINDOW && "$(journal STEP_RELEASED)" == 0 ]] || fail "released after failed calls only: $(step)"
+[[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 0 ]] || fail "RegisterFeePaid before an OK test-permit call"
+echo "  two failed test-permit calls after the end: step still HELD, no RegisterFeePaid"
+t=0; until [[ "$(saga_state "$SAGA")" == REGISTERED ]]; do t=$((t+3)); (( t > 120 )) && fail "saga not REGISTERED ($(saga_state "$SAGA"))"; sleep 3; done
 [[ "$(cpr_calls RegisterFeePaid "$SAGA")" == 1 ]] || fail "RegisterFeePaid calls: $(cpr_calls RegisterFeePaid "$SAGA")"
-[[ "$(journal CLOCK_RESUMED)" == 1 && "$(journal STEP_RELEASED)" == 1 ]] || fail "resume/release not journalled"
+[[ "$(journal CLOCK_RESUMED)" == 1 && "$(journal STEP_RELEASED)" == 1 ]] || fail "resume/release not journalled once"
+PROBE=$(sql "SELECT evidence->>'probe_id' FROM mx_saga_journal WHERE saga_id = '$SAGA' AND entry_type = 'STEP_RELEASED'")
+[[ "$(sql "SELECT count(*) FROM mx_cpr_probe p JOIN mx_saga_journal j ON j.saga_id = '$SAGA' AND j.entry_type = 'STEP_RELEASED'
+          WHERE p.probe_id = '$PROBE' AND p.result = 'OK' AND p.completed_at <= j.recorded_at")" == 1 ]] || fail "release not after OK probe $PROBE"
 PAUSED=$(sql "SELECT round(extract(epoch FROM clock_paused_total)) FROM mx_saga WHERE saga_id = '$SAGA'")
-(( PAUSED >= 10 )) || fail "paused only $PAUSED s"
-[[ "$(sql "SELECT count(*) FROM mx_saga_journal j WHERE saga_id = '$SAGA' AND entry_type = 'CPR_ATTEMPT_STARTED' AND recorded_at < TIMESTAMPTZ '$END'")" == 0 ]] \
-  || fail "CPR attempt inside the window"
-echo "  clock paused ${PAUSED} s (added to the step clock); step released; RegisterFeePaid once after the end; REGISTERED"
+echo "  released after OK test-permit call $PROBE; clock paused ${PAUSED} s; RegisterFeePaid once; REGISTERED"
+
+log "K5 a future window shortened then cancelled (four-eyes)"
+FUT=$(jq -nc --arg s "$(iso '+1 hour')" --arg e "$(iso '+2 hours')" '{starts_at:$s, ends_at:$e, reason:"CPR upgrade (lab)", operator:"ops.a", approver:"ops.b"}')
+four_eyes 201 "future window" /v1/cpr/windows "$FUT"
+FID=$(jq -r .window_id /tmp/cw.body)
+SHORT=$(jq -nc --arg e "$(iso '+90 minutes')" '{ends_at:$e, reason:"shorter upgrade", operator:"ops.a", approver:"ops.b"}')
+four_eyes 200 "shorten by 30 min" "/v1/cpr/windows/$FID/shorten" "$SHORT"
+four_eyes 200 "cancel" "/v1/cpr/windows/$FID/cancel" "$CANCEL"
+four_eyes 409 "cancel again" "/v1/cpr/windows/$FID/cancel" "$CANCEL"
+[[ "$(sql "SELECT string_agg(kind, ',' ORDER BY change_id) FROM mx_cpr_window_change WHERE window_id = $FID")" == SHORTEN,CANCEL ]] \
+  || fail "changes not recorded"
 echo
 echo "cpr window cases PASS"

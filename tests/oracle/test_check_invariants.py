@@ -1,6 +1,6 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
 import unittest
-from check_invariants import (check, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
+from check_invariants import (check, check_cpr_release, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
                               check_reversals, check_saga, check_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
@@ -466,6 +466,27 @@ class M13OracleTest(unittest.TestCase):
                                                              "recorded_ms": 171_000}], review_ms=100_000, now_ms=200_000))
         self.assertTrue(any("still paused" in x for x in check_cpr_windows(w, [dict(sg[0], paused_now=True)], j[:1], now_ms=200_000)))
         self.assertEqual([], check_cpr_windows(w, [dict(sg[0], paused_now=True)], j[:1], now_ms=40_000))   # window open
+
+
+class M14OracleTest(unittest.TestCase):
+    W = [{"window_id": 1, "starts_ms": 10_000, "ends_ms": 40_000}]   # effective end (cancelled at 40 s)
+
+    def test_no_quote_inside_window(self):
+        q = [{"quote_id": "Q1", "permit_id": "P", "created_ms": 5_000}]
+        self.assertEqual([], check_cpr_release(self.W, [], q, []))
+        self.assertTrue(any("O27" in x for x in check_cpr_release(self.W, [], [dict(q[0], created_ms=20_000)], [])))
+
+    def test_release_after_ok_probe(self):
+        probes = [{"probe_id": 1, "result": "FAILED", "completed_ms": 45_000},
+                  {"probe_id": 2, "result": "OK", "completed_ms": 60_000}]
+        rel = {"saga_id": "S1", "entry_type": "STEP_RELEASED", "recorded_ms": 61_000, "evidence": {"reason": "CPR_PROBE_OK", "probe_id": 2}}
+        self.assertEqual([], check_cpr_release(self.W, probes, [], [rel]))
+        self.assertTrue(any("O28" in x for x in check_cpr_release(self.W, probes, [], [dict(rel, evidence={"probe_id": 1})])))
+        self.assertTrue(any("O28" in x for x in check_cpr_release(self.W, probes, [], [dict(rel, recorded_ms=50_000)])))
+        stale = [{"probe_id": 3, "result": "OK", "completed_ms": 5_000}]                    # before the window
+        self.assertTrue(any("O28" in x for x in check_cpr_release(self.W, stale, [], [dict(rel, evidence={"probe_id": 3})])))
+        self.assertEqual([], check_cpr_release(self.W, [], [], [dict(rel, evidence={"reason": "NO_TEST_PERMIT"})]))
+        self.assertTrue(any("inside" in x for x in check_cpr_release(self.W, probes, [], [dict(rel, recorded_ms=20_000)])))
 
 
 if __name__ == "__main__":

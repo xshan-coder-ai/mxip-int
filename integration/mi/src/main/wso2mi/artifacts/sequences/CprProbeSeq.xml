@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test-permit call (Q-065 (3), TBL-CH45-10): lease a request from MXTL, call CPR's QuoteFee for the CPR-designated
+  test permit (never a real permit; a repeat quote inside its lock is healthy), report OK or FAILED. MXTL releases held
+  steps only after an OK result. A fault or timeout is FAILED (CprProbeFaultSeq); nothing here retries.
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="CprProbeSeq" onError="CprProbeFaultSeq">
+  <property name="uri.var.ledger_base" expression="get-property('system', 'mx.ledger.base.url')"/>
+  <property name="uri.var.ledger_path" value="/v1/cpr/probes/lease"/>
+  <payloadFactory media-type="json"><format>{}</format><args/></payloadFactory>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="probe_id" value=""/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <property name="probe_id" expression="json-eval($.probe_id)"/>
+  <property name="probe_permit" expression="json-eval($.permit_id)"/>
+  <filter xpath="string-length($ctx:probe_id) = 0 or $ctx:probe_id = 'null'">
+    <then><drop/></then>
+  </filter>
+  <payloadFactory media-type="xml">
+    <format>
+      <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+        <soapenv:Body>
+          <cpr:QuoteFee xmlns:cpr="urn:example:cpr:fees:v1"><cpr:PermitId>$1</cpr:PermitId></cpr:QuoteFee>
+        </soapenv:Body>
+      </soapenv:Envelope>
+    </format>
+    <args><arg evaluator="xml" expression="$ctx:probe_permit"/></args>
+  </payloadFactory>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <header name="Action" scope="default" value="urn:example:cpr:fees:v1:QuoteFee"/>
+  <property name="messageType" value="text/xml" scope="axis2"/>
+  <call blocking="true"><endpoint key="CprFeesEP"/></call>
+  <property name="probe_quote_ref" expression="//cpr:QuoteRef" xmlns:cpr="urn:example:cpr:fees:v1"/>
+  <property name="probe_ok" value="false"/>
+  <filter xpath="string-length($ctx:probe_quote_ref) &gt; 0">
+    <then><property name="probe_ok" value="true"/></then>
+  </filter>
+  <property name="uri.var.ledger_path" expression="fn:concat('/v1/cpr/probes/', $ctx:probe_id, '/result')"/>
+  <payloadFactory media-type="json">
+    <format>{"ok":$1,"detail":"$2"}</format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:probe_ok"/>
+      <arg evaluator="xml" expression="fn:concat('quote_ref=', $ctx:probe_quote_ref)"/>
+    </args>
+  </payloadFactory>
+  <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <property name="messageType" value="application/json" scope="axis2"/>
+  <property name="non.error.http.status.codes" value="404,409" scope="axis2"/>
+  <call blocking="true"><endpoint key="MxtlLedgerCommandEP"/></call>
+  <log category="INFO">
+    <property name="event" value="cpr-probe"/>
+    <property name="probe_id" expression="$ctx:probe_id"/>
+    <property name="ok" expression="$ctx:probe_ok"/>
+  </log>
+  <drop/>
+</sequence>

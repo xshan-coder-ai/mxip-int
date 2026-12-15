@@ -63,6 +63,8 @@ Checks implemented here:
       before its time and is then delivered with the same event_id
   O26 CPR windows (D-CH43-2, M13): no CPR attempt and no step re-drive inside a window; every paused clock resumed
       once the window ended; a saga sent to review by its step clock had waited the review time net of paused time
+  O27 no fee quote recorded while CPR was closed (T43-04, M14)
+  O28 held steps released only after an OK test-permit call completed after the window's end (TBL-CH45-10, M14)
 
 One break fails the run; breaks are never waived (D-CH52-1).
 Usage: check_invariants.py [--compose-dir deploy/compose] [--wiremock http://localhost:8089]
@@ -647,6 +649,31 @@ def check_cpr_windows(windows, sagas, sjournal, review_ms=3_600_000, now_ms=None
     return breaks
 
 
+def check_cpr_release(windows, probes, quotes, sjournal):
+    """O27 no quote recorded while CPR was closed; O28 held steps released only after an OK test-permit call completed
+    after the last window's (effective) end, or at the end when no test permit is configured (evidence NO_TEST_PERMIT)."""
+    breaks = []
+    spans = [(w["starts_ms"], w["ends_ms"]) for w in windows if w["ends_ms"] > w["starts_ms"]]
+    for q in quotes:
+        if any(st <= q["created_ms"] < en for st, en in spans):
+            breaks.append(f"O27 quote {q['quote_id']} for {q['permit_id']} recorded inside a CPR window")
+    ok = {p["probe_id"]: p for p in probes if p.get("result") == "OK"}
+    for r in sjournal:
+        if r["entry_type"] != "STEP_RELEASED":
+            continue
+        ev = r.get("evidence") or {}
+        ended = [en for st, en in spans if en <= r["recorded_ms"]]
+        last_end = max(ended) if ended else None
+        if any(st <= r["recorded_ms"] < en for st, en in spans):
+            breaks.append(f"O28 step of saga {r['saga_id']} released inside a CPR window")
+        if ev.get("reason") == "NO_TEST_PERMIT":
+            continue
+        p = ok.get(int(ev.get("probe_id") or 0))
+        if p is None or p["completed_ms"] > r["recorded_ms"] or (last_end is not None and p["completed_ms"] < last_end):
+            breaks.append(f"O28 step of saga {r['saga_id']} released without an OK test-permit call after the window end")
+    return breaks
+
+
 BUSINESS_DAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 ... Thursday=3 (NGB placeholder, Q-058)
 NGB_TZ = dt.timezone(dt.timedelta(hours=3))
 
@@ -896,7 +923,14 @@ def main() -> int:
     cpr_windows = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(w), '[]') FROM (
           SELECT window_id, (extract(epoch FROM starts_at) * 1000)::bigint AS starts_ms,
-                 (extract(epoch FROM ends_at) * 1000)::bigint AS ends_ms FROM mx_cpr_window) w""")
+                 (extract(epoch FROM least(ends_at, coalesce(cancelled_at, ends_at))) * 1000)::bigint AS ends_ms
+            FROM mx_cpr_window) w""")
+    cpr_probes = psql_json(a.compose_dir, """
+        SELECT coalesce(json_agg(p), '[]') FROM (
+          SELECT probe_id, result, (extract(epoch FROM completed_at) * 1000)::bigint AS completed_ms FROM mx_cpr_probe) p""")
+    quotes = psql_json(a.compose_dir, """
+        SELECT coalesce(json_agg(q), '[]') FROM (
+          SELECT quote_id, permit_id, (extract(epoch FROM created_at) * 1000)::bigint AS created_ms FROM mx_quote) q""")
     runbook = psql_json(a.compose_dir, """
         SELECT coalesce(json_agg(r ORDER BY r.id), '[]') FROM (
           SELECT id, step, operator, approver FROM mx_dr_runbook) r""")
@@ -910,7 +944,8 @@ def main() -> int:
               + check_dr(dr_entries, dr_holds, full_records, uses, a.dr_finality_hours * 3_600_000)
               + check_failover(txns, journal, calls, attempts, runbook)
               + check_profiles(txns, profiles, currencies) + check_outbox(outbox)
-              + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal))
+              + check_webhook_ops(journal, attempts) + check_cpr_windows(cpr_windows, sagas, sjournal)
+              + check_cpr_release(cpr_windows, cpr_probes, quotes, sjournal))
     states = Counter(t["state"] for t in txns)
     print(f"oracle: {len(txns)} transactions {dict(states)}, {len(journal)} journal rows, "
           f"{len(idem)} idempotency records, {len(calls)} SubmitTransfer calls at the mock, "

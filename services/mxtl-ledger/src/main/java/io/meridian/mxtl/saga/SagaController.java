@@ -67,7 +67,12 @@ public class SagaController {
         return quoteResponse(sagas.liveQuote(clientId, permitId));
     }
 
-    private static ResponseEntity<byte[]> quoteResponse(SagaService.QuoteResult r) {
+    private ResponseEntity<byte[]> quoteResponse(SagaService.QuoteResult r) {
+        if (r.quote() == null && r.status() == 503) {                     // T43-04: CPR window, Retry-After to reopen
+            ResponseEntity<byte[]> p = Problems.of(503, r.problemType(), r.detail(), null);
+            return ResponseEntity.status(503).headers(p.getHeaders())
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(sagas.cprReopensInSeconds())).body(p.getBody());
+        }
         if (r.quote() == null) return Problems.of(r.status(), r.problemType(), r.detail(), null);
         SagaRepository.QuoteView q = r.quote();
         Map<String, Object> m = new LinkedHashMap<>();

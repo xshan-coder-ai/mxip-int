@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Relays MXTL's answer (200 quote or 409 problem) to the partner with the right content type. -->
+<!-- Relays MXTL's answer (200 quote, 409 problem, or 503 cpr-window with Retry-After) to the partner with the right content type. -->
 <sequence xmlns="http://ws.apache.org/ns/synapse" name="PermitFeeRelaySeq">
   <property name="non.error.http.status.codes" action="remove" scope="axis2"/>
   <property name="TRANSPORT_HEADERS" action="remove" scope="axis2"/>
+  <filter xpath="string-length($ctx:fee_retry_after) &gt; 0">
+    <then><header name="Retry-After" scope="transport" expression="$ctx:fee_retry_after"/></then>
+  </filter>
   <filter source="$ctx:ledger_status" regex="^2..$">
     <then>
       <property name="messageType" value="application/json" scope="axis2"/>

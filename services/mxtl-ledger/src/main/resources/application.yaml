@@ -61,6 +61,9 @@ mxtl:
   saga:
     quote-validity: 30m          # CPR's expiry when it gives none (fictional, CH-45 TBL-CH45-02)
     cpr-drain-margin: ${MXTL_SAGA_CPRDRAINMARGIN:15m}   # no CPR step event from this long before a window (D-CH43-2)
+    cpr-test-permit: ${MXTL_SAGA_CPRTESTPERMIT:}        # CPR-designated test permit (Q-065 (3)); empty: release at window end
+    cpr-probe-interval: ${MXTL_SAGA_CPRPROBEINTERVAL:60s}  # after a failed test-permit call, the next one
+    cpr-overrun-grace: ${MXTL_SAGA_CPROVERRUNGRACE:30m}    # past window end + grace with no OK call: an outage (clocks resume, escalate)
     quote-skew: 60s
     step-event-deadline: 2m      # DUE step not attempted by then: re-driven at its current step_version
     attempt-deadline: 60s        # OPEN attempt past it: CPR_UNKNOWN (TBL-CH38-13; 20 + 20 + 20 s)

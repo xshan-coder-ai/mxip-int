@@ -73,6 +73,9 @@ public class SagaService {
                                    OffsetDateTime cprExpiresAt, String cprResponse) {
         Optional<SagaRepository.QuoteView> existing = sagas.findQuoteByRef(clientId, cprQuoteRef);
         if (existing.isPresent()) return new QuoteResult(200, null, null, existing.get());   // idempotent
+        if (windows.closed()) {                       // T43-04: no quote while CPR is closed (window or drain margin)
+            return new QuoteResult(503, "cpr-window", "CPR is in an operating window", null);
+        }
 
         int exp = sagas.currencyExponent(currency);
         if (exp < 0) return new QuoteResult(422, "validation", "unknown currency", null);
@@ -123,15 +126,26 @@ public class SagaService {
     @Transactional(readOnly = true)
     public QuoteResult liveQuote(String clientId, String permitId) {
         Optional<SagaRepository.QuoteView> live = sagas.findLiveForPermit(permitId);
-        if (live.isEmpty()) return new QuoteResult(404, "not-found", "no live quote", null);
+        if (live.isEmpty()) return closedOr404("no live quote");
         SagaRepository.QuoteView q = live.get();
         if (FEE_QUOTED.equals(q.sagaState()) && !q.expired() && q.clientId().equals(clientId)) {
             return new QuoteResult(200, null, null, q);
         }
         if (FEE_QUOTED.equals(q.sagaState()) && q.expired()) {
-            return new QuoteResult(404, "not-found", "the live quote has expired", null);   // recording closes it
+            return closedOr404("the live quote has expired");   // recording closes it
         }
         return new QuoteResult(409, "fee-payment-in-progress", "a fee payment for this permit is in progress", null);
+    }
+
+    /** A new quote would follow (MI calls CPR): refused while CPR is closed (T43-04); a live quote is still reused. */
+    private QuoteResult closedOr404(String detail) {
+        if (windows.closed()) return new QuoteResult(503, "cpr-window", "CPR is in an operating window", null);
+        return new QuoteResult(404, "not-found", detail, null);
+    }
+
+    /** Seconds until CPR opens (Retry-After on a 503 cpr-window). */
+    public long cprReopensInSeconds() {
+        return windows.reopensInSeconds();
     }
 
     // ================================================================ accept (TBL-CH45-03)
