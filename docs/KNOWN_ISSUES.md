@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M19; M1 baseline below)
+## Verification status (updated 2026-12-15, M20; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -38,6 +38,40 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M20 Bound NGB dispatch concurrency (2026-12-15)
+
+Finding F47 / M19; P-014 (extends D-021); D-011, D-015, D-016 unchanged; NOT_SENT and UNKNOWN unchanged.
+- **Choice** (P-014): a gate on the MXTL claim rather than a blocking dispatch call or a Synapse throttle. The claim
+  refuses with 429 `dispatch-saturated` when `mxtl.dispatch.max-in-flight` payments are already SUBMITTING (claim to
+  outcome, which contains the NGB call), counted under a transaction-scoped advisory lock so concurrent claims cannot
+  overshoot. Exact across MI nodes; no MI fault-path or broker change.
+- **Semantics:** a refused claim is not an attempt (no ATTEMPT_STARTED, row stays RECEIVED); the ledger re-triggers
+  it through `payment.retry` (5 s TTL, as NOT_SENT); MI acks the 429 and logs `dispatch-saturated`.
+  `mx_dispatch_saturated_total` counts refusals.
+- **Configuration:** `MXTL_DISPATCH_MAXINFLIGHT` (application default 0 = off; chart `mxtl.dispatch.maxInFlight` 16,
+  compose 8). Production: L − R from NGB (Q-041).
+- **Tests:** `DispatchGateIT` (refusal without an attempt, one retry trigger, duplicate delivery still 409, NOT_SENT and
+  AMBIGUOUS free a slot with their usual states, 12 concurrent claims on a gate of 3 give exactly 3); oracle O32 (the
+  NGB mock's in-flight maximum ≤ L, `--ngb-limit 8` in CI and nightly); the soak's per-phase check at `NGB_L` = 8.
+
+**Verified:** nightly-soak run 49579731109 (ad21732) both jobs green; main CI run 49583150090 (bbd543b, with the relay-bench fix) all jobs green, O1–O32 PASS on DC1 and DC2.
+- Ramp 4→19/s (NGB lognormal median 150 ms): every step kept pace (19.04/s completed at 19/s offered), NGB max in
+  flight 8 = L, 1 gate refusal.
+- Spike 4 → 32 → 4/s: NGB max in flight **8 (was 14 in M19)**, 401 gate refusals, all 1,140 spike payments COMPLETED
+  7.3 s after the spike ended (0.1 s before the gate), accept p95 9.2 ms, no errors or dropped iterations.
+- Oracle O1–O32 PASS over 8,573 transactions; the finality job green.
+
+### Defects found in M20
+62. First main CI run: the relay bench restarted MXTL while its gated 400-payment burst was still dispatching; retry
+    triggers that reached the restarting ledger were dropped (MI acks a failed claim), leaving 267 payments RECEIVED
+    until the 15-min D-021 re-drive. The bench now lets each burst dispatch before restarting.
+
+### M20 limits
+- A dispatch trigger that reaches MXTL while it is down is acked and dropped (as before M20); the payment waits for the
+  D-021 re-drive of RECEIVED rows (15 min). The gate makes this more likely during an outage because more triggers
+  are in the retry loop; a shorter re-drive or a re-trigger on MXTL start would close it.
+- The gate counts claims, not inquiries: R (GetTransferStatus) is bounded by the inquiry lease size, not by this gate.
+
 ## M19 Ramp and spike (2026-12-15)
 
 D-011, D-015, D-016, D-021 unchanged; no service code changed.
@@ -71,7 +105,7 @@ D-011, D-015, D-016, D-021 unchanged; no service code changed.
 - Oracle O1–O31 PASS over 8,572 transactions (8,567 COMPLETED, 5 FAILED by fault Case D); finality job green.
 
 ### Finding from M19
-- **NGB concurrency is not bounded by the dispatch consumer count.** The spike reached 14 SubmitTransfer calls in flight
+- (Closed in M20 by P-014.) **NGB concurrency is not bounded by the dispatch consumer count.** The spike reached 14 SubmitTransfer calls in flight
   with one MI and one sequential, prefetch-1 dispatch consumer: dispatch uses non-blocking calls and the message is
   acked when the call is handed off (F1), so concurrency follows arrival rate × NGB latency. CH-32's 2 × C + R ≤ L
   therefore needs an explicit bound (for example a blocking call, or a concurrency throttle on the dispatch sequence)
@@ -830,3 +864,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M17 Nightly soak + release readiness | 1,000-payment soak with fee sagas, faults and oracle; release checklist | **Done 2026-12-15** (soak run 49552775030) |
 | M18 Open-model load + finality | Constant-arrival-rate POST/GET with thresholds; 90 s finality nightly; O31 | **Done 2026-12-15** (nightly-soak run 49559260234) |
 | M19 Ramp + spike | Stepped ramp to 120 % with warm-up discarded, spike, NGB latency distribution, knee, NGB in-flight check | **Done 2026-12-15** (nightly-soak run 49571748490) |
+| M20 NGB dispatch concurrency | Gate on the MXTL claim (P-014), O32, soak L check | **Done 2026-12-15** (nightly-soak run 49579731109) |
