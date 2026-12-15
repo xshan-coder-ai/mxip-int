@@ -47,8 +47,11 @@ wait_file() {  # name status timeout
 breaks() { sql "SELECT count(*) FROM mx_recon_break WHERE mx_txn_id = '$1' AND break_type = '$2'"; }
 
 log "Pick settled payments from the earlier cases"
+# The gateway partner's own payments only (the partner reads them back through the gateway); internal test clients
+# (relay bench, decimal profile cases) are not visible to it.
+GW_CLIENT=$(sql "SELECT client_id FROM mx_transaction WHERE op_payment_ref LIKE 'PROBE-REF-%' ORDER BY created_at LIMIT 1")
 mapfile -t S < <(sql "SELECT mx_txn_id FROM mx_transaction WHERE state = 'SETTLED' AND purpose = 'TRANSFER'
-                       AND client_id <> 'mx-saga' AND ngb_ref IS NOT NULL ORDER BY created_at DESC LIMIT 4")
+                       AND client_id = '$GW_CLIENT' AND ngb_ref IS NOT NULL ORDER BY created_at DESC LIMIT 4")
 (( ${#S[@]} == 4 )) || fail "need 4 SETTLED transfers, found ${#S[@]}"
 A=${S[0]}; B=${S[1]}; C=${S[2]}; D=${S[3]}
 E=$(sql "SELECT o.mx_txn_id FROM mx_transaction o JOIN mx_transaction f ON f.refund_of = o.mx_txn_id
