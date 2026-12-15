@@ -49,7 +49,8 @@ breaks() { sql "SELECT count(*) FROM mx_recon_break WHERE mx_txn_id = '$1' AND b
 log "Pick settled payments from the earlier cases"
 # The gateway partner's own payments only (the partner reads them back through the gateway); internal test clients
 # (relay bench, decimal profile cases) are not visible to it.
-GW_CLIENT=$(sql "SELECT client_id FROM mx_transaction WHERE op_payment_ref LIKE 'PROBE-REF-%' ORDER BY created_at LIMIT 1")
+GW_CLIENT=$(sql "SELECT client_id FROM mx_transaction WHERE client_id NOT IN ('mx-saga', 'relay-bench') AND client_id NOT LIKE 'partner-%'
+                  GROUP BY client_id ORDER BY count(*) DESC LIMIT 1")
 mapfile -t S < <(sql "SELECT mx_txn_id FROM mx_transaction WHERE state = 'SETTLED' AND purpose = 'TRANSFER'
                        AND client_id = '$GW_CLIENT' AND ngb_ref IS NOT NULL ORDER BY created_at DESC LIMIT 4")
 (( ${#S[@]} == 4 )) || fail "need 4 SETTLED transfers, found ${#S[@]}"
