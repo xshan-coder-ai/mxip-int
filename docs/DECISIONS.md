@@ -22,6 +22,7 @@ Handbook decisions (D-xxx) are inherited unchanged and referenced in code commen
 | D-CH45-2 | Refund only on CPR's definitive refusal: new REFUND transaction, key `saga_id:refund:n`, four-eyes release | `SagaService.releaseRefund` |
 | D-CH40-1 | MI pulls over SFTP (File connector 7.x, read-only, key login, host key pinned); MXTL validates, stores, stages in one transaction | `SettlementFetchSeq`, `ngbSftp`, `SettlementIngest` |
 | D-CH40-2 | Match on e2e_id with every field equal; only a full match settles; absence is never FAILED | `ReconService.classify/secondPass` |
+| D-CH40-3 | Reversal corrects a processing error and needs NGB's evidence (REV record); refund is a new payment under a mandate; never both | `ReversalService`, `ReconService.classify` (REV branch), `SagaService.releaseRefund` guards |
 
 ## New in this repository
 

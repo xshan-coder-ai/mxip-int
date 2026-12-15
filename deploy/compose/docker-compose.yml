@@ -138,7 +138,7 @@ services:
       JAVA_OPTS: >-
         -Dmx.ledger.base.url=http://mxtl:8080
         -Dngb.sftp.host=sftp -Dngb.sftp.port=22 -Dngb.sftp.user=mx -Dngb.sftp.dir=/outbound/mx
-        -Dngb.sftp.key=/home/wso2carbon/secrets/sftp/id_ed25519
+        -Dngb.sftp.key=/home/wso2carbon/sftp-key/id_ed25519
         -Dngb.sftp.poll.seconds=10
       CPR_FEES_URL: http://cpr-mock:8080/cpr/fees
       NGB_COREBANK_URL: http://toxiproxy:8666/CoreBank/TransferService            # dispatch, via fault proxy
@@ -151,7 +151,7 @@ services:
     volumes:
       - ./mi/deployment.local.toml:/home/wso2carbon/wso2mi-4.6.0/conf/deployment.toml:ro
       - ./mi/gateway-jwt.pem:/home/wso2carbon/secrets/gateway-jwt.pem:ro
-      - ./.e2e/sftp/id_ed25519:/home/wso2carbon/secrets/sftp/id_ed25519:ro
+      - ./.e2e/sftp/id_ed25519:/home/wso2carbon/sftp-key/id_ed25519:ro
       - ./.e2e/ssh:/home/wso2carbon/.ssh:ro            # known_hosts: NGB's pinned host key
     ports: ["8290:8290", "8253:8253", "9164:9164"]
 

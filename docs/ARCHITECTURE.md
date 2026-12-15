@@ -152,6 +152,10 @@ stateDiagram-v2
   COMPLETED --> RECON_EXCEPTION: break (mismatch, missing past tolerance)
   SETTLED --> RECON_EXCEPTION: later conflicting record
   FAILED --> RECON_EXCEPTION: found posted after FAILED
+  COMPLETED --> REVERSAL_PENDING: REVERSAL_REQUESTED (four-eyes, mechanism known, no refund)
+  SETTLED --> REVERSAL_PENDING: REVERSAL_REQUESTED
+  REVERSAL_PENDING --> REVERSED: matched REV record (REVERSAL_CONFIRMED)
+  REVERSAL_PENDING --> SETTLED: REVERSAL_REFUSED (back to the state before)
   COMPLETED --> REVERSAL_PENDING
   REVERSAL_PENDING --> REVERSED
 ```
@@ -172,6 +176,12 @@ REFUND transaction released by two people. An unknown is never compensated (CH-1
 read-only, host key pinned), asks MXTL which marked file is next, reads marker and data and posts the raw bytes;
 MXTL verifies the SHA-256, parses TBL-CH40-03 strictly (quarantine on any error, HELD on a sequence gap),
 stages records, and `ReconService` classifies each one (`mx_recon_classify`) and acts per TBL-CH40-04.
+
+**Reversals (M6, CH-40 D-CH40-3).** A reversal undoes a posting that should not exist and needs NGB's evidence:
+operations request it four-eyes (refused while the NGB profile's `reversal_mechanism` is `unknown`, or with a
+linked refund), NGB's REV record confirms it, NGB's written refusal returns the row. A refund and a reversal never
+both: a REV for a refunded payment opens a P1 `REFUND_AND_REVERSAL` break. MI's settlement task ticks on a fixed
+trigger and takes MXTL's poll slot with its environment's cadence (`ngb.sftp.poll.seconds`).
 
 ## 5. Deployment view
 

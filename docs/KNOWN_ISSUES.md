@@ -38,6 +38,50 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M6 Reversals + M5 production hardening (2026-12-15, done)
+
+Bank reversals per CH-40 D-CH40-3 and CH-36 TBL-CH36-04, and the M5 production limits.
+- **MXTL:** `ReversalService` (four-eyes `REVERSAL_REQUESTED` COMPLETED/SETTLED → REVERSAL_PENDING, refused while
+  `reversal_mechanism` is `unknown` (Q-051), on any other state, on a flagged row or with a linked refund;
+  four-eyes `REVERSAL_REFUSED` back to the state before, kept in `state_before_reversal`, V5). REV records:
+  `REVERSE` → REVERSED, `BREAK_DUPLICATE_REVERSAL` (new), `BREAK_REFUND_AND_REVERSAL` (P1), `BREAK_UNEXPECTED_REVERSAL`,
+  `BREAK_EVIDENCE`. Partner status REVERSING / REVERSED (CH-06 §7C; OAS enum gains `REVERSING`), each a webhook with
+  a higher sequence. A refund is refused after a matched REV. Profile `MXTL_RECON_REVERSAL_MECHANISM`, chart
+  `mxtl.recon.reversalMechanism` (default `unknown`).
+- **Settlement cadence per environment:** MI's task ticks every 15 s; each run first takes MXTL's poll slot
+  (`POST /v1/settlement-files/poll-slot?min_seconds=…`, V5 `mx_poll_slot`) with `ngb.sftp.poll.seconds` (chart
+  `mi.ngbSftp.pollSeconds`, default 300; lab 10). One UPDATE decides, so only one MI node lists NGB's folder.
+- **MI egress (chart, off by default):** `mi.egress.ngbSftp` / `mi.egress.cpr` render additive NetworkPolicies
+  (`cidrs` for production private links, `peers` for labs); the zone default-deny is unchanged.
+- **k8s-e2e:** PermitFeesAPI imported with its real scope (`permits:read`), mutual SSL and its own certificate
+  alias; K1 quote → PERMIT_FEE → REGISTERED (one CPR call) and K2 settlement file over SFTP → SETTLED, with CPR (8091)
+  and SFTP (22) reachable **only** through the chart egress values (the lab rule opens 8080).
+- **Tests:** `ReversalIT` (7), `ReversalServiceTest` (2), `DomainRulesTest` (12); `scripts/e2e/reversal-cases.sh`
+  V1–V5; oracle O13 (reversals) and O9 on the latest-sequence webhook; NGB mock REV records.
+
+**Verified: run RUN_ID (HEAD_SHA), all 7 jobs green.**
+- V1 one-name request 422; two names → REVERSAL_PENDING, partner REVERSING. V2 NGB refusal → SETTLED, partner
+  COMPLETED. V3 request on FAILED 409; with a linked refund 409 `refund-linked`. V4 re-sent file 2 over SFTP:
+  requested reversal REVERSED (partner REVERSED); unrequested REV on SETTLED → RECON_EXCEPTION +
+  UNEXPECTED_REVERSAL, partner keeps COMPLETED; REV citing another `ngb_ref` → evidence only; REV of the refunded
+  fee payment → P1 REFUND_AND_REVERSAL. V5 second REV → P1 DUPLICATE_REVERSAL, state stays REVERSED.
+- Oracle PASS (O1, O2, O4, O5, O9, O10, O11, O12, O13) over 71 transactions and 73 settlement records.
+- k8s-e2e: K1 and K2 pass; earlier steps (negatives, k6, webhook) unchanged.
+
+### Defects found in M6
+45. Partner status for REVERSAL_PENDING was `REVERSED` (told the partner too early); now `REVERSING` per CH-06 §7C.
+46. Oracle O9 compared every accepted webhook with the current status; a payment that moves on (COMPLETED →
+    REVERSING → REVERSED) broke it. Only the highest-sequence accepted webhook must match.
+47. CI: `azure/setup-kubectl@v4` without a version fell back to kubectl v1.15.0 (`--dry-run=client` unknown);
+    pinned v1.34.2.
+
+### M6 limits
+- `reversal_mechanism` stays `unknown` in the chart until Q-051: production refuses every `REVERSAL_REQUESTED`;
+  the lab runs `file` (NGB's REV record confirms). Confirmation by NGB letter (`REVERSAL_CONFIRMED` without a REV)
+  and `MANUAL_RESOLUTION` → REVERSAL_PENDING for UNEXPECTED_REVERSAL are not built (break register UI, Gap 3).
+- Break closure (four-eyes `mx_resolve`, write-off) is still not built; breaks stay OPEN.
+- Production egress CIDRs for NGB SFTP and CPR are not known (Q-058, CH-46): the values ship disabled.
+
 ## M5 CPR saga + reconciliation (2026-12-14, done)
 
 Permit-fee saga (CH-45: D-026, D-CH45-1, D-CH45-2) and settlement import (CH-40: D-CH40-1, D-CH40-2).
@@ -89,16 +133,14 @@ Helm, compose e2e, k8s-e2e, images):
 ### M5 limits and lab-only differences
 - File connector 7.x worked on the **GA** MI 4.6.0 image in the lab; the handbook ties it to U27+ (Q-001):
   re-verify on the subscription image.
-- `SettlementFileTask` polls every 20 s (lab); production 300 s needs a per-environment task (trigger intervals
-  take no expressions). In k8s-e2e the task fails every poll (placeholder host, no egress); production MI
-  NetworkPolicy has **no egress to NGB SFTP or CPR yet**: add with the real endpoints (Q-058, CH-46).
-- k8s-e2e does not import `PermitFeesAPI` or run saga/recon cases (compose covers them).
+- ~~`SettlementFileTask` fixed 20 s; no egress to NGB SFTP or CPR; k8s-e2e without PermitFeesAPI~~ closed in M6
+  (poll slot per environment, chart egress values, K1/K2 in kind).
 - The CPR response hash covers the mapped fields MI forwards, not the raw SOAP bytes (no digest mediator without
   a class mediator).
 - Refund transactions (`client mx-saga`) emit webhooks to the lab's default target; production needs no partner
   webhook for internal refunds (or an ops target).
 - Not built: CPR registration windows and paused clocks, the lost-window register, corrections (`replaces`),
-  WS-Security signing toward CPR (CH-41), agency calendar check, bank reversal handling (Gap 4).
+  WS-Security signing toward CPR (CH-41), agency calendar check. (Bank reversals: M6.)
 
 ## M4 APIM on Kubernetes (2026-12-14, done)
 
@@ -225,8 +267,8 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 1. ~~Webhook delivery~~ done in M3; remaining: operator re-delivery endpoint, partner "not before" setter.
 2. ~~CPR permit-fee saga~~ done in M5; remaining: windows/paused clocks, lost-window register, WS-Security.
-3. ~~Settlement and reconciliation~~ done in M5; remaining: break workflow UI, production SFTP egress, 300 s task.
-4. Reversals.
+3. ~~Settlement and reconciliation~~ done in M5; production egress values and per-environment cadence in M6; remaining: break workflow UI (closure, write-off, letters).
+4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal); remaining: NGB letter confirmation, real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
 6. DR (D-CH33-1/2/3).
 7. Payment-invariant oracle job (TBL-CH57-05).
@@ -242,3 +284,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M3 Webhooks | Signing service, MI webhook flow | **Done 2026-12-14** (W1–W4, O9) |
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Done 2026-12-14** (k8s-e2e, run 49338829776) |
 | M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
+| M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run RUN_ID) |

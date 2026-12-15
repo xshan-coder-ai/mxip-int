@@ -462,6 +462,12 @@ fi
 for _ in $(seq 1 30); do curl -s -o /dev/null http://localhost:18091/__admin/calls && curl -s -o /dev/null http://localhost:18089/__admin/requests && break; sleep 1; done
 kubectl get networkpolicy -n $Z2 mi-egress-cpr mi-egress-ngb-sftp -o name    # rendered from mi.egress (chart values)
 lsql() { kubectl -n $Z3 exec deploy/pg-ledger -- psql -U mxtl_owner -d mxtl -At -c "$1"; }
+# Reachability under MI's own policies: a Z2 pod labelled app=mi reads the SSH banner of NGB's SFTP service.
+kubectl -n $Z2 run probe-sftp --image=curlimages/curl:8.17.0 --restart=Never --labels=app=mi --command -- sleep 600 >/dev/null
+kubectl -n $Z2 wait --for=condition=Ready pod/probe-sftp --timeout=120s >/dev/null
+BANNER=$(kubectl -n $Z2 exec probe-sftp -- sh -c 'curl -s --max-time 5 telnet://ngb-sftp.mx-partners.svc:22 </dev/null | head -c 64' 2>/dev/null || true)
+printf '%-62s %s (expect SSH-2.0-...)\n' "K0 Z2 app=mi pod -> ngb-sftp:22 banner" "${BANNER:-none}"
+kubectl -n $Z2 delete pod probe-sftp --wait=false >/dev/null
 M6=0
 PERMIT="PMT-K8S-$(date +%s)-OK"
 # K1: quote through the edge (partner cert + bound token with permits:read). The gateway loads the newly
@@ -507,8 +513,11 @@ if (( M6 == 0 )); then
   [[ "$(jq -r .status "$OUT/last.body")" == COMPLETED ]] || { echo "partner status of a SETTLED payment is not COMPLETED"; M6=1; }
 fi
 if (( M6 != 0 )); then
-  echo "--- MI (fee, CPR, settlement lines)"
-  kubectl -n $Z2 logs deploy/mi --tail=400 | grep -iE 'permit|cpr|settlement|sftp|known|host key|auth' | grep -v SftpClientFactory | tail -60 || true
+  echo "--- MI: first SFTP/settlement errors since start (the pool only reports POOL_BUSY afterwards)"
+  kubectl -n $Z2 logs deploy/mi | grep -iE 'settlement|sftp|jsch|hostkey|host key|known_hosts|vfs|file:|auth fail|ngbSftp' \
+    | grep -v 'has been deployed\|POOL_BUSY' | head -40 || true
+  echo "--- MI: Java exceptions near the first settlement fault"
+  kubectl -n $Z2 logs deploy/mi | grep -nE 'Exception|Caused by' | grep -iE 'sftp|jsch|vfs|file|ssh' | head -20 || true
   echo "--- sftp sidecar"; kubectl -n $ZP logs deploy/ngb-mock -c sftp --tail=40 || true
   echo "--- MXTL settlement files"; lsql "SELECT name, status, reason FROM mx_settlement_file" || true
   echo "M6 k8s cases failed"; exit 1
