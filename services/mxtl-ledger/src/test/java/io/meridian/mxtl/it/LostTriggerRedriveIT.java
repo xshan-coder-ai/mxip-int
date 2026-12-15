@@ -115,6 +115,34 @@ class LostTriggerRedriveIT {
     }
 
     @Test
+    void pendingWebhookWhoseTriggerWasLostIsRetriggered() {
+        closeOpenClaims();
+        String lost = accepted(), recent = accepted();
+        for (String id : new String[] {lost, recent}) {
+            DispatchService.ClaimResult c = dispatch.claim(id, null);
+            assertEquals(DispatchService.Result.APPLIED, dispatch.recordOutcome(id, c.claim().orElseThrow().claimVersion(),
+                    DispatchOutcome.COMPLETED, "NGB-" + id.substring(20), Map.of(), null));
+        }
+        // MI's retries ran out while MXTL was down: the delivery stays PENDING with no trigger left
+        jdbc.sql("UPDATE mx_outbox SET published_at = now(), created_at = now() - interval '60 seconds' WHERE aggregate_id IN (:a, :b)")
+                .param("a", lost).param("b", recent).update();
+        jdbc.sql("UPDATE mx_webhook_delivery SET updated_at = now() - interval '60 seconds' WHERE mx_txn_id = :id").param("id", lost).update();
+        String ev = jdbc.sql("SELECT event_id || '/' || sequence FROM mx_webhook_delivery WHERE mx_txn_id = :id").param("id", lost)
+                .query(String.class).single();
+        relay.quickRedrive();
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.webhook-retry'
+                   AND payload->>'reason' = 'lost-trigger'""").param("id", lost).query(Integer.class).single());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.webhook-retry'")
+                .param("id", recent).query(Integer.class).single());           // touched recently: may still be retrying
+        assertEquals(ev, jdbc.sql("SELECT event_id || '/' || sequence FROM mx_webhook_delivery WHERE mx_txn_id = :id")
+                .param("id", lost).query(String.class).single());              // same event_id and sequence
+        relay.quickRedrive();
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.webhook-retry'")
+                .param("id", lost).query(Integer.class).single());             // once: the new trigger is unpublished
+    }
+
+    @Test
     void claimStrandedByAnOutageStopsCountingAfterTheWindow() {
         closeOpenClaims();
         String stranded = accepted(), next = accepted();

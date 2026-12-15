@@ -3,7 +3,8 @@
 rate payments COMPLETED at, from the k6 summary and the ledger's timestamps; and the knee.
 Usage: load_report.py ramp|spike <k6-summary.json> <payments.csv: created_ms,completed_ms> <t0_ms> <params JSON>
 Knee: the first step whose completion rate falls below 95 % of its offered rate, or whose accept p95 exceeds twice the
-first step's; the knee is the step before it (the highest rate MX kept up with). Prints JSON."""
+first step's and stays above it in every later step (latency that comes back is runner noise, not a knee); the knee is the
+step before it (the highest rate MX kept up with). Prints JSON."""
 import csv
 import json
 import sys
@@ -37,9 +38,13 @@ def ramp(m, rows, t0, p):
               "accepted_per_s": round(accepted / measure_s, 2), "completed_per_s": round(done / measure_s, 2),
               "accept_p95_ms": p95}
         steps.append(st)
+    for i, st in enumerate(steps):
+        rate, p95 = st["offered_per_s"], st["accept_p95_ms"]
         if i == 0:
             base_p95 = p95
-        if knee is None and (st["completed_per_s"] < 0.95 * rate or (p95 and base_p95 and p95 > 2 * base_p95)):
+        later = [x["accept_p95_ms"] for x in steps[i:]]
+        slow = bool(base_p95 and all(v and v > 2 * base_p95 for v in later))
+        if knee is None and (st["completed_per_s"] < 0.95 * rate or slow):
             knee = {"limited_at_step": st["step"], "kept_up_to_per_s": steps[i - 1]["offered_per_s"] if i else 0,
                     "reason": "completion below 95 % of offered" if st["completed_per_s"] < 0.95 * rate
                     else "accept p95 above twice the first step's"}

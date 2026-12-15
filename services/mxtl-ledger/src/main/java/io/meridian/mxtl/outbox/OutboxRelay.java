@@ -138,6 +138,8 @@ public class OutboxRelay {
         if (stale == null || stale.isZero() || !repo.tryXactLock(QUICK_LOCK)) return;
         int n = repo.redriveLostTriggers(stale, props.dispatch().maxNotSentRetries(), 500);
         if (n > 0) log.warn("re-triggered {} RECEIVED payments whose dispatch trigger was lost", n);
+        int w = repo.redriveLostWebhooks(stale, 500);
+        if (w > 0) log.warn("re-triggered {} PENDING webhook deliveries whose trigger was lost", w);
         int max = props.dispatch().maxInFlight();
         if (max > 0) {                       // slots freed without an outcome (stale claims, deadline sweep): refill
             java.time.Duration w = props.dispatch().inFlightWindow() == null ? java.time.Duration.ofSeconds(30) : props.dispatch().inFlightWindow();

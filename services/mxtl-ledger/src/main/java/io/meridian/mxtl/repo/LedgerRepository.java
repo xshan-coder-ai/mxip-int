@@ -426,6 +426,29 @@ public class LedgerRepository {
                 .update();
     }
 
+    /**
+     * Quick re-drive for webhooks (M21): a PENDING delivery untouched for {@code stale}, with no lease, no partner
+     * not-before ahead, nothing unpublished and no webhook trigger created within {@code stale}, lost its trigger
+     * (MI's retries ran out while MXTL could not record them): a fresh payment.webhook-retry (webhook-dispatch only)
+     * with the same event_id and sequence, as for re-delivery marking.
+     */
+    public int redriveLostWebhooks(Duration stale, int limit) {
+        return jdbc.sql("""
+                INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
+                SELECT d.mx_txn_id, 'payment.webhook-retry', jsonb_build_object('mx_txn_id', d.mx_txn_id, 'reason', 'lost-trigger')
+                  FROM mx_webhook_delivery d
+                 WHERE d.status = 'PENDING' AND d.updated_at < now() - CAST(:d AS interval)
+                   AND (d.delivering_until IS NULL OR d.delivering_until < now())
+                   AND (d.not_before IS NULL OR d.not_before <= now())
+                   AND NOT EXISTS (SELECT 1 FROM mx_outbox o WHERE o.aggregate_id = d.mx_txn_id
+                                      AND (o.published_at IS NULL
+                                           OR (o.routing_key IN ('payment.final', 'payment.webhook-retry')
+                                               AND o.created_at > now() - CAST(:d AS interval))))
+                 ORDER BY d.updated_at
+                 LIMIT :n""")
+                .param("d", stale.toMillis() + " milliseconds").param("n", limit).update();
+    }
+
     /** The dispatch gate refused this payment's claim: it waits in line (first refusal time kept). */
     public void markGateWaiting(String mxTxnId) {
         jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = coalesce(gate_waiting_since, now()) WHERE mx_txn_id = :id AND state = 'RECEIVED'")
