@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M6; M1 baseline below)
+## Verification status (updated 2026-12-15, M7; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,44 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M7 Break workflow (2026-12-15, done)
+
+CH-40 §6 (TBL-CH40-06, FIG-CH40-02), the M6 limits and Gap 3's remainder.
+- **Break lifecycle (`BreakService`):** OPEN / ESCALATED → INVESTIGATING ⇄ BANK_QUERY → PROPOSED → CLOSED
+  (approver ≠ operator) or back to INVESTIGATING on rejection (not by the operator); INVESTIGATING →
+  WRITE_OFF_PROPOSED → CLOSED `WRITTEN_OFF` with two finance approvers distinct from the operator and each other.
+  The reconciliation job adds TIMING → OPEN when the tolerance passes, TIMING → CLOSED `AUTO_MATCHED` when a later
+  record matches (the record is the evidence), and OPEN / INVESTIGATING / BANK_QUERY → ESCALATED past the due time.
+  V6: append-only `mx_break_event` (immutable trigger, backfilled opening events), proposal evidence columns,
+  closure CHECK `mx_break_closure` (two names, a third for WRITTEN_OFF, or AUTO_MATCHED citing its record).
+- **`mx_resolve`:** the only way out of RECON_EXCEPTION, applied at approval: a MANUAL_RESOLUTION journal row
+  naming the break and both people, re-checked under lock. Evidence rules: SETTLED needs NGB's posting record;
+  COMPLETED a posting or NGB's letter; FAILED NGB's letter and no posting in any file (D-CH40-2); REVERSAL_PENDING
+  and REVERSED NGB's REV record or letter (D-CH40-3, so allowed even while `reversal_mechanism` is unknown).
+  Flagged rows are refused (they close through OP_* four-eyes). A changed customer status raises a webhook.
+- **Reversal confirmation by operations:** `POST /v1/transactions/{id}/reversal-confirmation` (four-eyes,
+  NGB's letter or REV record of this payment) → REVERSED; UNEXPECTED_REVERSAL now closes as MANUAL_RESOLUTION →
+  REVERSAL_PENDING, then REVERSAL_CONFIRMED (TBL-CH40-06).
+- **Endpoints:** `/v1/recon/breaks` (list, `?status=`), `/{id}` (with events), `/{id}/acknowledge`, `bank-query`,
+  `bank-answer`, `propose`, `approve`, `reject`, `write-off`, `write-off/approve`.
+- **Alert-ready pull metric:** MI's `SettlementFetchFaultSeq` reports each fault to MXTL
+  (`POST /v1/settlement-files/pull-faults`): `mx_settlement_pull_faults_total{code,phase}` (bounded labels) and
+  `mx_settlement_pull_consecutive_faults` (reset when MI lists NGB's folder). Alerts in
+  `deploy/observability/alerts.yml`: `SettlementPullPoolBusy` (700110, page), `SettlementPullFailing` (3+ runs),
+  `ReconBreakP1Overdue`, `ReconBreakEscalated` (gauges `mx_recon_breaks_open`, `mx_recon_breaks_overdue` in the SQL
+  exporter).
+- **Tests:** `BreakIT` (7: T40-20 closure and write-off, TIMING auto-close, escalation, evidence rules,
+  UNEXPECTED_REVERSAL by record and by letter, pull metrics); `scripts/e2e/break-cases.sh` X1–X8 (every M5/M6 break
+  type closed four-eyes; SFTP stopped to prove the metric path); oracle O14 (break register) and O15 (mx_resolve),
+  O12/O13 extended.
+
+**Verified: run 49452072001 (202657d), all 7 jobs green** (ledger incl. `BreakIT` 7, `ReversalIT` 7, `FeeSagaReconIT` 12; MI; contracts; Helm; compose e2e with X1–X8 and oracle O1–O15 PASS over 71 transactions; k8s-e2e; images). X1 own closure 422, second person → SETTLED; X2 bank query/answer, SETTLED without posting 422, COMPLETED on letter; X3–X7 every remaining break type CLOSED, UNEXPECTED_REVERSAL → REVERSAL_PENDING → REVERSED by its REV record, REFUND_AND_REVERSAL WRITTEN_OFF by two finance approvers; no payment left in RECON_EXCEPTION; X8 SFTP stopped → `mx_settlement_pull_faults_total{code="700101",phase="LIST"}` after 20 s.
+
+### M7 limits
+- Approver identity is asserted by the caller (no separate authenticated session yet; TM47-03/TM47-04, G-02).
+- Ageing buckets and owners are placeholders (1 h P1, 1 day otherwise; Q-059); no reassignment to a named person.
+- Corrections (`replaces`, `BREAK_CORRECTION`, `WITHDRAWN_IN_CORRECTION`) and the lost-window register are not built.
 
 ## M6 Reversals + M5 production hardening (2026-12-15, done)
 
@@ -82,11 +120,10 @@ Bank reversals per CH-40 D-CH40-3 and CH-36 TBL-CH36-04, and the M5 production l
 
 ### M6 limits
 - `reversal_mechanism` stays `unknown` in the chart until Q-051: production refuses every `REVERSAL_REQUESTED`;
-  the lab runs `file` (NGB's REV record confirms). Confirmation by NGB letter (`REVERSAL_CONFIRMED` without a REV)
-  and `MANUAL_RESOLUTION` → REVERSAL_PENDING for UNEXPECTED_REVERSAL are not built (break register UI, Gap 3).
-- Break closure (four-eyes `mx_resolve`, write-off) is still not built; breaks stay OPEN.
+  the lab runs `file` (NGB's REV record confirms). ~~NGB-letter confirmation, MANUAL_RESOLUTION → REVERSAL_PENDING,
+  break closure and write-off~~ built in M7.
 - Production egress CIDRs for NGB SFTP and CPR are not known (Q-058, CH-46): the values ship disabled.
-- **File connector 7.x has no operation timeout for a stalled SFTP server:** a session that authenticates and then
+- **File connector 7.x has no operation timeout for a stalled SFTP server** (alert-ready metric since M7): a session that authenticates and then
   never answers keeps its pool connection; every later poll ends `FILE:POOL_BUSY` (700110) until MI restarts.
   Alert on 700110 (CH-50 RC-01); a per-operation deadline needs connector support (re-check on U27+, Q-001).
 
@@ -275,8 +312,8 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 1. ~~Webhook delivery~~ done in M3; remaining: operator re-delivery endpoint, partner "not before" setter.
 2. ~~CPR permit-fee saga~~ done in M5; remaining: windows/paused clocks, lost-window register, WS-Security.
-3. ~~Settlement and reconciliation~~ done in M5; production egress values and per-environment cadence in M6; remaining: break workflow UI (closure, write-off, letters).
-4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal); remaining: NGB letter confirmation, real mechanism (Q-051).
+3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; remaining: corrections, lost-window register, ops UI.
+4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
 6. DR (D-CH33-1/2/3).
 7. Payment-invariant oracle job (TBL-CH57-05).
@@ -293,3 +330,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M4 APIM on Kubernetes | Pattern 3 values, Key Manager, partner mTLS | **Done 2026-12-14** (k8s-e2e, run 49338829776) |
 | M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
 | M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run 49446327812) |
+| M7 Break workflow | Four-eyes mx_resolve, write-off, letters, escalation, pull-fault metric | **Done 2026-12-15** (X1–X8, O14/O15; run 49452072001) |

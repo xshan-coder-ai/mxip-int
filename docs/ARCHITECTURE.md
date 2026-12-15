@@ -183,6 +183,12 @@ linked refund), NGB's REV record confirms it, NGB's written refusal returns the 
 both: a REV for a refunded payment opens a P1 `REFUND_AND_REVERSAL` break. MI's settlement task ticks on a fixed
 trigger and takes MXTL's poll slot with its environment's cadence (`ngb.sftp.poll.seconds`).
 
+**Break workflow (M7, CH-40 §6).** Every break is owned, timed and evidenced in `mx_recon_break` with an
+append-only `mx_break_event` trail. A payment leaves RECON_EXCEPTION only through `mx_resolve`: a four-eyes
+MANUAL_RESOLUTION applied when a proposal is approved (write-offs need two finance approvers), to the state the
+payment's own evidence proves (NGB's posting, REV record or letter). TIMING breaks close themselves when a later
+record matches; overdue breaks escalate. MI reports settlement-pull faults to MXTL, which exposes them as metrics.
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

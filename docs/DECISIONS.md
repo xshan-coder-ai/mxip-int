@@ -23,6 +23,7 @@ Handbook decisions (D-xxx) are inherited unchanged and referenced in code commen
 | D-CH40-1 | MI pulls over SFTP (File connector 7.x, read-only, key login, host key pinned); MXTL validates, stores, stages in one transaction | `SettlementFetchSeq`, `ngbSftp`, `SettlementIngest` |
 | D-CH40-2 | Match on e2e_id with every field equal; only a full match settles; absence is never FAILED | `ReconService.classify/secondPass` |
 | D-CH40-3 | Reversal corrects a processing error and needs NGB's evidence (REV record); refund is a new payment under a mandate; never both | `ReversalService`, `ReconService.classify` (REV branch), `SagaService.releaseRefund` guards |
+| CH-40 §6 (TBL-CH40-06, FIG-CH40-02) | Breaks owned, timed, evidenced; closure four-eyes, write-off by two finance approvers; payment state changes only through `mx_resolve` | `BreakService`, `V6__break_workflow.sql` (`mx_break_closure`, `mx_break_event`), `ReconService` (TIMING, escalation) |
 
 ## New in this repository
 
