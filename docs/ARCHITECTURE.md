@@ -214,6 +214,13 @@ it with the site hold on (no claims). The runbook (four-eyes, logged) declares t
 DR attempt resolved by inquiry, recreates Present lost-window entries under their mx_txn_id, and resumes dispatch.
 Held references and keys get `409 dr-hold`; held rows are never claimed (P-010).
 
+**Webhook operations and CPR windows (M13).** An undelivered webhook can be re-delivered four-eyes (operator and
+approver tokens): the record returns to PENDING with its original event_id and sequence and the only trigger is a
+`payment.webhook-retry` message to `webhook-dispatch`. A partner's long `Retry-After` parks the delivery ("not
+before") without spending retries; a sweep re-triggers it. CPR operating windows (four-eyes calendar) close CPR from
+the drain margin to the window end: no step event, claims refused, waiting saga clocks paused; at the end the paused
+time is added to the step clock and held steps are released once.
+
 ## 5. Deployment view
 
 | Component | Zone / namespace | Replicas | Scaling rule | HA mechanism |

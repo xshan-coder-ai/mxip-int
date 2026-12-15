@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-15, M12; M1 baseline below)
+## Verification status (updated 2026-12-15, M13; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/payx-int** (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,50 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M13 Webhook and CPR remainders (2026-12-15)
+
+Gaps 1 and 2 (webhook remainders, CPR windows and paused clocks); D-011, D-015, D-016, D-021 unchanged.
+- **Re-delivery marking** (CH-36 TBL-CH36-09): `POST /v1/webhooks/{id}/redeliver` with `X-MX-Operator`
+  (`webhook.redeliver`, target = mx_txn_id) and `X-MX-Approval` (ops-approver), different verified people. An
+  UNDELIVERABLE (or still pending) record goes back to PENDING with its original `event_id` and `sequence`; the only
+  trigger is a `payment.webhook-retry` outbox row (bound to `webhook-dispatch` alone), which also starts a fresh retry
+  budget. Delivered → 409 `already-delivered`. Journal `WEBHOOK_REDELIVERY_MARKED` (event_id, sequence, operator,
+  approver).
+- **Partner "not before"** (CH-27 §5.1): MI reads `Retry-After` (seconds or HTTP-date) on a 429/503 from the partner and
+  calls `POST /v1/webhooks/{id}/not-before`. At or above `mxtl.webhooks.not-before-min` (production 60 s, lab 10 s) the
+  delivery is parked until then (capped at `not-before-max`, 24 h), its lease released and no retry spent (MI acks);
+  shorter values get 422 and the ordinary retry. `render` answers Busy while parked; `NotBeforeSweep` (5 s) re-triggers
+  due deliveries through `payment.webhook-retry`. Journal `WEBHOOK_NOT_BEFORE` (retry_after_s, not_before_ms).
+- **CPR operating windows** (CH-43 D-CH43-2, CH-45 TBL-CH45-10): V12 `mx_cpr_window`, maintained four-eyes through
+  `POST /v1/cpr/windows` (action `cpr.window`, target `calendar`; `GET` lists). From `mxtl.saga.cpr-drain-margin`
+  (15 min; lab 0 s) before a window to its end CPR is closed: new steps are created HELD (`CPR_WINDOW`) with no step
+  event, DUE steps are held, claims answer 409 `cpr-window`, and the clock of every saga waiting on CPR is paused
+  (`CLOCK_PAUSED`); a saga with an OPEN attempt is not paused. When the window ends the paused time is added to
+  `mx_saga.clock_paused_total` (`CLOCK_RESUMED`), the review timer counts from `paid_at + clock_paused_total`, and held
+  steps are released once with a fresh step event at their current version (`STEP_RELEASED`).
+- **Tests:** `WebhookOpsIT` (2), `CprWindowIT` (2), `RetryAfterTest`, `ApprovalIT` M13 case;
+  `scripts/e2e/webhook-ops-cases.sh` H1–H3 (partner down → UNDELIVERABLE → four-eyes re-delivery with the same event_id
+  and sequence, 401/422/409 negatives; Retry-After 20 s parks, no attempt before it; 2 s is an ordinary retry);
+  `scripts/e2e/cpr-window-cases.sh` K1–K3 (calendar four-eyes; fee paid inside a window: step HELD, clock paused, no
+  RegisterFeePaid; after the window: resumed, released, one RegisterFeePaid, REGISTERED); oracle O25 (re-delivered
+  webhooks reach the partner with the marked event_id and sequence; nothing before a not-before) and O26 (no CPR attempt
+  or re-drive inside a window, every pause resumed, no review before the net step clock ran out).
+
+**Verified: run 49501608047 (89c6ad3), all 7 jobs green** (ledger 55 tests incl. `WebhookOpsIT` 2, `CprWindowIT` 2, `RetryAfterTest`, `ApprovalIT` 6; compose e2e with every case script, the oracle on DC1 (881 transactions), the DR drill and the oracle on DC2 (886 transactions), O1–O26 PASS; k8s-e2e; images).
+- H1: partner down → UNDELIVERABLE; re-delivery without tokens 401, one person 422, ops.a + ops.b 204; partner
+  accepted evt-1729 at sequence 1 (unchanged); second re-delivery 409.
+- H2: 503 with Retry-After 20 → WEBHOOK_NOT_BEFORE, no attempt for 12 s, delivered 20.5 s after the 503, same event_id.
+- H3: Retry-After 2 → ordinary retry (attempts 503, 200), no not-before.
+- K1–K3: window 57 s; fee paid inside it: step HELD, clock paused, no RegisterFeePaid; at the end clock resumed
+  (55 s added), step released, RegisterFeePaid once, REGISTERED.
+
+### M13 limits
+- Held steps are released automatically when the window ends; the handbook's test-permit probe before release
+  (TBL-CH45-10) is not modelled. Fee quotes during a window are not refused with 503 (T43-04).
+- Windows are added only (no edit or delete endpoint); a mistaken window is corrected by a DBA change.
+- The not-before sweep re-triggers through the outbox, so a parked delivery is sent up to one sweep interval plus relay
+  lag after its time.
 
 ## M12 Partner decimal profiles + outbox batch confirms (2026-12-15)
 
@@ -537,8 +581,8 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ## Gaps (not implemented in v0.1)
 
-1. ~~Webhook delivery~~ done in M3; remaining: operator re-delivery endpoint, partner "not before" setter.
-2. ~~CPR permit-fee saga~~ done in M5; remaining: windows/paused clocks, lost-window register, WS-Security.
+1. ~~Webhook delivery~~ done in M3; operator re-delivery and partner "not before" done in M13.
+2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; remaining: test-permit probe before release, quote 503 inside a window, WS-Security.
 3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; remaining: corrections, lost-window register, ops UI.
 4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
@@ -558,3 +602,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
 | M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run 49446327812) |
 | M7 Break workflow | Four-eyes mx_resolve, write-off, letters, escalation, pull-fault metric | **Done 2026-12-15** (X1–X8, O14/O15; run 49452072001) |
+| M13 Webhook and CPR remainders | Re-delivery marking, partner not-before, CPR windows with paused clocks | **Done 2026-12-15** (H1–H3, K1–K3, O25/O26; run 49501608047) |
