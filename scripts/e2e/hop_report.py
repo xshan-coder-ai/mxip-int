@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Accept latency by hop for a time window (M23), from hop_sampler.py samples:
-  mi_p95_ms           MI payments API (gateway -> MI -> MXTL -> MI), MI's own histogram
+  mi_p95_ms           MI payments API (gateway -> MI -> MXTL -> MI), MI's own histogram; MI's default buckets start
+                      at 190 ms, so a p95 below that is reported as None with mi_note "<190"
   mxtl_http_p95_ms    MXTL POST /v1/accept, server side
   mxtl_tx_p95_ms      MXTL accept transaction: pool acquire + SQL + commit (PostgreSQL hop)
   pool_acquire_p95_ms Hikari connection acquire; pool_pending_max, pool_active_max
@@ -120,11 +121,15 @@ def hops(samples, t0, t1):
         v, note = quantile(0.95, buckets(s0, "mi", "wso2_integration_api_latency_seconds_bucket", want),
                            buckets(s1, "mi", "wso2_integration_api_latency_seconds_bucket", want))
         out["mi_api"] = api
-        out["mi_p95_ms"] = v
-        if note:
-            out["mi_note"] = note
-        les = sorted(buckets(s1, "mi", "wso2_integration_api_latency_seconds_bucket", want))
-        out["mi_buckets_ms"] = [round(x * 1000) for x in les if x != float("inf")][:6]
+        les = [x for x in sorted(buckets(s1, "mi", "wso2_integration_api_latency_seconds_bucket", want)) if x != float("inf")]
+        out["mi_buckets_ms"] = [round(x * 1000) for x in les][:6]
+        if v is not None and les and v <= les[0] * 1000:
+            # MI's default buckets start at 190 ms: a p95 inside the first bucket says only "below it"
+            out["mi_p95_ms"], out["mi_note"] = None, f"<{round(les[0] * 1000)}"
+        else:
+            out["mi_p95_ms"] = v
+            if note:
+                out["mi_note"] = note
     if s0.get("mxtl") is not None and s1.get("mxtl") is not None:
         out["gc_pause_ms"] = round((series_sum(s1, "mxtl", "jvm_gc_pause_seconds_sum")
                                     - series_sum(s0, "mxtl", "jvm_gc_pause_seconds_sum")) * 1000, 1)

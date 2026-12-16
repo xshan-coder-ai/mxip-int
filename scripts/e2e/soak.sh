@@ -163,7 +163,7 @@ if (( RAMP_TARGET > 0 )); then
   load_phase ramp "RAMP-$RUN" -e TARGET="$RAMP_TARGET" -e STEPS=25,50,75,100,120 -e RAMP_UP_S=10 -e STEP_S=60 -e WARMUP_S=15
   RAMP_JSON="$LOAD_JSON"
   jq -r '.steps[] | "  \(.step) \(.pct)%: offered \(.offered_per_s)/s accepted \(.accepted_per_s)/s completed \(.completed_per_s)/s p95 \(.accept_p95_ms) ms"' <<<"$RAMP_JSON"
-  jq -r '.steps[] | .hops as $h | "     hops \(.step): MI \($h.mi_p95_ms // "-")\($h.mi_note // "") ms, MXTL \($h.mxtl_http_p95_ms // "-") ms, tx \($h.mxtl_tx_p95_ms // "-") ms, pool \($h.pool_acquire_p95_ms // "-") ms (pending max \($h.pool_pending_max // "-")), gateway est \($h.gateway_est_p95_ms // "-") ms; GC \($h.gc_pause_ms // "-") ms (max \($h.gc_pause_max_ms // "-")); CPU busy \($h.cpu_busy_pct // "-")% iowait \($h.cpu_iowait_pct // "-")% steal \($h.cpu_steal_pct // "-")%; top \($h.top_containers // "-")"' <<<"$RAMP_JSON"
+  jq -r '.steps[] | .hops as $h | "     hops \(.step): MI \($h.mi_p95_ms // "-")\($h.mi_note // "") ms, MXTL \($h.mxtl_http_p95_ms // "-") ms, tx \($h.mxtl_tx_p95_ms // "-") ms, pool \($h.pool_acquire_p95_ms // "-") ms (pending max \($h.pool_pending_max // "-")), APIM+MI est \($h.apim_mi_est_p95_ms // "-") ms; GC \($h.gc_pause_ms // "-") ms (max \($h.gc_pause_max_ms // "-")); CPU busy \($h.cpu_busy_pct // "-")% iowait \($h.cpu_iowait_pct // "-")% steal \($h.cpu_steal_pct // "-")%; top \($h.top_containers // "-")"' <<<"$RAMP_JSON"
   echo "  knee: $(jq -c .knee <<<"$RAMP_JSON"); NGB max in flight $(jq .ngb_max_in_flight <<<"$RAMP_JSON") (L $NGB_L); gate refusals $(jq .dispatch_saturated <<<"$RAMP_JSON")"
 
   BASE_RATE=$(( RAMP_TARGET / 4 > 0 ? RAMP_TARGET / 4 : 1 ))
@@ -172,7 +172,7 @@ if (( RAMP_TARGET > 0 )); then
   load_phase spike "SPIKE-$RUN" -e TARGET="$RAMP_TARGET" -e BASE="$BASE_RATE" -e SPIKE="$SPIKE_RATE" -e BASE_S=60 -e SPIKE_S=30
   SPIKE_JSON="$LOAD_JSON"
   echo "  spike p95 $(jq '.phases.spike.accept_p95_ms' <<<"$SPIKE_JSON") ms (base $(jq '.phases.base1.accept_p95_ms' <<<"$SPIKE_JSON") ms); recovery $(jq .recovery_s <<<"$SPIKE_JSON") s; NGB max in flight $(jq .ngb_max_in_flight <<<"$SPIKE_JSON") (L $NGB_L); gate refusals $(jq .dispatch_saturated <<<"$SPIKE_JSON")"
-  jq -r '.phases | to_entries[] | .key as $p | .value.hops as $h | "     hops \($p): k6 \(.value.accept_p95_ms) ms, MI \($h.mi_p95_ms // "-")\($h.mi_note // "") ms, MXTL \($h.mxtl_http_p95_ms // "-") ms, tx \($h.mxtl_tx_p95_ms // "-") ms, pool \($h.pool_acquire_p95_ms // "-") ms; GC \($h.gc_pause_ms // "-") ms; CPU busy \($h.cpu_busy_pct // "-")% iowait \($h.cpu_iowait_pct // "-")% steal \($h.cpu_steal_pct // "-")%; top \($h.top_containers // "-")"' <<<"$SPIKE_JSON"
+  jq -r '.phases | to_entries[] | .key as $p | .value.hops as $h | "     hops \($p): k6 \(.value.accept_p95_ms) ms, APIM+MI est \($h.apim_mi_est_p95_ms // "-") ms, MI \($h.mi_p95_ms // "-")\($h.mi_note // "") ms, MXTL \($h.mxtl_http_p95_ms // "-") ms, tx \($h.mxtl_tx_p95_ms // "-") ms, pool \($h.pool_acquire_p95_ms // "-") ms; GC \($h.gc_pause_ms // "-") ms; CPU busy \($h.cpu_busy_pct // "-")% iowait \($h.cpu_iowait_pct // "-")% steal \($h.cpu_steal_pct // "-")%; top \($h.top_containers // "-")"' <<<"$SPIKE_JSON"
   curl -sf -X POST "$WM/__admin/latency" -d '{"dist":"none"}' >/dev/null
 fi
 

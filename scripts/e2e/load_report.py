@@ -5,8 +5,8 @@ Usage: load_report.py ramp|spike <k6-summary.json> <payments.csv: created_ms,com
 Knee: the first step whose completion rate falls below 95 % of its offered rate, or whose accept p95 exceeds twice the
 first step's and stays above it in every later step (latency that comes back is runner noise, not a knee); the knee is the
 step before it (the highest rate MX kept up with). With a hop_sampler.py file (6th argument, M23) every step/phase also
-gets "hops": accept p95 by hop (MI, MXTL HTTP, MXTL transaction, pool), GC and runner CPU, plus the gateway's estimated
-share (k6 p95 - MI p95). Prints JSON."""
+gets "hops": accept p95 by hop (MI, MXTL HTTP, MXTL transaction, pool), GC and runner CPU, plus estimated shares
+(gateway = k6 p95 - MI p95 when MI's histogram resolves it; APIM + MI = k6 p95 - MXTL p95). Prints JSON."""
 import csv
 import json
 import os
@@ -34,9 +34,11 @@ def with_hops(entry, samples, start, end):
     if samples is None:
         return entry
     hp = hop_report.hops(samples, int(start), int(end))
-    k6, mi = entry.get("accept_p95_ms"), hp.get("mi_p95_ms")
+    k6, mi, mx = entry.get("accept_p95_ms"), hp.get("mi_p95_ms"), hp.get("mxtl_http_p95_ms")
     if k6 is not None and mi is not None:
         hp["gateway_est_p95_ms"] = round(max(0.0, k6 - mi), 1)
+    if k6 is not None and mx is not None:
+        hp["apim_mi_est_p95_ms"] = round(max(0.0, k6 - mx), 1)      # gateway + MI + network, the part MXTL is not
     entry["hops"] = hp
     return entry
 

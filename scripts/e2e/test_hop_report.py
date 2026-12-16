@@ -54,7 +54,8 @@ class Hops(unittest.TestCase):
         out = h.hops(s, 1000, 3000)
         self.assertEqual(out["mxtl_http_p95_ms"], 4.8)        # 100 at <= 5 ms in window (interpolated), GETs ignored
         self.assertEqual(out["mi_api"], "Payments")
-        self.assertEqual(out["mi_p95_ms"], 180.5)
+        self.assertIsNone(out["mi_p95_ms"])                    # inside MI's first (190 ms) bucket: only "below"
+        self.assertEqual(out["mi_note"], "<190")
         self.assertEqual(out["cpu_busy_pct"], 80.0)            # (50+20+10) of 100 ticks not idle/iowait
         self.assertEqual(out["cpu_iowait_pct"], 10.0)
         self.assertEqual(out["cpu_steal_pct"], 10.0)

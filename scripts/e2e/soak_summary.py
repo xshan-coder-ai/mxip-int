@@ -9,19 +9,19 @@ import sys
 def _v(h, k):
     v = h.get(k)
     note = h.get(k.replace("_p95_ms", "_note"), "") if k.endswith("_p95_ms") else ""
-    return "-" if v is None else f"{v}{note}"
+    return (note or "-") if v is None else f"{v}{note}"
 
 
 def hop_table(rows):
     """M23: accept p95 by hop per step/phase (rows: [(label, k6 p95, hops dict)])."""
     if not any(h for _, _, h in rows):
         return []
-    out = ["", "Accept latency by hop (p95 ms; gateway = k6 - MI, estimated; tx = pool acquire + SQL + commit):", "",
-           "| Window | k6 | Gateway (est.) | MI | MXTL HTTP | MXTL tx | Pool acquire | Pool pending max | GC ms | CPU busy % | iowait % | steal % | Busiest containers (CPU %) |",
-           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    out = ["", "Accept latency by hop (p95 ms; APIM + MI = k6 - MXTL HTTP and gateway = k6 - MI are estimates; MI's histogram starts at 190 ms; tx = pool acquire + SQL + commit):", "",
+           "| Window | k6 | APIM + MI (est.) | Gateway (est.) | MI | MXTL HTTP | MXTL tx | Pool acquire | Pool pending max | GC ms | CPU busy % | iowait % | steal % | Busiest containers (CPU %) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for label, k6, h in rows:
         h = h or {}
-        out.append(f"| {label} | {k6} | {_v(h, 'gateway_est_p95_ms')} | {_v(h, 'mi_p95_ms')} | {_v(h, 'mxtl_http_p95_ms')} | "
+        out.append(f"| {label} | {k6} | {_v(h, 'apim_mi_est_p95_ms')} | {_v(h, 'gateway_est_p95_ms')} | {_v(h, 'mi_p95_ms')} | {_v(h, 'mxtl_http_p95_ms')} | "
                    f"{_v(h, 'mxtl_tx_p95_ms')} | {_v(h, 'pool_acquire_p95_ms')} | {_v(h, 'pool_pending_max')} | "
                    f"{_v(h, 'gc_pause_ms')} | {_v(h, 'cpu_busy_pct')} | {_v(h, 'cpu_iowait_pct')} | {_v(h, 'cpu_steal_pct')} | {h.get('top_containers', '-')} |")
     return out
