@@ -310,6 +310,10 @@ jobs:
     environment: dev
     steps:
       - uses: actions/checkout@v5
+      - name: Preflight (cluster, namespaces, NetworkPolicies, pull secret, Vault store, apictl env)
+        env:
+          APIM_URL: ${{ vars.DEV_APIM_URL }}
+        run: scripts/ci/dev-preflight.sh
       - name: Helm upgrade (Z3 then Z2, then mx-ops), images by the digests just signed
         env:
           VALUES: deploy/environments/values-dev.yaml
@@ -326,7 +330,7 @@ jobs:
             --set opsTools.image.digest=${{ needs.images.outputs.mxops }} --atomic --timeout 5m
       - name: Import API to APIM dev
         run: |
-          apictl login dev -k --username "$APIM_USER" --password "$APIM_PASSWORD"
+          printf '%s' "$APIM_PASSWORD" | apictl login dev -k --username "$APIM_USER" --password-stdin   # never on a command line
           apictl import api -f apim/payments-api -e dev --params apim/payments-api/Params/api_params.yaml --update --rotate-revision -k
         env:
           APIM_USER: ${{ secrets.APIM_DEV_USER }}
@@ -349,6 +353,8 @@ jobs:
         run: |
           k6 run tests/k6/payments-smoke.js -e BASE_URL=${{ vars.DEV_API_URL }} \
             -e CLIENT_CERT="$RUNNER_TEMP/partner/client.pem" -e CLIENT_KEY="$RUNNER_TEMP/partner/client.key"
+      - name: Post-deploy checks (ExternalSecrets Ready incl. the approvals key; mx-ops-probe CronJob)
+        run: scripts/ci/dev-postdeploy.sh
       - name: Remove the partner key from the runner
         if: always()
         run: rm -rf "$RUNNER_TEMP/partner"

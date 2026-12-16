@@ -158,7 +158,15 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
 | Secret | `DEV_PARTNER_CERT`, `DEV_PARTNER_KEY` | the test partner's client certificate and key (PEM) |
 | Variable | `DEV_API_URL` | e.g. `https://api.dev.mx.example/payments/v1` |
 | Variable | `DEV_TOKEN_URL` | e.g. `https://api.dev.mx.example/oauth2/token` (through the edge) |
+| Variable | `DEV_APIM_URL` | the Dev control plane for apictl, e.g. `https://apim.dev.mx.example` (preflight adds the `dev` env) |
 
+- **Preflight and post-deploy checks** (M29): `scripts/ci/dev-preflight.sh` runs before Helm and fails with a named
+  cause if the cluster is unreachable, a namespace or the zone NetworkPolicies are missing, the `mx-registry` pull
+  secret is absent or not a dockerconfigjson in `mx-z3-core`, `mx-z2-int` or `mx-ops`, the `vault-mxip`
+  ClusterSecretStore is not Ready, or the apictl `dev` env cannot be configured. `scripts/ci/dev-postdeploy.sh` runs
+  after the smoke: every ExternalSecret in Z3 and Z2 Ready, Secret `mx-approvals` holding `issuer.pub.pem`, and the
+  `mx-ops-probe` CronJob run as a Job (8081 open, 8080 blocked). Both work by hand for QA and production
+  (`NAMESPACES`, `PULL_SECRET`, `SECRET_STORE`, `APIM_URL`, `CHECK_EXTERNAL_SECRETS`).
 - **Partner token:** `scripts/ci/partner-token.sh` (client credentials through the edge with the partner's
   certificate; the secret goes to curl on stdin, the token is masked and passed to k6 through the environment). The
   k8s-e2e mints its smoke token with the same script.

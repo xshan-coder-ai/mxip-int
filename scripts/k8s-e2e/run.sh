@@ -66,6 +66,8 @@ log "2. Namespaces, NetworkPolicies first (everything below starts under default
 kubectl apply -f "$K8S/namespaces.yaml"
 kubectl apply -f "$ROOT/deploy/k8s/network-policies/"
 kubectl apply -f "$K8S/network-policies-lab.yaml"
+# the deploy-dev preflight (kind: no pull secret, no ESO, no apictl env yet)
+NAMESPACES="$Z1 $Z2 $Z3 $ZO" PULL_SECRET="" SECRET_STORE="" "$ROOT/scripts/ci/dev-preflight.sh"
 
 log "3. Secrets (dev-only, generated per run) and config"
 ENC_KEY="$(openssl rand -hex 32)"; APIM_DB_PW="$(openssl rand -hex 12)"
@@ -473,6 +475,8 @@ kubectl -n $ZO create job mx-ops-probe-now --from=cronjob/mx-ops-probe >/dev/nul
 OUT_PROBE=$(ops_wait mx-ops-probe-now complete)
 printf '%-62s %s (expect ops open, ledger blocked)\n' "OPS-2 mx-ops CronJob probe: mxtl:8081 vs mxtl:8080" "$OUT_PROBE"
 grep -q '"ops": "open"' <<<"$OUT_PROBE" && grep -q '"ledger": "blocked"' <<<"$OUT_PROBE" || OPS_FAIL=1
+# the deploy-dev post-deploy check, probe part (kind has no ESO): runs the CronJob as a Job and reads its verdict
+CHECK_EXTERNAL_SECRETS=0 OPS_NS=$ZO "$ROOT/scripts/ci/dev-postdeploy.sh" || OPS_FAIL=1
 ops_release mx-ops-outcome '["act","/v1/transactions/01ARZ3NDEKTSV4RRFFQ69G5FAV/outcome"]'
 OUT_MI=$(ops_wait mx-ops-outcome failed)
 printf '%-62s %s (expect HTTP 404)\n' "OPS-3 mx-ops Job: POST an outcome (MI path) via 8081" "$(tr '\n' ' ' <<<"$OUT_MI" | head -c 160)"

@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M28; M1 baseline below)
+## Verification status (updated 2026-12-16, M29; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,28 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M29 Dev deploy checks (2026-12-16)
+
+The first `deploy-dev` run has **not happened**: `DEV_DEPLOY_ENABLED` is not `true` (the job was skipped on main run
+49823719764), and this session cannot read the repository's runners, secrets or variables (the proxy refuses those
+API paths). Done instead, so the first run fails fast with a named cause or passes:
+- **Fixed before the first run:** the job logged in with `apictl login dev` but never created the `dev` environment, so
+  it would fail on a fresh runner (preflight now adds it from `vars.DEV_APIM_URL`); the APIM password went on apictl's
+  command line (now `--password-stdin`).
+- **Preflight** (`scripts/ci/dev-preflight.sh`, before Helm): cluster reachable, namespaces, zone NetworkPolicies,
+  pull secret `mx-registry` (dockerconfigjson) in Z3/Z2/mx-ops, ClusterSecretStore `vault-mxip` Ready, apictl env.
+- **Post-deploy** (`scripts/ci/dev-postdeploy.sh`, after the smoke): every ExternalSecret in Z3/Z2 Ready, Secret
+  `mx-approvals` holds a public key at `issuer.pub.pem`, and the `mx-ops-probe` CronJob run now as a Job reports 8081
+  open and 8080 blocked.
+- **Exercised in CI:** the k8s-e2e runs the preflight after applying namespaces and policies (pull secret, store and
+  apictl checks off: kind has none) and the post-deploy probe part (`CHECK_EXTERNAL_SECRETS=0`: kind has no ESO). The
+  ExternalSecret and pull-secret branches run first in Dev.
+
+### M29 limits
+- Environment-specific fixes (registry, ESO store, APIM env) can only be confirmed on the first real Dev run; it needs
+  the `mx-dev` runner, the `dev` environment with its secrets, and the variables `DEV_API_URL`, `DEV_TOKEN_URL`,
+  `DEV_APIM_URL`, `DEV_DEPLOY_ENABLED=true`.
 
 ## M28 Environment values and the dev deploy (2026-12-16)
 
@@ -1114,3 +1136,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M26 Operations tooling | mxops CLI + image, Helm Job/CronJob, mx-ops NetworkPolicy, kind proof 8081 open / 8080 blocked | **Done 2026-12-16** (ci 49772050225, nightly 49772079914) |
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
+| M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci M29_CI) |
