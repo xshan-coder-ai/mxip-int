@@ -127,10 +127,14 @@ load_phase() {  # mode prefix extra-k6-env... -> sets LOAD_JSON
   token
   local sat0; sat0=$(metric mx_dispatch_saturated_total); sat0=${sat0:-0}
   curl -sf -X POST "$WM/__admin/stats/reset" >/dev/null
+  rm -f "$OUT/hops-$mode.jsonl"            # M23: MXTL/MI histograms + runner CPU every 2 s during the run
+  python3 "$ROOT/scripts/e2e/hop_sampler.py" "$OUT/hops-$mode.jsonl" "$MXTL" "${MI_METRICS:-http://localhost:9201}" 2 &
+  local sampler=$!
   docker run --rm --network host -v "$ROOT/tests/k6:/scripts:ro" -v "$OUT:/out" grafana/k6:latest run /scripts/payments-ramp.js \
     -e BASE_URL="$GW/payments/v1" -e TOKEN="$TOKEN" -e INSECURE=1 -e MODE="$mode" -e REF_PREFIX="$prefix" "$@" \
     --summary-export "/out/k6-$mode-summary.json" > "$OUT/k6-$mode.log" 2>&1 \
-    || { tail -30 "$OUT/k6-$mode.log"; fail "$mode run failed its thresholds (error rate; see k6-$mode.log)"; }
+    || { kill "$sampler" 2>/dev/null; tail -30 "$OUT/k6-$mode.log"; fail "$mode run failed its thresholds (error rate; see k6-$mode.log)"; }
+  sleep 3; kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null || true
   local t0; t0=$(grep -o 'LOAD_T0_MS=[0-9]*' "$OUT/k6-$mode.log" | head -1 | cut -d= -f2)
   [[ -n "$t0" ]] || fail "$mode: no LOAD_T0_MS in the k6 output"
   local n t=0
@@ -145,7 +149,7 @@ load_phase() {  # mode prefix extra-k6-env... -> sets LOAD_JSON
   local stats; stats=$(curl -s "$WM/__admin/stats")
   local maxf; maxf=$(jq '.max_in_flight' <<<"$stats")
   (( maxf <= NGB_L )) || fail "$mode: $maxf SubmitTransfer calls in flight at NGB, above L=$NGB_L (D-CH52-1)"
-  LOAD_JSON=$(python3 "$ROOT/scripts/e2e/load_report.py" "$mode" "$OUT/k6-$mode-summary.json" "$OUT/$mode-payments.csv" "$t0" "$LOAD_PARAMS" \
+  LOAD_JSON=$(python3 "$ROOT/scripts/e2e/load_report.py" "$mode" "$OUT/k6-$mode-summary.json" "$OUT/$mode-payments.csv" "$t0" "$LOAD_PARAMS" "$OUT/hops-$mode.jsonl" \
     | jq -c --argjson n "$n" --argjson maxf "$maxf" --arg lat "$NGB_LATENCY" --argjson l "$NGB_L" \
         --argjson sat "$(( $(metric mx_dispatch_saturated_total || echo 0) - sat0 ))" \
         '. + {payments: $n, all_completed: true, ngb_max_in_flight: $maxf, ngb_limit: $l, dispatch_saturated: $sat, ngb_latency: $lat}')
@@ -159,6 +163,7 @@ if (( RAMP_TARGET > 0 )); then
   load_phase ramp "RAMP-$RUN" -e TARGET="$RAMP_TARGET" -e STEPS=25,50,75,100,120 -e RAMP_UP_S=10 -e STEP_S=60 -e WARMUP_S=15
   RAMP_JSON="$LOAD_JSON"
   jq -r '.steps[] | "  \(.step) \(.pct)%: offered \(.offered_per_s)/s accepted \(.accepted_per_s)/s completed \(.completed_per_s)/s p95 \(.accept_p95_ms) ms"' <<<"$RAMP_JSON"
+  jq -r '.steps[] | .hops as $h | "     hops \(.step): MI \($h.mi_p95_ms // "-")\($h.mi_note // "") ms, MXTL \($h.mxtl_http_p95_ms // "-") ms, tx \($h.mxtl_tx_p95_ms // "-") ms, pool \($h.pool_acquire_p95_ms // "-") ms (pending max \($h.pool_pending_max // "-")), gateway est \($h.gateway_est_p95_ms // "-") ms; GC \($h.gc_pause_ms // "-") ms (max \($h.gc_pause_max_ms // "-")); CPU busy \($h.cpu_busy_pct // "-")% iowait \($h.cpu_iowait_pct // "-")% steal \($h.cpu_steal_pct // "-")%; top \($h.top_containers // "-")"' <<<"$RAMP_JSON"
   echo "  knee: $(jq -c .knee <<<"$RAMP_JSON"); NGB max in flight $(jq .ngb_max_in_flight <<<"$RAMP_JSON") (L $NGB_L); gate refusals $(jq .dispatch_saturated <<<"$RAMP_JSON")"
 
   BASE_RATE=$(( RAMP_TARGET / 4 > 0 ? RAMP_TARGET / 4 : 1 ))
@@ -167,6 +172,7 @@ if (( RAMP_TARGET > 0 )); then
   load_phase spike "SPIKE-$RUN" -e TARGET="$RAMP_TARGET" -e BASE="$BASE_RATE" -e SPIKE="$SPIKE_RATE" -e BASE_S=60 -e SPIKE_S=30
   SPIKE_JSON="$LOAD_JSON"
   echo "  spike p95 $(jq '.phases.spike.accept_p95_ms' <<<"$SPIKE_JSON") ms (base $(jq '.phases.base1.accept_p95_ms' <<<"$SPIKE_JSON") ms); recovery $(jq .recovery_s <<<"$SPIKE_JSON") s; NGB max in flight $(jq .ngb_max_in_flight <<<"$SPIKE_JSON") (L $NGB_L); gate refusals $(jq .dispatch_saturated <<<"$SPIKE_JSON")"
+  jq -r '.phases | to_entries[] | .key as $p | .value.hops as $h | "     hops \($p): k6 \(.value.accept_p95_ms) ms, MI \($h.mi_p95_ms // "-")\($h.mi_note // "") ms, MXTL \($h.mxtl_http_p95_ms // "-") ms, tx \($h.mxtl_tx_p95_ms // "-") ms, pool \($h.pool_acquire_p95_ms // "-") ms; GC \($h.gc_pause_ms // "-") ms; CPU busy \($h.cpu_busy_pct // "-")% iowait \($h.cpu_iowait_pct // "-")% steal \($h.cpu_steal_pct // "-")%; top \($h.top_containers // "-")"' <<<"$SPIKE_JSON"
   curl -sf -X POST "$WM/__admin/latency" -d '{"dist":"none"}' >/dev/null
 fi
 

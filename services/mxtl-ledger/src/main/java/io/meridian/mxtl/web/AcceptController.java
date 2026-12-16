@@ -41,9 +41,21 @@ public class AcceptController {
     private final AcceptService accept;
     private final LedgerRepository repo;
 
-    public AcceptController(AcceptService accept, LedgerRepository repo) {
+    private final io.micrometer.core.instrument.Timer acceptTx;
+
+    public AcceptController(AcceptService accept, LedgerRepository repo, io.micrometer.core.instrument.MeterRegistry registry) {
         this.accept = accept;
         this.repo = repo;
+        // M23: the accept transaction (pool acquire, SQL, commit) apart from HTTP and JSON handling
+        this.acceptTx = io.micrometer.core.instrument.Timer.builder("mx.accept.tx")
+                .description("Accept transaction: connection acquire, SQL and commit")
+                .serviceLevelObjectives(ms(1), ms(2), ms(5), ms(10), ms(15), ms(20), ms(30), ms(50), ms(75), ms(100),
+                        ms(150), ms(200), ms(300), ms(500), ms(1000), ms(2000), ms(5000))
+                .register(registry);
+    }
+
+    private static java.time.Duration ms(long v) {
+        return java.time.Duration.ofMillis(v);
     }
 
     @PostMapping(path = "/accept", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -61,7 +73,13 @@ public class AcceptController {
         PaymentRequest req = new PaymentRequest(body.opPaymentRef(), body.amount(), body.currency(),
                 body.creditor().ngbAccount(), body.purpose(), body.quoteId());
         try {
-            AcceptOutcome out = accept.accept(clientId, key, req, correlationId);
+            io.micrometer.core.instrument.Timer.Sample tx = io.micrometer.core.instrument.Timer.start();
+            AcceptOutcome out;
+            try {
+                out = accept.accept(clientId, key, req, correlationId);
+            } finally {
+                tx.stop(acceptTx);
+            }
             ResponseEntity.BodyBuilder b = ResponseEntity.status(out.status())
                     .header(HttpHeaders.CONTENT_TYPE, out.mediaType());
             if (out.mxTxnId() != null) b.header("X-MX-Txn-Id", out.mxTxnId());

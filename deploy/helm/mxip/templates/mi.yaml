@@ -49,7 +49,7 @@ spec:
           env:
             - name: JAVA_OPTS
               value: >-
-                -Dmx.ledger.base.url={{ $v.ledgerBaseUrl }} -XX:MaxRAMPercentage=70
+                -Dmx.ledger.base.url={{ $v.ledgerBaseUrl }} -XX:MaxRAMPercentage=70 -DenablePrometheusApi=true
                 -Dngb.sftp.host={{ $v.ngbSftp.host }} -Dngb.sftp.port={{ $v.ngbSftp.port }}
                 -Dngb.sftp.user={{ $v.ngbSftp.user }} -Dngb.sftp.dir={{ $v.ngbSftp.dir }}
                 -Dngb.sftp.key=/home/wso2carbon/sftp-key/id_ed25519

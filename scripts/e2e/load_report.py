@@ -4,10 +4,16 @@ rate payments COMPLETED at, from the k6 summary and the ledger's timestamps; and
 Usage: load_report.py ramp|spike <k6-summary.json> <payments.csv: created_ms,completed_ms> <t0_ms> <params JSON>
 Knee: the first step whose completion rate falls below 95 % of its offered rate, or whose accept p95 exceeds twice the
 first step's and stays above it in every later step (latency that comes back is runner noise, not a knee); the knee is the
-step before it (the highest rate MX kept up with). Prints JSON."""
+step before it (the highest rate MX kept up with). With a hop_sampler.py file (6th argument, M23) every step/phase also
+gets "hops": accept p95 by hop (MI, MXTL HTTP, MXTL transaction, pool), GC and runner CPU, plus the gateway's estimated
+share (k6 p95 - MI p95). Prints JSON."""
 import csv
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hop_report  # noqa: E402
 
 
 def metric(m, name, field):
@@ -24,7 +30,18 @@ def load(path):
     return rows
 
 
-def ramp(m, rows, t0, p):
+def with_hops(entry, samples, start, end):
+    if samples is None:
+        return entry
+    hp = hop_report.hops(samples, int(start), int(end))
+    k6, mi = entry.get("accept_p95_ms"), hp.get("mi_p95_ms")
+    if k6 is not None and mi is not None:
+        hp["gateway_est_p95_ms"] = round(max(0.0, k6 - mi), 1)
+    entry["hops"] = hp
+    return entry
+
+
+def ramp(m, rows, t0, p, samples=None):
     span = p["ramp_up_s"] + p["step_s"]
     measure_s = p["step_s"] - p["warmup_s"]
     steps, knee, base_p95 = [], None, None
@@ -37,7 +54,7 @@ def ramp(m, rows, t0, p):
         st = {"step": f"S{i + 1}", "pct": p["steps"][i], "offered_per_s": rate,
               "accepted_per_s": round(accepted / measure_s, 2), "completed_per_s": round(done / measure_s, 2),
               "accept_p95_ms": p95}
-        steps.append(st)
+        steps.append(with_hops(st, samples, start, end))
     for i, st in enumerate(steps):
         rate, p95 = st["offered_per_s"], st["accept_p95_ms"]
         if i == 0:
@@ -52,7 +69,7 @@ def ramp(m, rows, t0, p):
             "knee": knee or {"limited_at_step": None, "kept_up_to_per_s": p["rates"][-1], "reason": "no knee in range"}}
 
 
-def spike(m, rows, t0, p):
+def spike(m, rows, t0, p, samples=None):
     spike_start = t0 + p["base_s"] * 1000
     spike_end = spike_start + (5 + p["spike_s"] + 5) * 1000
     in_spike = [c for a, c in rows if spike_start <= a < spike_end]
@@ -62,20 +79,24 @@ def spike(m, rows, t0, p):
         phases[ph] = {"accepted": (m.get(f"load_accepts{{phase:{ph}}}") or {}).get("count", 0),
                       "accept_p95_ms": metric(m, f"http_req_duration{{phase:{ph}}}", "p(95)"),
                       "accept_p99_ms": metric(m, f"http_req_duration{{phase:{ph}}}", "p(99)")}
+    windows = {"base1": (t0, spike_start), "spike": (spike_start, spike_end), "base2": (spike_end, spike_end + p["base_s"] * 1000)}
+    for ph, (a, b) in windows.items():
+        with_hops(phases[ph], samples, a, b)
     return {"mode": "spike", "base_per_s": p["base"], "spike_per_s": p["spike"], "spike_s": p["spike_s"],
             "phases": phases, "spike_payments": len(in_spike),
             "recovery_s": None if last_done is None else round(max(0, last_done - spike_end) / 1000, 1)}
 
 
-def main(mode, k6, csv_path, t0, params):
+def main(mode, k6, csv_path, t0, params, samples_path=None):
     m = json.load(open(k6))["metrics"]
     rows = load(csv_path)
     p = json.loads(params)
-    out = ramp(m, rows, int(t0), p) if mode == "ramp" else spike(m, rows, int(t0), p)
+    samples = hop_report.load(samples_path) if samples_path and os.path.exists(samples_path) else None
+    out = ramp(m, rows, int(t0), p, samples) if mode == "ramp" else spike(m, rows, int(t0), p, samples)
     out["dropped_iterations"] = (m.get("dropped_iterations") or {}).get("count", 0)
     out["error_rate"] = (m.get("http_req_failed{name:accept}") or {}).get("value", 0)
     print(json.dumps(out))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:7])

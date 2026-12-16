@@ -6,6 +6,27 @@ import pathlib
 import sys
 
 
+def _v(h, k):
+    v = h.get(k)
+    note = h.get(k.replace("_p95_ms", "_note"), "") if k.endswith("_p95_ms") else ""
+    return "-" if v is None else f"{v}{note}"
+
+
+def hop_table(rows):
+    """M23: accept p95 by hop per step/phase (rows: [(label, k6 p95, hops dict)])."""
+    if not any(h for _, _, h in rows):
+        return []
+    out = ["", "Accept latency by hop (p95 ms; gateway = k6 - MI, estimated; tx = pool acquire + SQL + commit):", "",
+           "| Window | k6 | Gateway (est.) | MI | MXTL HTTP | MXTL tx | Pool acquire | Pool pending max | GC ms | CPU busy % | iowait % | steal % | Busiest containers (CPU %) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for label, k6, h in rows:
+        h = h or {}
+        out.append(f"| {label} | {k6} | {_v(h, 'gateway_est_p95_ms')} | {_v(h, 'mi_p95_ms')} | {_v(h, 'mxtl_http_p95_ms')} | "
+                   f"{_v(h, 'mxtl_tx_p95_ms')} | {_v(h, 'pool_acquire_p95_ms')} | {_v(h, 'pool_pending_max')} | "
+                   f"{_v(h, 'gc_pause_ms')} | {_v(h, 'cpu_busy_pct')} | {_v(h, 'cpu_iowait_pct')} | {_v(h, 'cpu_steal_pct')} | {h.get('top_containers', '-')} |")
+    return out
+
+
 def ramp_lines(r, sp):
     out = []
     if r and not r.get("skipped"):
@@ -16,6 +37,7 @@ def ramp_lines(r, sp):
                 "| Step | % of target | Offered /s | Accepted /s | Completed /s | Accept p95 ms |", "|---|---|---|---|---|---|"]
         out += [f"| {x['step']} | {x['pct']} | {x['offered_per_s']} | {x['accepted_per_s']} | {x['completed_per_s']} | "
                 f"{x['accept_p95_ms']} |" for x in r.get("steps", [])]
+        out += hop_table([(x["step"], x["accept_p95_ms"], x.get("hops")) for x in r.get("steps", [])])
         out += ["", f"**Knee:** kept up to {k.get('kept_up_to_per_s')}/s; limited at {k.get('limited_at_step') or 'none'} "
                 f"({k.get('reason')})"]
     if sp and not sp.get("skipped"):
@@ -27,6 +49,7 @@ def ramp_lines(r, sp):
                 "| Phase | Accepted | Accept p95 ms | Accept p99 ms |", "|---|---|---|---|"]
         out += [f"| {n} | {ph.get(n, {}).get('accepted')} | {ph.get(n, {}).get('accept_p95_ms')} | "
                 f"{ph.get(n, {}).get('accept_p99_ms')} |" for n in ("base1", "spike", "base2")]
+        out += hop_table([(n, ph.get(n, {}).get("accept_p95_ms"), ph.get(n, {}).get("hops")) for n in ("base1", "spike", "base2")])
         out += ["", f"**Recovery:** spike payments all COMPLETED {sp.get('recovery_s')} s after the spike ended"]
     return out
 

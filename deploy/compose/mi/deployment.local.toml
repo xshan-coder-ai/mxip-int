@@ -17,6 +17,12 @@ flow.statistics.enable = true
 flow.statistics.capture_all = true
 flow.statistics.collect_payloads = false
 
+# M23: per-API latency histogram on :9201/metric-service/metrics (with -DenablePrometheusApi=true), for the
+# accept-path latency breakdown in the soak.
+[[synapse_handlers]]
+name = "CustomObservabilityHandler"
+class = "org.wso2.micro.integrator.observability.metric.handler.MetricHandler"
+
 [opentelemetry]
 enable = true
 type = "otlp"

@@ -128,6 +128,12 @@ management:
     metrics:
       export:
         url: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/metrics
+  metrics:
+    distribution:
+      # M23 accept-path latency by hop: fixed buckets (Prometheus histograms; p95 per window from bucket deltas)
+      slo:
+        "[http.server.requests]": 2ms,5ms,10ms,15ms,20ms,30ms,50ms,75ms,100ms,150ms,200ms,300ms,500ms,1s,2s,5s
+        "[hikaricp.connections.acquire]": 1ms,2ms,5ms,10ms,20ms,50ms,100ms,200ms,500ms,1s,2s
 
 logging:
   structured:

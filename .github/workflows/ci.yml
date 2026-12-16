@@ -60,6 +60,8 @@ jobs:
       - run: npx --yes @stoplight/spectral-cli@6 lint apim/payments-api/Definitions/swagger.yaml apim/permit-fees-api/Definitions/swagger.yaml --ruleset .spectral.yaml
       - name: Oracle self-test (every check fires on a bad history)
         run: python3 -m unittest discover -s tests/oracle -v
+      - name: Soak report self-test (accept latency by hop)
+        run: python3 -m unittest discover -s scripts/e2e -p 'test_*.py' -v
 
   deploy-lint:
     name: Helm + manifests
