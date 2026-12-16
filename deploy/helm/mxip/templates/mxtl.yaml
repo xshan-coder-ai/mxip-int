@@ -18,6 +18,18 @@ spec:
   secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
   target: { name: mxtl-owner }
   dataFrom: [ { extract: { key: {{ $v.externalSecret.ownerPath }} } } ]
+{{- with $v.approvals }}{{- if and .externalSecret .externalSecret.path }}
+---
+# Operations IdP public key (P-009, P-015): the Secret approvals.publicKeySecret, key issuer.pub.pem, from Vault.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata: { name: {{ required "mxtl.approvals.publicKeySecret is required with approvals.externalSecret.path" .publicKeySecret }} }
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
+  target: { name: {{ .publicKeySecret }} }
+  data: [ { secretKey: issuer.pub.pem, remoteRef: { key: {{ .externalSecret.path }}, property: {{ .externalSecret.property | default "issuer.pub.pem" }} } } ]
+{{- end }}{{- end }}
 {{- end }}
 ---
 # Migrations run as the owner role before the new pods roll (expand-only migrations, CH-56).
@@ -37,7 +49,8 @@ spec:
       {{- include "mxip.podSecurity" (dict "runAsUser" 10001) | nindent 6 }}
       containers:
         - name: flyway
-          image: {{ include "mxip.image" (dict "root" . "img" (dict "repository" "mxip/mxtl-migrations" "tag" $v.image.tag "digest" "")) }}
+          {{- $mig := $v.migrationsImage | default (dict) }}
+          image: {{ include "mxip.image" (dict "root" . "img" (dict "repository" ($mig.repository | default "mxip/mxtl-migrations") "tag" ($mig.tag | default $v.image.tag) "digest" ($mig.digest | default ""))) }}
           args: ["migrate"]
           env:
             - { name: FLYWAY_URL, value: {{ $v.db.url | quote }} }

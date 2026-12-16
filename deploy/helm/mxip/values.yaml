@@ -29,6 +29,8 @@ opsTools:
 mxtl:
   enabled: false
   image: { repository: mxip/mxtl-ledger, tag: "0.1.0", digest: "" }   # CI sets the signed digest
+  # Flyway migration image (pre-install/upgrade Job); tag defaults to image.tag
+  migrationsImage: { repository: mxip/mxtl-migrations, tag: "", digest: "" }
   replicas: 3
   resources:
     requests: { cpu: 500m, memory: 768Mi }
@@ -54,7 +56,9 @@ mxtl:
   dispatch: { maxInFlight: "16", inFlightWindow: 30s }
   # Approver identity (CH-47 TM47-03/04, G-02): name of the ESO-synced Secret holding the operations IdP's public key
   # (key issuer.pub.pem). Empty: every approval is refused (503, fail closed).
-  approvals: { issuer: mx-ops-idp, publicKeySecret: "" }
+  # externalSecret.path: with global.externalSecrets, an ExternalSecret creates that Secret from Vault (property
+  # issuer.pub.pem by default); empty: the Secret is created some other way.
+  approvals: { issuer: mx-ops-idp, publicKeySecret: "", externalSecret: { path: "", property: issuer.pub.pem } }
   # Per-partner currency precision (D-CH35-1): client_id -> currency -> decimal places it may send (<= the currency's
   # minor units). A client without a profile gets mx_currency's default; existing clients were migrated to it (V11).
   decimalProfiles: {}

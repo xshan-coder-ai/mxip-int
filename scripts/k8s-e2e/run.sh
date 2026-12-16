@@ -343,7 +343,10 @@ log "10. Tokens through the edge with the partner certificate (cnf-bound)"
 CERT=(--cert "$OUT/certs/orbit-pay-client.pem" --key "$OUT/certs/orbit-pay-client.key")
 ptoken() { curl -sk "${CERT[@]}" -u "$CK:$CS" -d grant_type=client_credentials ${1:+--data-urlencode "scope=$1"} "$EDGE/oauth2/token"; }
 claims() { python3 -c 'import sys,json,base64;p=sys.argv[1].split(".")[1];print(json.dumps(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))))' "$1"; }
-TOKEN=$(ptoken "payments:write payments:read permits:read" | jq -r .access_token)
+# the same script deploy-dev uses (client credentials through the edge, partner mTLS, secret never on a command line)
+TOKEN=$(TOKEN_URL="$EDGE/oauth2/token" PARTNER_CLIENT_ID="$CK" PARTNER_CLIENT_SECRET="$CS" INSECURE=1 \
+  PARTNER_CERT_FILE="$OUT/certs/orbit-pay-client.pem" PARTNER_KEY_FILE="$OUT/certs/orbit-pay-client.key" \
+  "$ROOT/scripts/ci/partner-token.sh") || TOKEN=""
 NOSCOPE=$(ptoken "" | jq -r .access_token)
 [[ -n "$TOKEN" && "$TOKEN" != null && -n "$NOSCOPE" && "$NOSCOPE" != null ]] || { echo "partner token failed: $(ptoken 'payments:write')" >&2; exit 1; }
 claims "$TOKEN" | tee "$OUT/token-claims.json" | jq '{scope, cnf, client_id: .client_id, sub}'

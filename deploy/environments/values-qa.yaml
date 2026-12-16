@@ -1,0 +1,38 @@
+# QA (release candidates against the partners' test systems; setup handbook Part C). Production configuration except
+# partner endpoints and certificates. Images pinned to the candidate's digests. No secrets: Vault (QA paths) via ESO.
+global:
+  imageRegistry: ghcr.io/xshan-coder-ai
+  imagePullSecrets: [ { name: mx-registry } ]
+  externalSecrets: true
+
+mxtl:
+  image: { repository: mxip-int/mxtl-ledger, digest: "sha256:<candidate digest: mxtl-ledger>" }
+  migrationsImage: { repository: mxip-int/mxtl-migrations, digest: "sha256:<candidate digest: mxtl-migrations>" }
+  replicas: 3
+  hpa: { enabled: true, minReplicas: 3, maxReplicas: 4, cpu: 65 }
+  db: { url: "jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full", pool: 20 }
+  approvals: { issuer: mx-ops-idp, publicKeySecret: mx-approvals, externalSecret: { path: mxip/approvals } }
+  dispatch: { maxInFlight: "<L - R agreed with NGB for test (Q-041)>", inFlightWindow: 30s }
+  recon: { reversalMechanism: unknown, missingToleranceDays: "2", debitAccount: "<NGB test debit account (Q-050)>" }
+  webhookTargets: { "<partner client id>": "https://<partner test webhook receiver>" }
+  webhookDefaultTarget: ""
+
+webhookSigner:
+  image: { repository: mxip-int/webhook-signer, digest: "sha256:<candidate digest: webhook-signer>" }
+  replicas: 2
+
+mi:
+  image: { repository: mxip-int/mi, digest: "sha256:<candidate digest: mi>" }
+  replicas: 2
+  ngbCoreBankUrl: https://<ngb-test-host>/CoreBank/TransferService
+  ngbCoreBankInquiryUrl: https://<ngb-test-host>/CoreBank/TransferService
+  cprFeesUrl: https://<cpr-test-host>/cpr/fees
+  cprWsSec: { keySecret: mi-cpr-wssec }                       # certificate registered with CPR's test system
+  ngbSftp: { host: "<ngb-test-sftp-host>", keySecret: mi-ngb-sftp-key, knownHostsConfigMap: mi-ngb-known-hosts, pollSeconds: "300" }
+  webhookMaxRetries: "12"
+  egress:
+    ngbSftp: { enabled: true, cidrs: [ "192.0.2.0/28" ], port: 22 }        # <NGB test SFTP CIDR (Q-058)>
+    cpr: { enabled: true, cidrs: [ "198.51.100.0/28" ], port: 8443 }       # <CPR test CIDR>
+
+opsTools:
+  image: { repository: mxip-int/mx-ops, digest: "sha256:<candidate digest: mx-ops>" }

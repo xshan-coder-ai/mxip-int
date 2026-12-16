@@ -86,6 +86,17 @@ jobs:
           test "$(grep -cE '^kind: (Job|CronJob)$' /tmp/ops.yaml)" = 2
           ! grep -E 'MXOPS_[A-Z0-9]+_TOKEN"?, value:' /tmp/ops.yaml
           cat /tmp/ops.yaml >> /tmp/rendered.yaml
+          # environment values (deploy/environments): every component renders for dev, qa and prod; no secret in them
+          for e in dev qa prod; do
+            f=deploy/environments/values-$e.yaml
+            helm template core-$e deploy/helm/mxip -n mx-z3-core -f $f --set mxtl.enabled=true --set webhookSigner.enabled=true > /tmp/env-$e.yaml
+            helm template int-$e deploy/helm/mxip -n mx-z2-int -f $f --set mi.enabled=true >> /tmp/env-$e.yaml
+            helm template ops-$e deploy/helm/mxip -n mx-ops -f $f --set opsTools.enabled=true --set opsTools.cronJob.enabled=true >> /tmp/env-$e.yaml
+            grep -q 'name: mx-approvals' /tmp/env-$e.yaml                 # approvals key ExternalSecret rendered
+            grep -q 'image: ghcr.io/xshan-coder-ai/mxip-int/mxtl-migrations' /tmp/env-$e.yaml
+            ! grep -inE 'password: |BEGIN [A-Z ]*PRIVATE KEY|secret: [A-Za-z0-9+/]{20,}' $f
+            cat /tmp/env-$e.yaml >> /tmp/rendered.yaml
+          done
       - name: kubeconform
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
@@ -222,6 +233,12 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [ledger, mi, contracts, deploy-lint, e2e]
     runs-on: ubuntu-latest
+    outputs:      # digests for deploy-dev (the chart pins images by digest)
+      ledger: ${{ steps.ledger.outputs.digest }}
+      migrations: ${{ steps.migrations.outputs.digest }}
+      mi: ${{ steps.mi.outputs.digest }}
+      mxops: ${{ steps.mxops.outputs.digest }}
+      signer: ${{ steps.signer.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -239,6 +256,9 @@ jobs:
       - id: migrations
         uses: docker/build-push-action@v6
         with: { context: services/mxtl-ledger, file: services/mxtl-ledger/Dockerfile.migrations, push: true, tags: "ghcr.io/${{ github.repository }}/mxtl-migrations:${{ github.sha }}" }
+      - id: signer
+        uses: docker/build-push-action@v6
+        with: { context: services/webhook-signer, push: true, tags: "ghcr.io/${{ github.repository }}/webhook-signer:${{ github.sha }}", provenance: mode=max, sbom: true }
       - id: mxops
         uses: docker/build-push-action@v6
         with: { context: tools/mx-ops, push: true, tags: "ghcr.io/${{ github.repository }}/mx-ops:${{ github.sha }}", provenance: mode=max, sbom: true }
@@ -259,6 +279,13 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - name: Trivy scan webhook-signer (fail on HIGH/CRITICAL with a fix)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ghcr.io/${{ github.repository }}/webhook-signer:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
       - name: Trivy scan mx-ops (fail on HIGH/CRITICAL with a fix)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -272,6 +299,7 @@ jobs:
           cosign sign --yes ghcr.io/${{ github.repository }}/mxtl-migrations@${{ steps.migrations.outputs.digest }}
           cosign sign --yes ghcr.io/${{ github.repository }}/mi@${{ steps.mi.outputs.digest }}
           cosign sign --yes ghcr.io/${{ github.repository }}/mx-ops@${{ steps.mxops.outputs.digest }}
+          cosign sign --yes ghcr.io/${{ github.repository }}/webhook-signer@${{ steps.signer.outputs.digest }}
 
   deploy-dev:
     name: Deploy to dev (APIM via apictl, workloads via Helm)
@@ -282,12 +310,20 @@ jobs:
     environment: dev
     steps:
       - uses: actions/checkout@v5
-      - name: Helm upgrade (Z3 then Z2)
+      - name: Helm upgrade (Z3 then Z2, then mx-ops), images by the digests just signed
+        env:
+          VALUES: deploy/environments/values-dev.yaml
         run: |
-          helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core --set mxtl.enabled=true \
-            --set mxtl.image.tag=${{ github.sha }} --atomic --timeout 10m
-          helm upgrade --install mxip-int deploy/helm/mxip -n mx-z2-int --set mi.enabled=true \
-            --set mi.image.tag=${{ github.sha }} --atomic --timeout 10m
+          helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core -f "$VALUES" \
+            --set mxtl.enabled=true --set webhookSigner.enabled=true \
+            --set mxtl.image.digest=${{ needs.images.outputs.ledger }} \
+            --set mxtl.migrationsImage.digest=${{ needs.images.outputs.migrations }} \
+            --set webhookSigner.image.digest=${{ needs.images.outputs.signer }} --atomic --timeout 10m
+          helm upgrade --install mxip-int deploy/helm/mxip -n mx-z2-int -f "$VALUES" \
+            --set mi.enabled=true --set mi.image.digest=${{ needs.images.outputs.mi }} --atomic --timeout 10m
+          helm upgrade --install mxip-ops deploy/helm/mxip -n mx-ops -f "$VALUES" \
+            --set opsTools.enabled=true --set opsTools.cronJob.enabled=true \
+            --set opsTools.image.digest=${{ needs.images.outputs.mxops }} --atomic --timeout 5m
       - name: Import API to APIM dev
         run: |
           apictl login dev -k --username "$APIM_USER" --password "$APIM_PASSWORD"
@@ -295,5 +331,24 @@ jobs:
         env:
           APIM_USER: ${{ secrets.APIM_DEV_USER }}
           APIM_PASSWORD: ${{ secrets.APIM_DEV_PASSWORD }}
+      - name: Mint a fresh partner token (client credentials through the edge, partner mTLS)
+        env:
+          TOKEN_URL: ${{ vars.DEV_TOKEN_URL }}
+          PARTNER_CLIENT_ID: ${{ secrets.DEV_PARTNER_CLIENT_ID }}
+          PARTNER_CLIENT_SECRET: ${{ secrets.DEV_PARTNER_CLIENT_SECRET }}
+          PARTNER_CERT: ${{ secrets.DEV_PARTNER_CERT }}
+          PARTNER_KEY: ${{ secrets.DEV_PARTNER_KEY }}
+        run: |
+          umask 077; mkdir -p "$RUNNER_TEMP/partner"
+          printf '%s\n' "$PARTNER_CERT" > "$RUNNER_TEMP/partner/client.pem"
+          printf '%s\n' "$PARTNER_KEY" > "$RUNNER_TEMP/partner/client.key"
+          TOKEN=$(PARTNER_CERT_FILE="$RUNNER_TEMP/partner/client.pem" PARTNER_KEY_FILE="$RUNNER_TEMP/partner/client.key" scripts/ci/partner-token.sh)
+          echo "::add-mask::$TOKEN"
+          echo "TOKEN=$TOKEN" >> "$GITHUB_ENV"        # k6 reads it from the environment, never from its command line
       - name: Smoke + invariant check
-        run: k6 run tests/k6/payments-smoke.js -e BASE_URL=${{ vars.DEV_API_URL }} -e TOKEN=${{ secrets.DEV_PARTNER_TOKEN }}
+        run: |
+          k6 run tests/k6/payments-smoke.js -e BASE_URL=${{ vars.DEV_API_URL }} \
+            -e CLIENT_CERT="$RUNNER_TEMP/partner/client.pem" -e CLIENT_KEY="$RUNNER_TEMP/partner/client.key"
+      - name: Remove the partner key from the runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/partner"

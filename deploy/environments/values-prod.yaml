@@ -1,0 +1,38 @@
+# Production (setup handbook Part D). Images: the digests QA signed off, never a tag. No secrets: Vault (production
+# paths) via ESO, with etcd encryption at rest and Secrets RBAC (P-005 conditions). Reversals stay off until Q-051.
+global:
+  imageRegistry: ghcr.io/xshan-coder-ai                       # or the production mirror of the same signed digests
+  imagePullSecrets: [ { name: mx-registry } ]
+  externalSecrets: true
+
+mxtl:
+  image: { repository: mxip-int/mxtl-ledger, digest: "sha256:<digest signed off in QA: mxtl-ledger>" }
+  migrationsImage: { repository: mxip-int/mxtl-migrations, digest: "sha256:<digest signed off in QA: mxtl-migrations>" }
+  replicas: 3
+  hpa: { enabled: true, minReplicas: 3, maxReplicas: 8, cpu: 65 }
+  db: { url: "jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full", pool: 20 }
+  approvals: { issuer: mx-ops-idp, publicKeySecret: mx-approvals, externalSecret: { path: mxip/approvals } }
+  dispatch: { maxInFlight: "<L - R from NGB (Q-041)>", inFlightWindow: 30s }
+  recon: { reversalMechanism: unknown, missingToleranceDays: "2", debitAccount: "<from NGB (Q-050)>" }
+  webhookTargets: { "<partner client id>": "https://<partner's registered webhook URL>" }
+  webhookDefaultTarget: ""                                    # never set in production
+
+webhookSigner:
+  image: { repository: mxip-int/webhook-signer, digest: "sha256:<digest signed off in QA: webhook-signer>" }
+  replicas: 2
+
+mi:
+  image: { repository: mxip-int/mi, digest: "sha256:<digest signed off in QA: mi>" }
+  replicas: 2                                                 # change only together with the NGB limit
+  ngbCoreBankUrl: https://<ngb-production-host>/CoreBank/TransferService
+  ngbCoreBankInquiryUrl: https://<ngb-production-host>/CoreBank/TransferService
+  cprFeesUrl: https://<cpr-production-host>/cpr/fees
+  cprWsSec: { keySecret: mi-cpr-wssec }                       # certificate registered with CPR production
+  ngbSftp: { host: "<ngb-sftp-host (Q-058)>", keySecret: mi-ngb-sftp-key, knownHostsConfigMap: mi-ngb-known-hosts, pollSeconds: "300" }
+  webhookMaxRetries: "12"
+  egress:
+    ngbSftp: { enabled: true, cidrs: [ "203.0.113.0/28" ], port: 22 }      # <NGB private-link CIDR (Q-058)>
+    cpr: { enabled: true, cidrs: [ "203.0.113.16/28" ], port: 8443 }       # <agency tunnel CIDR (CH-46)>
+
+opsTools:
+  image: { repository: mxip-int/mx-ops, digest: "sha256:<digest signed off in QA: mx-ops>" }

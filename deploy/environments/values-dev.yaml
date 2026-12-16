@@ -1,0 +1,34 @@
+# Dev (shared team cluster; setup handbook Part B). The deploy-dev CI job adds --set ...digest=<the commit's images>.
+# No secrets here: Vault (dev paths) via ESO.
+global:
+  imageRegistry: ghcr.io/xshan-coder-ai
+  imagePullSecrets: [ { name: mx-registry } ]     # GHCR pull token, from Vault
+  externalSecrets: true
+
+mxtl:
+  image: { repository: mxip-int/mxtl-ledger, tag: dev, digest: "" }
+  migrationsImage: { repository: mxip-int/mxtl-migrations, tag: dev, digest: "" }
+  replicas: 2
+  hpa: { enabled: false }
+  db: { url: "jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full", pool: 10 }
+  approvals: { issuer: mx-ops-idp, publicKeySecret: mx-approvals, externalSecret: { path: mxip/approvals } }
+  dispatch: { maxInFlight: "8", inFlightWindow: 30s }          # placeholder until NGB states L (Q-041)
+  recon: { reversalMechanism: unknown, missingToleranceDays: "2", debitAccount: "" }
+  webhookTargets: { orbit-pay: "https://orbitpay-test.dev.mx.example/webhooks" }
+
+webhookSigner:
+  image: { repository: mxip-int/webhook-signer, tag: dev, digest: "" }
+  replicas: 1
+
+mi:
+  image: { repository: mxip-int/mi, tag: dev, digest: "" }
+  replicas: 2
+  ngbCoreBankUrl: https://ngb-sim.dev.mx.example/CoreBank/TransferService
+  ngbCoreBankInquiryUrl: https://ngb-sim.dev.mx.example/CoreBank/TransferService
+  cprFeesUrl: https://cpr-sim.dev.mx.example/cpr/fees
+  cprWsSec: { keySecret: mi-cpr-wssec }
+  ngbSftp: { host: ngb-sftp-sim.dev.mx.example, keySecret: mi-ngb-sftp-key, knownHostsConfigMap: mi-ngb-known-hosts, pollSeconds: "300" }
+  webhookMaxRetries: "3"
+
+opsTools:
+  image: { repository: mxip-int/mx-ops, tag: dev, digest: "" }
