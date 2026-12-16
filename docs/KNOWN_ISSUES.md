@@ -1024,4 +1024,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
 | M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci 49735340987, nightly 49735351020) |
 | M24 Hardening | Flyway 12.11 migration image with V1–V14 check, Gaps list updated | **Done 2026-12-16** (ci 49745314811, nightly 49745326125) |
-| M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci M25_CI, nightly M25_NIGHTLY) |
+| M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci 49752501895, nightly 49753370426) |
