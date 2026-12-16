@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M21; M1 baseline below)
+## Verification status (updated 2026-12-16, M22; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,36 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M22 Alerting for the dispatch path (2026-12-16)
+
+D-011, D-015, D-016, D-021 unchanged; metrics and alerts only (no dispatch behaviour change).
+- **MXTL metrics** (`DispatchPathMetrics`): counters `mx_redrive_quick_total{kind=payment|webhook}` (quick re-drive)
+  and `mx_dispatch_gate_pumped_total` (freed slot or quick pass triggered a waiting payment); gauges, re-read from the
+  ledger every 10 s by one query: `mx_dispatch_gate_waiting`, `mx_dispatch_gate_waiting_oldest_age_seconds`,
+  `mx_dispatch_in_flight` (SUBMITTING inside the in-flight window), `mx_dispatch_submitting_stale` and
+  `mx_dispatch_submitting_oldest_age_seconds`, `mx_dispatch_received_oldest_age_seconds` (not flagged, no row hold,
+  0 under a DR site hold). `mx_dispatch_saturated_total` (M20) unchanged.
+- **Alerts** (`alerts.yml` group `mxip-dispatch`, 7 rules): `DispatchGateSaturated` (> 1 refusal/s for 10 min,
+  ticket), `DispatchGateLineLong` (> 100 waiting for 5 min, ticket), `DispatchGateLineStalled` (wait > 120 s for
+  2 min, page), `LostTriggersRedriven` (any quick re-drive in 15 min, per kind, ticket), `DispatchClaimsStale`
+  (stale claims for 3 min, ticket), `DispatchDeadlineSweepStalled` (SUBMITTING > 240 s for 2 min, page),
+  `ReceivedNotClaimed2m` (dispatchable RECEIVED > 120 s for 1 min, page). promtool unit tests
+  `tests/alerts/dispatch-path.test.yml` (short bursts stay quiet, sustained signals fire, clear after recovery).
+- **Runbook:** `docs/DEVELOPMENT.md` "Dispatch path alerts (M22)"; release checklist routes the three pages and now
+  lists V14 and O1–O32.
+- **Tests:** `LostTriggerRedriveIT` 5 tests (new: counters move, gauges show line, in-flight vs stale claims and
+  RECEIVED age, gate pump counted; webhook counter asserted in the webhook case); compose restart case asserts the
+  restarted process's `mx_redrive_quick_total{kind="payment"}` ≥ the burst's lost-trigger re-drives and that the
+  dispatch gauges are exposed.
+
+### M22 limits
+- Counters are per process: an MXTL restart resets them (`increase()` handles the reset; the compose check therefore
+  compares with re-drives after the restart only).
+- Gauges are refreshed every 10 s and alert `for:` windows are minutes, so a stall shorter than ~1 min is not
+  alerted by design; `ReceivedNotDispatched` (SQL exporter, 5 min) stays as the backstop independent of MXTL.
+- Thresholds (100 waiting, 1 refusal/s, 240 s) are lab-derived (L = 8, NGB 150–300 ms); revisit with NGB's agreed
+  concurrency and latency (Q-041). Alertmanager routing to the on-call tool is environment configuration, not in Git.
 
 ## M21 Faster recovery of dropped dispatch triggers (2026-12-16)
 
@@ -913,3 +943,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M19 Ramp + spike | Stepped ramp to 120 % with warm-up discarded, spike, NGB latency distribution, knee, NGB in-flight check | **Done 2026-12-15** (nightly-soak run 49571748490) |
 | M20 NGB dispatch concurrency | Gate on the MXTL claim (P-014), O32, soak L check | **Done 2026-12-15** (nightly-soak run 49579731109) |
 | M21 Lost-trigger recovery | Quick re-drive (payments, webhooks), gate waiting line, stale-claim window | **Done 2026-12-16** (ci 49616684678, nightly 49616764418) |
+| M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
