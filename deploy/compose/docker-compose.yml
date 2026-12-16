@@ -48,7 +48,7 @@ services:
     ports: ["5672:5672", "15672:15672"]
 
   mxtl-migrate:
-    image: flyway/flyway:11-alpine        # pin by digest via Renovate
+    image: flyway/flyway:12.11-alpine     # = Boot 4.2's Flyway 12.11; pin by digest via Renovate
     depends_on: { postgres: { condition: service_healthy } }
     command: ["-url=jdbc:postgresql://postgres:5432/mxtl", "-user=mxtl_owner", "-password=dev-owner-pw", "migrate"]
     volumes: [ "../../services/mxtl-ledger/src/main/resources/db/migration:/flyway/sql:ro" ]

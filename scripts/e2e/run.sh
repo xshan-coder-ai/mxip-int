@@ -87,6 +87,15 @@ wait_for() {  # name, command, timeout seconds
   done; echo "$1 ready (${t}s)"
 }
 wait_for mxtl "curl -sf http://localhost:8080/actuator/health/readiness" 300 mxtl
+# Every versioned migration applied by the Flyway 12 image, nothing failed (M24; Boot 4.2 manages Flyway 12.11).
+EXPECTED=$(ls "$ROOT/services/mxtl-ledger/src/main/resources/db/migration" | grep -c '^V[0-9]*__.*\.sql$')
+APPLIED=$(docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -c \
+  "SELECT count(*) FILTER (WHERE success) || ' ' || count(*) FILTER (WHERE NOT success) || ' ' || max(version::int) FROM flyway_schema_history WHERE version IS NOT NULL")
+read -r OK BAD TOP <<<"$APPLIED"
+[[ "$OK" == "$EXPECTED" && "$BAD" == 0 && "$TOP" == "$EXPECTED" ]] || { echo "migrations: $APPLIED (expected $EXPECTED ok, 0 failed)" >&2; docker compose logs mxtl-migrate >&2; exit 1; }
+FW=$(docker compose logs mxtl-migrate 2>/dev/null | grep -oE 'Flyway (OSS|Community)?[^0-9]*[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+echo "migrations: V1-V$TOP applied, none failed (${FW:-Flyway version not logged})"
+[[ -z "$FW" || "$FW" =~ \ 12\. ]] || { echo "expected Flyway 12.x, got: $FW" >&2; exit 1; }
 wait_for cpr-mock "curl -sf http://localhost:8091/__admin/health" 180 cpr-mock   # installs its WS-Security libraries first
 # MI answers 401 from the backend-JWT handler once the CApp is deployed.
 wait_for mi "[ \"\$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8290/payments/v1/01ARZ3NDEKTSV4RRFFQ69G5FAV)\" = 401 ]" 300 mi

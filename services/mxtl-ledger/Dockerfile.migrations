@@ -1,4 +1,5 @@
 # Migration image: Flyway + the ledger's versioned SQL. Runs as the owner role in the Helm pre-upgrade Job.
-FROM flyway/flyway:11-alpine
+# Flyway 12.11: the version Spring Boot 4.2 manages (ITs and the app use the same).
+FROM flyway/flyway:12.11-alpine
 COPY src/main/resources/db/migration /flyway/sql
 USER 10001

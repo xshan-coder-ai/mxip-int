@@ -77,7 +77,7 @@ D-011, D-015, D-016, D-021 unchanged; instrumentation and report only (no accept
   storage, not this runner.
 - `pg_ckpt_write_ms` is PostgreSQL's checkpoint write-phase time, which includes the pacing sleeps of a spread
   checkpoint (one window showed 107 s): read it as "a checkpoint was writing", not as disk busy time.
-- Branch `m23-baseline` (experiment) left on the remote; delete when convenient.
+- Branch `m23-baseline` (experiment) still on the remote: this session cannot delete branches (proxy refuses ref deletion); delete it in GitHub → Branches.
 
 ## M22 Alerting for the dispatch path (2026-12-16)
 
@@ -946,7 +946,7 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ## Open items
 
-- Flyway: Boot 4.2 manages Flyway 12.11; the migration images still use `flyway/flyway:11-alpine`. Plain SQL works on both; align after confirming the 12.x image tag.
+- ~~Flyway image behind Boot's Flyway~~ aligned in M24: migration image and compose use `flyway/flyway:12.11-alpine` (= Boot 4.2's 12.11); compose e2e asserts V1–V14 applied, none failed, Flyway 12.x.
 - `deploy/compose/mi/deployment.local.toml` mounts at `/home/wso2carbon/wso2mi-4.6.0/conf` (layout per the product's Docker distribution; confirm on the image).
 - Compose e2e uses a **local API variant** (no partner mTLS, scopes stripped). Real scopes, partner mTLS and cert-bound tokens are covered by `k8s-e2e` (M4).
 - Two WSO2 build inputs are taken from the MI image rather than a Maven repository (Synapse/Axis2 provided jars, the CAR plugin's axiom dependency). Replace with WSO2's subscription Nexus once available.
@@ -956,11 +956,11 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 1. ~~Webhook delivery~~ done in M3; operator re-delivery and partner "not before" done in M13.
 2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; quote cut-off and overrun alerting in M15; WS-Security signing in M16.
-3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; remaining: corrections, lost-window register, ops UI.
+3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; corrections and approver identity in M8; operator identity and lost settlement windows in M9; remaining: an operator UI (all operations are API-only today, with operator + approver tokens).
 4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
-6. DR (D-CH33-1/2/3).
-7. Payment-invariant oracle job (TBL-CH57-05).
+6. ~~DR (D-CH33-1/2/3)~~ done: lost-window register, DR holds and NGB holidays in M10 (D-CH33-3, TBL-CH40-07); two-site failover drill with the MXTL runbook (hold on start, declare, epoch, FULL/FAST mode) in M11 (D-CH33-1/2). Lab limit: broker, MI, APIM and mocks are shared between sites.
+7. ~~Payment-invariant oracle job (TBL-CH57-05)~~ done in M2 and extended to O1–O32 through M20 (`tests/oracle/check_invariants.py`, self-tests in CI, run on both DR sites in `e2e` and in the nightly soak).
 8. ~~Outbox relay confirms one message at a time~~ batch confirms in M12.
 9. ~~Per-partner decimal profiles (D-CH35-1)~~ done in M12.
 
@@ -975,6 +975,11 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M5 CPR + reconciliation | Saga, settlement import | **Done 2026-12-14** (F1–F5, R1–R5, O11/O12; run 49393618737) |
 | M6 Reversals + hardening | REV records, reversal ops, egress values, poll cadence, k8s saga/recon | **Done 2026-12-15** (V1–V5, K1–K2, O13; run 49446327812) |
 | M7 Break workflow | Four-eyes mx_resolve, write-off, letters, escalation, pull-fault metric | **Done 2026-12-15** (X1–X8, O14/O15; run 49452072001) |
+| M8 Settlement corrections | Correction files, approver identity | **Done 2026-12-15** (see M8 section; O16, O17) |
+| M9 Operator identity + lost windows | Operator tokens, lost settlement windows | **Done 2026-12-15** (see M9 section; O17, O18) |
+| M10 DR lost-window register | Register, DR holds, NGB holiday calendar | **Done 2026-12-15** (see M10 section; O19) |
+| M11 DR failover drill | Two-site drill, MXTL runbook, P-010 | **Done 2026-12-15** (see M11 section; O20–O22) |
+| M12 Decimal profiles + outbox batch | Per-partner decimal profiles, batch publisher confirms | **Done 2026-12-15** (see M12 section; O23, O24) |
 | M13 Webhook and CPR remainders | Re-delivery marking, partner not-before, CPR windows with paused clocks | **Done 2026-12-15** (H1–H3, K1–K3, O25/O26; run 49501608047) |
 | M14 CPR window completion | Quote 503 in a window, test-permit release, overrun, cancel/shorten | **Done 2026-12-15** (K1–K5, O27/O28; run 49510358486) |
 | M15 CPR quote cut-off + overrun alerting | Cut-off at validity + resolution bound, overrun gauges and alerts | **Done 2026-12-15** (K6, K7, O29, promtool; run 49515554761) |
@@ -986,3 +991,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M21 Lost-trigger recovery | Quick re-drive (payments, webhooks), gate waiting line, stale-claim window | **Done 2026-12-16** (ci 49616684678, nightly 49616764418) |
 | M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
 | M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci 49735340987, nightly 49735351020) |
+| M24 Hardening | Flyway 12.11 migration image with V1–V14 check, Gaps list updated | **Done 2026-12-16** (ci M24_CI, nightly M24_NIGHTLY) |
