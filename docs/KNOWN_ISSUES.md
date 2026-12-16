@@ -54,7 +54,9 @@ P-015 follow-up; D-011, D-015, D-016, D-021 unchanged; MXTL and MI unchanged.
   chart's Job reads `GET /v1/dr/site` through 8081 with a read token from the Secret file (OPS-1); the CronJob's probe
   finds 8081 open and 8080 blocked (OPS-2); a Job posting an outcome (an MI path) through 8081 gets 404 (OPS-3). The
   existing control (MI-labelled pod → 8080 = 200) keeps the blocked result conclusive.
-- **Images job:** `mx-ops` built with SBOM and provenance, Trivy-scanned and cosign-signed with the others.
+- **Images job:** `mx-ops` built with SBOM and provenance, Trivy-scanned and cosign-signed with the others. The first scan
+  failed on 5 HIGH CVEs in pip's vendored msgpack/urllib3 and setuptools from the Python base image; the image now drops
+  pip, setuptools and ensurepip (the CLI uses the standard library only).
 
 ### M26 limits
 - Token issuance is the operations IdP's job; the lab mints tokens with `scripts/e2e/approval.sh`. A CronJob doing
