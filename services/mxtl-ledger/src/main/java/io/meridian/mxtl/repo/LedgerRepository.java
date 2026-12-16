@@ -277,6 +277,16 @@ public class LedgerRepository {
      * Dispatch gate (M20): serialises claims for the rest of the transaction so the in-flight count cannot be
      * overtaken by a concurrent claim. A transaction-scoped advisory lock: released at commit or rollback.
      */
+    /**
+     * Serialises the inserts of extra dispatch triggers (gate pump, quick and D-021 re-drives) for the rest of the
+     * transaction (M26, oracle O24). Each checks "nothing unpublished for this payment" first; without the lock two
+     * transactions could both insert for one payment, take outbox ids in one order and commit in the other, and the relay
+     * would publish the higher id first. The second inserter now waits, and its statement sees the first one's row.
+     */
+    public void lockTriggerInserts() {
+        jdbc.sql("SELECT pg_advisory_xact_lock(5573297251264442934)").query(Object.class).list();   // 'MXTRIG26'
+    }
+
     public void lockDispatchGate() {
         jdbc.sql("SELECT pg_advisory_xact_lock(4995138123776327681)").query(Object.class).list();
     }
@@ -386,6 +396,7 @@ public class LedgerRepository {
 
     /** D-021 re-drive: RECEIVED payments whose dispatch trigger was lost get a fresh event. */
     public int redriveStaleReceived(Duration olderThan) {
+        lockTriggerInserts();
         return jdbc.sql("""
                 INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
                 SELECT mx_txn_id, 'payment.received',
@@ -405,6 +416,7 @@ public class LedgerRepository {
      * so NOT_SENT's bound is unchanged). Duplicates are harmless: the claim's compare-and-set lets one through.
      */
     public int redriveLostTriggers(Duration stale, int maxNotSentRetries, int limit) {
+        lockTriggerInserts();
         return jdbc.sql("""
                 INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
                 SELECT t.mx_txn_id, 'payment.received', jsonb_build_object('mx_txn_id', t.mx_txn_id, 'redrive', 'lost-trigger')
@@ -461,6 +473,7 @@ public class LedgerRepository {
      */
     public int pumpGate(int n) {
         if (n <= 0) return 0;
+        lockTriggerInserts();
         return jdbc.sql("""
                 INSERT INTO mx_outbox (aggregate_id, routing_key, payload)
                 SELECT t.mx_txn_id, 'payment.received', jsonb_build_object('mx_txn_id', t.mx_txn_id, 'redrive', 'gate')

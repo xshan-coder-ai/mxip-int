@@ -172,8 +172,10 @@ public class OutboxRelay {
     @Transactional
     public void maintenance() {
         if (!repo.tryXactLock(MAINT_LOCK)) return;
-        int redriven = repo.redriveStaleReceived(props.redrive().receivedOlderThan());
+        // sweep (row locks) before the re-drive (trigger lock, M26): recordOutcome takes a row lock, then the trigger
+        // lock, so the opposite order here could deadlock with an outcome for a claim past the deadline
         int deadlined = repo.sweepStaleSubmitting(props.redrive().submittingDeadline(), props.inquiry().firstDelay());
+        int redriven = repo.redriveStaleReceived(props.redrive().receivedOlderThan());
         if (deadlined > 0) log.warn("moved {} SUBMITTING payments past the dispatch deadline to UNKNOWN", deadlined);
         int expired = repo.deleteExpiredIdempotency(props.idempotency().retention(), props.idempotency().cleanupBatch());
         if (redriven > 0) log.warn("re-drove {} RECEIVED payments", redriven);

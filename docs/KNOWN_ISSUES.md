@@ -58,6 +58,16 @@ P-015 follow-up; D-011, D-015, D-016, D-021 unchanged; MXTL and MI unchanged.
   failed on 5 HIGH CVEs in pip's vendored msgpack/urllib3 and setuptools from the Python base image; the image now drops
   pip, setuptools and ensurepip (the CLI uses the standard library only).
 
+- **Defect found by the scheduled nightly (49764666870, O24):** an outbox row for one payment was published before an
+  earlier one. Cause (M21): a gate pump inside an outcome and the quick pass (or D-021's re-drive) could both insert a
+  trigger for the same waiting payment, each seeing "nothing unpublished"; ids were taken in one order and committed
+  in the other, so the relay published the higher id first. Harmless for payments (claim CAS: one attempt), but it
+  breaks per-aggregate order. Fix: those three inserts take a transaction-scoped advisory lock
+  (`lockTriggerInserts`), so the second waits and then sees the first's row; the maintenance job now sweeps stale
+  claims before its re-drive (lock order row → trigger everywhere, no deadlock with `recordOutcome`).
+  `LostTriggerRedriveIT.concurrentPumpsInsertOneTriggerPerPayment` holds one transaction open and checks one trigger.
+  D-021 unchanged (same triggers, same conditions).
+
 ### M26 limits
 - Token issuance is the operations IdP's job; the lab mints tokens with `scripts/e2e/approval.sh`. A CronJob doing
   four-eyes actions is not intended (each action needs two people's fresh tokens); scheduled use is reads and the probe.

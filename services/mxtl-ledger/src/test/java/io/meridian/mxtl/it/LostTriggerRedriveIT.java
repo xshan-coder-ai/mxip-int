@@ -12,6 +12,11 @@ import io.meridian.mxtl.service.AcceptService;
 import io.meridian.mxtl.service.DispatchPathMetrics;
 import io.meridian.mxtl.service.DispatchService;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.meridian.mxtl.repo.LedgerRepository;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -56,6 +61,8 @@ class LostTriggerRedriveIT {
     @Autowired JdbcClient jdbc;
     @Autowired DispatchPathMetrics metrics;
     @Autowired MeterRegistry registry;
+    @Autowired LedgerRepository repo;
+    @Autowired PlatformTransactionManager txm;
 
     private double redriven(String kind) {
         return registry.get("mx_redrive_quick_total").tag("kind", kind).counter().count();
@@ -229,5 +236,45 @@ class LostTriggerRedriveIT {
         assertEquals(pumped + 1, registry.get("mx_dispatch_gate_pumped_total").counter().count());
         metrics.refresh();
         assertEquals(0.0, gauge("mx_dispatch_submitting_stale"));
+    }
+
+    /**
+     * M26 (oracle O24): two transactions pumping the gate for the same waiting payment must not both insert a trigger
+     * (ids taken in one order and committed in the other would be published out of order). The second waits for the
+     * first's commit on the trigger-insert lock and then sees its row.
+     */
+    @Test
+    void concurrentPumpsInsertOneTriggerPerPayment() throws Exception {
+        closeOpenClaims();
+        jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = NULL").update();
+        String x = accepted();
+        jdbc.sql("UPDATE mx_outbox SET published_at = now() WHERE aggregate_id = :id").param("id", x).update();
+        jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = now() - interval '5 seconds' WHERE mx_txn_id = :id").param("id", x).update();
+        TransactionTemplate tx = new TransactionTemplate(txm);
+        CountDownLatch firstInserted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        int[] counts = new int[2];
+        Thread first = new Thread(() -> tx.executeWithoutResult(s1 -> {
+            counts[0] = repo.pumpGate(1);
+            firstInserted.countDown();
+            try {
+                release.await(10, TimeUnit.SECONDS);                // hold the transaction open
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        first.start();
+        assertTrue(firstInserted.await(10, TimeUnit.SECONDS));
+        Thread second = new Thread(() -> tx.executeWithoutResult(s2 -> counts[1] = repo.pumpGate(1)));
+        second.start();
+        Thread.sleep(500);
+        assertTrue(second.isAlive(), "the second pump waits for the first transaction");
+        release.countDown();
+        first.join(10_000);
+        second.join(10_000);
+        assertEquals(1, counts[0]);
+        assertEquals(0, counts[1]);                                 // it saw the first one's unpublished trigger
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND payload->>'redrive' = 'gate'")
+                .param("id", x).query(Integer.class).single());
     }
 }
