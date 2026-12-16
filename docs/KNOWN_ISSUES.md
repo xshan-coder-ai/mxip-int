@@ -50,7 +50,15 @@ Keeps the M26 O24 fix honest; D-011, D-015, D-016, D-021 unchanged; no service c
   D-021 re-drives, payments that got more than one extra trigger, gate line peak.
 - **Fails on:** any pair of one payment's outbox rows published out of id order, any unpublished row, an extra attempt,
   NGB above L. The oracle then checks O24 (and O1–O32) over the whole run. Section in the soak summary.
-- **Runs:** RUNS_PLACEHOLDER
+- **Runs (3 nightlies on a0b4f44, all green, oracle PASS):**
+
+| Nightly | Drain | Gate line peak | Gate pumps / quick re-drives | Payments with >1 extra trigger | Lock-wait samples | Out-of-order |
+|---|---|---|---|---|---|---|
+| 49787651422 | 70 s | 1,804 | 2,401 / 1,194 | 1,307 | 27 of 354 (max 6) | 0 |
+| 49793996870 | 104 s | 1,905 | 2,453 / 2,087 | 1,436 | 38 of 526 (max 6) | 0 |
+| 49800628082 | 86 s | 1,801 | 2,423 / 1,241 | 1,355 | 36 of 439 (max 6) | 0 |
+
+  Run 3's soak job first failed on a Maven Central 429 while building (no test ran) and was re-run.
 
 ## M26 Operations tooling: mxops (2026-12-16)
 
@@ -1077,4 +1085,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M24 Hardening | Flyway 12.11 migration image with V1–V14 check, Gaps list updated | **Done 2026-12-16** (ci 49745314811, nightly 49745326125) |
 | M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci 49752501895, nightly 49753370426) |
 | M26 Operations tooling | mxops CLI + image, Helm Job/CronJob, mx-ops NetworkPolicy, kind proof 8081 open / 8080 blocked | **Done 2026-12-16** (ci 49772050225, nightly 49772079914) |
-| M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (nightly ×3: M27_RUNS) |
+| M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
