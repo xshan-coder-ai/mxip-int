@@ -3,8 +3,9 @@
 rate payments COMPLETED at, from the k6 summary and the ledger's timestamps; and the knee.
 Usage: load_report.py ramp|spike <k6-summary.json> <payments.csv: created_ms,completed_ms> <t0_ms> <params JSON>
 Knee: the first step whose completion rate falls below 95 % of its offered rate, or whose accept p95 exceeds twice the
-first step's and stays above it in every later step (latency that comes back is runner noise, not a knee); the knee is the
-step before it (the highest rate MX kept up with). With a hop_sampler.py file (6th argument, M23) every step/phase also
+first step's and stays above it in every later step (latency that comes back is runner noise, not a knee) and, with hop
+data, the rise shows in MX's own hops or on a saturated runner (else it is reported as latency_rise, not a knee); the
+knee is the step before it (the highest rate MX kept up with). With a hop_sampler.py file (6th argument, M23) every step/phase also
 gets "hops": accept p95 by hop (MI, MXTL HTTP, MXTL transaction, pool), GC and runner CPU, plus estimated shares
 (gateway = k6 p95 - MI p95 when MI's histogram resolves it; APIM + MI = k6 p95 - MXTL p95). Prints JSON."""
 import csv
@@ -43,6 +44,21 @@ def with_hops(entry, samples, start, end):
     return entry
 
 
+def attributed(first, rest):
+    """True when a latency rise can be MX's: every later step shows it in MXTL (HTTP p95 above twice the first step's),
+    in pool waits, or on a saturated runner (CPU busy >= 85 %); also True without hop data (pre-M23 behaviour)."""
+    h0 = first.get("hops") or {}
+    if not h0 or h0.get("mxtl_http_p95_ms") is None:
+        return True
+    for st in rest:
+        h = st.get("hops") or {}
+        mx = h.get("mxtl_http_p95_ms")
+        if not ((mx is not None and mx > 2 * h0["mxtl_http_p95_ms"]) or (h.get("pool_pending_max") or 0) > 0
+                or (h.get("cpu_busy_pct") or 0) >= 85):
+            return False
+    return True
+
+
 def ramp(m, rows, t0, p, samples=None):
     span = p["ramp_up_s"] + p["step_s"]
     measure_s = p["step_s"] - p["warmup_s"]
@@ -57,17 +73,23 @@ def ramp(m, rows, t0, p, samples=None):
               "accepted_per_s": round(accepted / measure_s, 2), "completed_per_s": round(done / measure_s, 2),
               "accept_p95_ms": p95}
         steps.append(with_hops(st, samples, start, end))
+    latency_rise = None
     for i, st in enumerate(steps):
         rate, p95 = st["offered_per_s"], st["accept_p95_ms"]
         if i == 0:
             base_p95 = p95
         later = [x["accept_p95_ms"] for x in steps[i:]]
         slow = bool(base_p95 and all(v and v > 2 * base_p95 for v in later))
+        if slow and latency_rise is None and not attributed(steps[0], steps[i:]):
+            # M23: the rise is not in MX's own hops and the runner was not saturated: a runner stall, not a knee
+            latency_rise = {"from_step": st["step"], "attributed": False,
+                            "reason": "k6 p95 above twice the first step's with MXTL, pool and runner CPU unchanged"}
+            slow = False
         if knee is None and (st["completed_per_s"] < 0.95 * rate or slow):
             knee = {"limited_at_step": st["step"], "kept_up_to_per_s": steps[i - 1]["offered_per_s"] if i else 0,
                     "reason": "completion below 95 % of offered" if st["completed_per_s"] < 0.95 * rate
                     else "accept p95 above twice the first step's"}
-    return {"mode": "ramp", "steps": steps,
+    return {"mode": "ramp", "steps": steps, "latency_rise": latency_rise,
             "knee": knee or {"limited_at_step": None, "kept_up_to_per_s": p["rates"][-1], "reason": "no knee in range"}}
 
 

@@ -8,6 +8,7 @@
   gc_pause_ms         MXTL GC pause time in the window; gc_pause_max_ms longest single pause seen
   cpu_busy_pct, cpu_iowait_pct, cpu_steal_pct   the runner as a whole (/proc/stat)
   top_containers      mean docker CPU % per container in the window (100 % = one core), the 5 busiest
+  sampler_max_gap_ms  longest gap between samples (taken every 2 s): a frozen runner delays the sampler too
 p95s come from Prometheus bucket deltas (histogram_quantile's linear interpolation); a p95 in the last finite bucket's
 overflow is reported as that bound with "+" in *_note. The gateway's share is estimated by the caller (k6 p95 - MI p95).
 """
@@ -103,7 +104,8 @@ def hops(samples, t0, t1):
     s0, s1 = at(samples, t0), at(samples, t1)
     if not s0 or not s1 or s1["t"] <= s0["t"]:
         return {"samples": 0}
-    out = {"samples": sum(1 for s in samples if t0 <= s["t"] <= t1)}
+    ts = [s["t"] for s in samples if t0 <= s["t"] <= t1]
+    out = {"samples": len(ts), "sampler_max_gap_ms": max((b - a for a, b in zip(ts, ts[1:])), default=None)}
     accept = ['method="POST"', 'uri="/v1/accept"']
     for key, src, prefix, want in (
             ("mxtl_http", "mxtl", "http_server_requests_seconds_bucket", accept),

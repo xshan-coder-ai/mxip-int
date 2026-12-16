@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hop_report as h  # noqa: E402
+import load_report as lr  # noqa: E402
 
 H = 'http_server_requests_seconds_bucket{method="POST",status="202",uri="/v1/accept",le="%s"}'
 G = 'http_server_requests_seconds_bucket{method="GET",status="200",uri="/v1/transactions/{id}",le="%s"}'
@@ -65,6 +66,26 @@ class Hops(unittest.TestCase):
         out = h.hops(s, 0, 2000)
         self.assertNotIn("mi_p95_ms", out)
         self.assertEqual(out["mxtl_http_p95_ms"], 9.5)
+
+
+class Knee(unittest.TestCase):
+    def step(self, p95, mx, busy=30, pending=0):
+        return {"accept_p95_ms": p95, "hops": {"mxtl_http_p95_ms": mx, "cpu_busy_pct": busy, "pool_pending_max": pending}}
+
+    def test_runner_stall_is_not_attributed(self):
+        first = self.step(13, 5)
+        self.assertFalse(lr.attributed(first, [self.step(62, 5), self.step(45, 6), self.step(206, 7)]))
+
+    def test_rise_in_mxtl_pool_or_saturated_runner_is(self):
+        first = self.step(13, 5)
+        self.assertTrue(lr.attributed(first, [self.step(62, 20), self.step(80, 5, pending=3), self.step(90, 5, busy=95)]))
+
+    def test_without_hops_keeps_the_old_rule(self):
+        self.assertTrue(lr.attributed({"accept_p95_ms": 13}, [{"accept_p95_ms": 62}]))
+
+    def test_sampler_gap(self):
+        s = [sample(0, {"+Inf": 0}), sample(2000, {"+Inf": 1}), sample(9000, {"+Inf": 2})]
+        self.assertEqual(h.hops(s, 0, 9000)["sampler_max_gap_ms"], 7000)
 
 
 if __name__ == "__main__":

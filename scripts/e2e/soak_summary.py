@@ -38,6 +38,9 @@ def ramp_lines(r, sp):
         out += [f"| {x['step']} | {x['pct']} | {x['offered_per_s']} | {x['accepted_per_s']} | {x['completed_per_s']} | "
                 f"{x['accept_p95_ms']} |" for x in r.get("steps", [])]
         out += hop_table([(x["step"], x["accept_p95_ms"], x.get("hops")) for x in r.get("steps", [])])
+        if r.get("latency_rise"):
+            lr_ = r["latency_rise"]
+            out += ["", f"**Latency rise from {lr_.get('from_step')} not attributed to MX:** {lr_.get('reason')} (runner stall; not a knee)"]
         out += ["", f"**Knee:** kept up to {k.get('kept_up_to_per_s')}/s; limited at {k.get('limited_at_step') or 'none'} "
                 f"({k.get('reason')})"]
     if sp and not sp.get("skipped"):
