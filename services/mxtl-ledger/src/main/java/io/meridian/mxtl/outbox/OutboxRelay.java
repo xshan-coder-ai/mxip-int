@@ -31,11 +31,19 @@ public class OutboxRelay {
     private final LedgerRepository repo;
     private final RabbitTemplate rabbit;
     private final MxtlProperties props;
+    private final io.meridian.mxtl.service.DispatchPathMetrics metrics;     // null in hand-built test relays
 
     public OutboxRelay(LedgerRepository repo, RabbitTemplate rabbit, MxtlProperties props) {
+        this(repo, rabbit, props, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public OutboxRelay(LedgerRepository repo, RabbitTemplate rabbit, MxtlProperties props,
+                       io.meridian.mxtl.service.DispatchPathMetrics metrics) {
         this.repo = repo;
         this.rabbit = rabbit;
         this.props = props;
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${mxtl.outbox.poll-interval}")
@@ -146,13 +154,16 @@ public class OutboxRelay {
         if (startupShortcut && up.compareTo(stale) < 0) stale = up.isNegative() || up.isZero() ? java.time.Duration.ofSeconds(1) : up;
         int n = repo.redriveLostTriggers(stale, props.dispatch().maxNotSentRetries(), 500);
         if (n > 0) log.warn("re-triggered {} RECEIVED payments whose dispatch trigger was lost", n);
+        if (metrics != null) metrics.redrivenPayments(n);
         int hooks = repo.redriveLostWebhooks(stale, 500);
         if (hooks > 0) log.warn("re-triggered {} PENDING webhook deliveries whose trigger was lost", hooks);
+        if (metrics != null) metrics.redrivenWebhooks(hooks);
         int max = props.dispatch().maxInFlight();
         if (max > 0) {                       // slots freed without an outcome (stale claims, deadline sweep): refill
             java.time.Duration w = props.dispatch().inFlightWindow() == null ? java.time.Duration.ofSeconds(30) : props.dispatch().inFlightWindow();
             int pumped = repo.pumpGate(max - repo.countSubmittingSince(w));
             if (pumped > 0) log.info("dispatch gate: triggered {} waiting payments", pumped);
+            if (metrics != null) metrics.gatePumped(pumped);
         }
     }
 

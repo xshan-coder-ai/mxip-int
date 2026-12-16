@@ -9,7 +9,9 @@ import io.meridian.mxtl.domain.DispatchOutcome;
 import io.meridian.mxtl.domain.PaymentRequest;
 import io.meridian.mxtl.outbox.OutboxRelay;
 import io.meridian.mxtl.service.AcceptService;
+import io.meridian.mxtl.service.DispatchPathMetrics;
 import io.meridian.mxtl.service.DispatchService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -52,6 +54,16 @@ class LostTriggerRedriveIT {
     @Autowired DispatchService dispatch;
     @Autowired OutboxRelay relay;
     @Autowired JdbcClient jdbc;
+    @Autowired DispatchPathMetrics metrics;
+    @Autowired MeterRegistry registry;
+
+    private double redriven(String kind) {
+        return registry.get("mx_redrive_quick_total").tag("kind", kind).counter().count();
+    }
+
+    private double gauge(String name) {
+        return registry.get(name).gauge().value();
+    }
 
     private String accepted() {
         AcceptOutcome a = accept.accept("orbit-pay", UUID.randomUUID(),
@@ -130,7 +142,9 @@ class LostTriggerRedriveIT {
         jdbc.sql("UPDATE mx_webhook_delivery SET updated_at = now() - interval '60 seconds' WHERE mx_txn_id = :id").param("id", lost).update();
         String ev = jdbc.sql("SELECT event_id || '/' || sequence FROM mx_webhook_delivery WHERE mx_txn_id = :id").param("id", lost)
                 .query(String.class).single();
+        double hooksBefore = redriven("webhook");
         relay.quickRedrive();
+        assertTrue(redriven("webhook") >= hooksBefore + 1);                 // M22: mx_redrive_quick_total{kind="webhook"}
         assertEquals(1, jdbc.sql("""
                 SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND routing_key = 'payment.webhook-retry'
                    AND payload->>'reason' = 'lost-trigger'""").param("id", lost).query(Integer.class).single());
@@ -175,5 +189,45 @@ class LostTriggerRedriveIT {
                 .param("id", b).query(Integer.class).single());
         assertEquals(0, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE aggregate_id = :id AND payload->>'redrive' = 'gate'")
                 .param("id", c).query(Integer.class).single());
+    }
+
+    /** M22: the re-drive and gate counters move, and the gauges show the line, in-flight and stale claims, RECEIVED age. */
+    @Test
+    void dispatchPathMetricsFollowTheLedger() {
+        closeOpenClaims();
+        jdbc.sql("UPDATE mx_transaction SET gate_waiting_since = NULL").update();
+        String lost = accepted();
+        age(lost, 60);
+        double before = redriven("payment");
+        relay.quickRedrive();
+        assertTrue(redriven("payment") >= before + 1);
+        closeOpenClaims();
+
+        String x = accepted(), y = accepted(), z = accepted();
+        DispatchService.ClaimResult cx = dispatch.claim(x, null);
+        assertTrue(cx.claim().isPresent());
+        assertTrue(dispatch.claim(y, null).saturated());
+        assertTrue(dispatch.claim(z, null).saturated());
+        jdbc.sql("UPDATE mx_transaction SET updated_at = now() - interval '150 seconds', gate_waiting_since = now() - interval '150 seconds' "
+                + "WHERE mx_txn_id = :id").param("id", y).update();
+        metrics.refresh();
+        assertEquals(2.0, gauge("mx_dispatch_gate_waiting"));
+        assertTrue(gauge("mx_dispatch_gate_waiting_oldest_age_seconds") >= 150);
+        assertEquals(1.0, gauge("mx_dispatch_in_flight"));
+        assertEquals(0.0, gauge("mx_dispatch_submitting_stale"));
+        assertTrue(gauge("mx_dispatch_received_oldest_age_seconds") >= 150);
+
+        jdbc.sql("UPDATE mx_transaction SET updated_at = now() - interval '45 seconds' WHERE mx_txn_id = :id").param("id", x).update();
+        metrics.refresh();
+        assertEquals(0.0, gauge("mx_dispatch_in_flight"));                // older than the window: no call can be open
+        assertEquals(1.0, gauge("mx_dispatch_submitting_stale"));
+        assertTrue(gauge("mx_dispatch_submitting_oldest_age_seconds") >= 45);
+
+        jdbc.sql("UPDATE mx_outbox SET published_at = now() WHERE aggregate_id IN (:y, :z)").param("y", y).param("z", z).update();
+        double pumped = registry.get("mx_dispatch_gate_pumped_total").counter().count();
+        dispatch.recordOutcome(x, cx.claim().get().claimVersion(), DispatchOutcome.COMPLETED, "NGB-M22", Map.of(), null);
+        assertEquals(pumped + 1, registry.get("mx_dispatch_gate_pumped_total").counter().count());
+        metrics.refresh();
+        assertEquals(0.0, gauge("mx_dispatch_submitting_stale"));
     }
 }

@@ -26,8 +26,11 @@ public class DispatchService {
     private final SagaService sagas;
 
     private final Counter saturated;
+    private final DispatchPathMetrics metrics;
 
-    public DispatchService(LedgerRepository repo, MxtlProperties props, SagaService sagas, MeterRegistry registry) {
+    public DispatchService(LedgerRepository repo, MxtlProperties props, SagaService sagas, MeterRegistry registry,
+                           DispatchPathMetrics metrics) {
+        this.metrics = metrics;
         this.repo = repo;
         this.props = props;
         this.sagas = sagas;
@@ -94,7 +97,7 @@ public class DispatchService {
         }
         repo.journal(mxTxnId, "OUTCOME_" + outcome.name(), TxnState.SUBMITTING, target, claimVersion,
                 Json.objectString(ev), correlationId);
-        if (props.dispatch().maxInFlight() > 0) repo.pumpGate(1);     // M21: the freed slot goes to the next in line
+        if (props.dispatch().maxInFlight() > 0) metrics.gatePumped(repo.pumpGate(1));     // M21: the freed slot goes to the next in line
         if (outcome == DispatchOutcome.NOT_SENT) {
             scheduleRetry(mxTxnId, correlationId);
         }

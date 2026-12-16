@@ -53,6 +53,15 @@ VIA_UNKNOWN=$(sql "SELECT count(DISTINCT j.mx_txn_id) FROM mx_journal j JOIN mx_
 echo "  every RECEIVED payment claimed ${DISPATCHED}s after MXTL was ready; $REDRIVEN re-triggered by the quick re-drive;"
 echo "  $VIA_UNKNOWN interrupted mid-call went UNKNOWN and were resolved by inquiry; all $N COMPLETED"
 (( REDRIVEN > 0 )) || echo "  (no trigger was lost in this run)"
+# M22: the restarted process counted its re-drives (counter starts at 0 with the process): it must cover this burst's
+prom() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" -v l="$2" '($1 == m || index($1, m "{") == 1) && (l == "" || index($1, l) > 0) {s+=$2; f=1} END {if (f) print int(s); else print "missing"}'; }
+C_PAY=$(prom mx_redrive_quick_total 'kind="payment"'); C_HOOK=$(prom mx_redrive_quick_total 'kind="webhook"')
+PUMPED=$(prom mx_dispatch_gate_pumped_total ''); WAITING=$(prom mx_dispatch_gate_waiting '')
+[[ "$C_PAY" != missing && "$WAITING" != missing && "$(prom mx_dispatch_received_oldest_age_seconds '')" != missing \
+   && "$(prom mx_dispatch_submitting_stale '')" != missing ]] || fail "dispatch-path metrics not exposed"
+(( C_PAY >= REDRIVEN )) || fail "mx_redrive_quick_total{kind=payment} $C_PAY below the $REDRIVEN lost-trigger re-drives"
+(( REDRIVEN == 0 || C_PAY > 0 )) || fail "re-drive counter did not move"
+echo "  metrics: mx_redrive_quick_total payment $C_PAY, webhook $C_HOOK; gate pumped $PUMPED; waiting now $WAITING"
 
 log "Q2 no duplicate attempt, NGB within L"
 DUP=$(sql "SELECT count(*) FROM (SELECT j.mx_txn_id FROM mx_journal j JOIN mx_transaction t ON t.mx_txn_id = j.mx_txn_id

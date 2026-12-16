@@ -78,7 +78,7 @@ jobs:
       - name: Prometheus alert rules (promtool check + unit tests)
         run: |
           docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest check rules deploy/observability/alerts.yml
-          docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest test rules tests/alerts/cpr-overrun.test.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest test rules tests/alerts/cpr-overrun.test.yml tests/alerts/dispatch-path.test.yml
 
   e2e:
     name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal, break, correction, lost-window, DR cases + oracle)

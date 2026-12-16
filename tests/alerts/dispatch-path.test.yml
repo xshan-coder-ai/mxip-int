@@ -1,0 +1,114 @@
+# promtool test rules (M22): dispatch-path alerts fire on sustained signals and stay quiet on short bursts.
+rule_files: [ ../../deploy/observability/alerts.yml ]
+evaluation_interval: 1m
+tests:
+  - name: gate saturation and the waiting line
+    interval: 1m
+    input_series:
+      # 120 refusals/min (2/s) for 20 min, then none; a 3-min spike of 600/min first must not page anyone
+      - series: 'mx_dispatch_saturated_total{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 600 1200 1800 1800 1800 1800 1800 1800 1800+120x20 4200x10'
+      - series: 'mx_dispatch_gate_waiting{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 150 150 0 0 0 0 0 0 0 150x10 0x10'
+      - series: 'mx_dispatch_gate_waiting{job="mxtl", instance="mxtl-1:8080"}'
+        values: '0 150 150 0 0 0 0 0 0 0 150x10 0x10'
+      - series: 'mx_dispatch_gate_waiting_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 60 0 0 0 0 0 0 0 0 0 60 120 180 240 300 0x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DispatchGateSaturated
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: DispatchGateSaturated
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "Dispatch gate refusing claims for 10 min: NGB slow or max-in-flight too low (P-014)"
+              runbook: "DEVELOPMENT.md 'Dispatch path alerts': compare NGB latency with MXTL_DISPATCH_MAXINFLIGHT"
+      - eval_time: 38m
+        alertname: DispatchGateSaturated
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DispatchGateLineLong
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: DispatchGateLineLong
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "Over 100 payments waiting in the dispatch-gate line for 5 min (P-014)" }
+      - eval_time: 14m
+        alertname: DispatchGateLineStalled
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: DispatchGateLineStalled
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "A payment has waited over 2 min in the dispatch-gate line: freed slots not triggering it"
+              runbook: "DEVELOPMENT.md 'Dispatch path alerts': check outcome calls (mx_dispatch_gate_pumped_total) and the quick re-drive"
+      - eval_time: 17m
+        alertname: DispatchGateLineStalled
+        exp_alerts: []
+
+  - name: lost-trigger re-drives
+    interval: 1m
+    input_series:
+      - series: 'mx_redrive_quick_total{job="mxtl", instance="mxtl-0:8080", kind="payment"}'
+        values: '0x5 242x30'
+      - series: 'mx_redrive_quick_total{job="mxtl", instance="mxtl-0:8080", kind="webhook"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LostTriggersRedriven
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LostTriggersRedriven
+        exp_alerts:
+          - exp_labels: { severity: ticket, kind: payment }
+            exp_annotations:
+              summary: "Quick re-drive replaced lost payment triggers in the last 15 min (MXTL outage or dropped claims; M21)"
+      - eval_time: 30m
+        alertname: LostTriggersRedriven
+        exp_alerts: []
+
+  - name: stale claims and old RECEIVED
+    interval: 1m
+    input_series:
+      # stale claims for 2 min (deadline sweep clears them), later for 7 min with the oldest growing past 240 s
+      - series: 'mx_dispatch_submitting_stale{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 3 3 0 0 0 0 0 0 0 5 5 5 5 5 5 5 0x5'
+      - series: 'mx_dispatch_submitting_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 60 120 0 0 0 0 0 0 0 60 120 180 240 300 360 420 0x5'
+      # RECEIVED: 90 s after an MXTL restart (recovered), later stuck
+      - series: 'mx_dispatch_received_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 60 90 0 0 0 0 0 0 0 60 120 180 240 0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DispatchClaimsStale
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: DispatchClaimsStale
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "SUBMITTING claims older than the in-flight window for 3 min: MI or NGB losing calls (no outcome)" }
+      - eval_time: 15m
+        alertname: DispatchDeadlineSweepStalled
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: DispatchDeadlineSweepStalled
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "SUBMITTING older than the 2 min dispatch deadline + sweep: maintenance job not moving claims to UNKNOWN" }
+      - eval_time: 2m
+        alertname: ReceivedNotClaimed2m
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ReceivedNotClaimed2m
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: ReceivedNotClaimed2m
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "Dispatchable RECEIVED payment older than 2 min: trigger, MI consumer or gate stuck (M21 recovers in < 1 min)"
+              runbook: "DEVELOPMENT.md 'Dispatch path alerts'"

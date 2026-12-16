@@ -74,3 +74,48 @@ groups:
         for: 2h
         labels: { severity: ticket }
         annotations: { summary: "CPR fee steps held for a window for over 2 h (window, probe or overrun; CH-43 D-CH43-2)" }
+  - name: mxip-dispatch
+    rules:
+      # M22. MXTL metrics (DispatchPathMetrics, refreshed every 10 s; DispatchService; OutboxRelay quick re-drive).
+      # Gauges are read from the ledger by every replica, hence max(); counters move on one replica, hence sum().
+      - alert: DispatchGateSaturated
+        expr: sum(rate(mx_dispatch_saturated_total[5m])) > 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Dispatch gate refusing claims for 10 min: NGB slow or max-in-flight too low (P-014)"
+          runbook: "DEVELOPMENT.md 'Dispatch path alerts': compare NGB latency with MXTL_DISPATCH_MAXINFLIGHT"
+      - alert: DispatchGateLineLong
+        expr: max(mx_dispatch_gate_waiting) > 100
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { summary: "Over 100 payments waiting in the dispatch-gate line for 5 min (P-014)" }
+      - alert: DispatchGateLineStalled
+        expr: max(mx_dispatch_gate_waiting_oldest_age_seconds) > 120
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "A payment has waited over 2 min in the dispatch-gate line: freed slots not triggering it"
+          runbook: "DEVELOPMENT.md 'Dispatch path alerts': check outcome calls (mx_dispatch_gate_pumped_total) and the quick re-drive"
+      - alert: LostTriggersRedriven
+        expr: sum by (kind) (increase(mx_redrive_quick_total[15m])) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "Quick re-drive replaced lost {{ $labels.kind }} triggers in the last 15 min (MXTL outage or dropped claims; M21)"
+      - alert: DispatchClaimsStale
+        expr: max(mx_dispatch_submitting_stale) > 0
+        for: 3m
+        labels: { severity: ticket }
+        annotations: { summary: "SUBMITTING claims older than the in-flight window for 3 min: MI or NGB losing calls (no outcome)" }
+      - alert: DispatchDeadlineSweepStalled
+        expr: max(mx_dispatch_submitting_oldest_age_seconds) > 240
+        for: 2m
+        labels: { severity: page }
+        annotations: { summary: "SUBMITTING older than the 2 min dispatch deadline + sweep: maintenance job not moving claims to UNKNOWN" }
+      - alert: ReceivedNotClaimed2m
+        expr: max(mx_dispatch_received_oldest_age_seconds) > 120
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "Dispatchable RECEIVED payment older than 2 min: trigger, MI consumer or gate stuck (M21 recovers in < 1 min)"
+          runbook: "DEVELOPMENT.md 'Dispatch path alerts'"

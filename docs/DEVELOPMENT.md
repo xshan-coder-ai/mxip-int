@@ -74,13 +74,29 @@ with per-step rates, p95 and the knee in the summary, and NGB's in-flight maximu
 `soak-out/summary.md`; the `soak-summary` artifact (30 days) holds `summary.json`, the k6 summary, the oracle output
 and each fault round's log. Locally: `scripts/e2e/run.sh && PAYMENTS=200 scripts/e2e/soak.sh`.
 
+## Dispatch path alerts (M22)
+
+MXTL exposes the dispatch path on `/actuator/prometheus` (`DispatchPathMetrics`; gauges re-read from the ledger
+every 10 s, `mxtl.metrics.dispatch-refresh-ms`). Rules are in `deploy/observability/alerts.yml` (group
+`mxip-dispatch`), unit-tested by `tests/alerts/dispatch-path.test.yml` in CI.
+
+| Alert (severity) | Fires on | First checks | Action |
+|---|---|---|---|
+| `DispatchGateSaturated` (ticket) | `mx_dispatch_saturated_total` over 1 refusal/s for 10 min | NGB latency vs `MXTL_DISPATCH_MAXINFLIGHT` (P-014: capacity ≈ L / latency); `mx_dispatch_in_flight` pinned at L | Ask NGB about latency; raise L only within NGB's agreed concurrency. Refusals are not attempts: nothing to repair. |
+| `DispatchGateLineLong` (ticket) | `mx_dispatch_gate_waiting` over 100 for 5 min | Same as above; accepts vs completions | Sustained overload: capacity planning with NGB. |
+| `DispatchGateLineStalled` (page) | `mx_dispatch_gate_waiting_oldest_age_seconds` over 120 s for 2 min | `mx_dispatch_gate_pumped_total` flat? outcome calls failing (MXTL 5xx, MI logs `ReportOutcomeSeq`); quick re-drive logs | Fix the outcome path; the quick pass refills free slots every 10 s. |
+| `LostTriggersRedriven` (ticket) | any `mx_redrive_quick_total{kind}` increase in 15 min | Was MXTL restarted or unreachable? MI claim / webhook-ack errors | Informational after a known restart; otherwise find why MI dropped triggers. |
+| `DispatchClaimsStale` (ticket) | `mx_dispatch_submitting_stale` > 0 for 3 min | MI ↔ NGB timeouts; MI → MXTL outcome calls | They go UNKNOWN at the 2 min deadline and inquiry resolves them; never re-submit by hand. |
+| `DispatchDeadlineSweepStalled` (page) | `mx_dispatch_submitting_oldest_age_seconds` over 240 s for 2 min | MXTL maintenance job (60 s, advisory lock 0x4D58_0002) running? DB locks | Restart the stuck replica; never move SUBMITTING rows by SQL. |
+| `ReceivedNotClaimed2m` (page) | `mx_dispatch_received_oldest_age_seconds` (not flagged, not DR-held) over 120 s for 1 min | Outbox backlog (`OutboxBacklog`), RabbitMQ `ngb-dispatch` consumers, MI claim errors, gate line | M21 recovers lost triggers in under a minute: a payment older than 2 min means relay, broker or MI is down. `ReceivedNotDispatched` (SQL exporter, 5 min) stays the backstop. |
+
 ## Release checklist
 
 Work through it for every release to an environment beyond the lab; record the answers in the release ticket.
 
 **1. Build and provenance**
 - [ ] `ci` green on the release commit (all 7 jobs) and the last `nightly-soak` green on it or on a later commit
-      without code changes (oracle O1–O30 PASS, no failed k6 checks).
+      without code changes (oracle O1–O32 PASS, no failed k6 checks).
 - [ ] Images by digest, never by tag: `ghcr.io/<repo>/mxtl-ledger`, `ghcr.io/<repo>/mxtl-migrations`,
       `ghcr.io/<repo>/mi` from the `images` job of that commit; cosign signatures verified
       (`cosign verify --certificate-identity-regexp '.*/xshan-coder-ai/mxip-int/.*' --certificate-oidc-issuer
@@ -97,8 +113,9 @@ Work through it for every release to an environment beyond the lab; record the a
 - [ ] Apply in order, nothing skipped or edited: V1 ledger core, V2 app sequence grants, V3 webhook delivery, V4 fee
       saga and reconciliation, V5 reversals and poll slot, V6 break workflow, V7 corrections and approvals, V8
       operator identity and lost windows, V9 DR lost-window register, V10 DR site and runbook, V11 partner decimal
-      profiles and outbox order, V12 CPR windows and webhook ops, V13 CPR window changes and probe.
-- [ ] `flyway info` shows V1–V13 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
+      profiles and outbox order, V12 CPR windows and webhook ops, V13 CPR window changes and probe, V14 dispatch
+      trigger index and gate waiting line.
+- [ ] `flyway info` shows V1–V14 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
 - [ ] V11 seeds partner decimal profiles from current behaviour: review them for every onboarded partner.
 
 **3. Secrets (Vault, synced by ESO into each namespace; never in images, Git or values)**
@@ -119,8 +136,8 @@ Work through it for every release to an environment beyond the lab; record the a
       bound, CPR drain margin (15 min), overrun grace (30 min), not-before minimum (60 s): production values, not the
       compose overrides.
 - [ ] `deploy/k8s/network-policies` applied unchanged (default deny); only the documented egress values opened.
-- [ ] Alert rules (`deploy/observability/alerts.yml`) loaded; `CprWindowOverrun` and `SettlementPullPoolBusy` routed
-      to the on-call page.
+- [ ] Alert rules (`deploy/observability/alerts.yml`) loaded; `CprWindowOverrun`, `SettlementPullPoolBusy`,
+      `DispatchGateLineStalled`, `DispatchDeadlineSweepStalled` and `ReceivedNotClaimed2m` routed to the on-call page.
 
 **5. Approvals still open (do not release past these without a decision)**
 - [ ] P-005: External Secrets Operator amends D-CH29-1 (secret delivery) — needs approval.
