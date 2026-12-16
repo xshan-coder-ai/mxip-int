@@ -1113,4 +1113,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci 49752501895, nightly 49753370426) |
 | M26 Operations tooling | mxops CLI + image, Helm Job/CronJob, mx-ops NetworkPolicy, kind proof 8081 open / 8080 blocked | **Done 2026-12-16** (ci 49772050225, nightly 49772079914) |
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
-| M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci M28_CI) |
+| M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
