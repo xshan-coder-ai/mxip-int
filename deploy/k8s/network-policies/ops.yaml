@@ -1,0 +1,27 @@
+# mx-ops (P-015, M26): operations tooling (the mxops CLI Jobs, apictl from CI runners). Default deny; egress only to
+# DNS, MXTL's operations listener (8081, ops GETs + four-eyes actions) and the APIM control plane (apictl). Never to
+# 8080 (MI's ledger calls) or the ledger database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: mx-ops }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: ops-egress, namespace: mx-ops }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { app: mxtl } }
+      ports: [ { protocol: TCP, port: 8081 } ]
+    - to:                                                      # apictl (APIOps from CI runners)
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-z3-core } }
+          podSelector: { matchLabels: { product: apim } }
+      ports: [ { protocol: TCP, port: 9443 } ]
+    - to: [ { namespaceSelector: {}, podSelector: { matchLabels: { k8s-app: kube-dns } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]

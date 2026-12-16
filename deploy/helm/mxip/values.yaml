@@ -15,6 +15,17 @@ dashboards:
   enabled: false
   label: grafana_dashboard          # the sidecar's label (kube-prometheus-stack default)
 
+# Operations tooling (P-015, M26): the mxops CLI as a Job and/or CronJob in the mx-ops namespace, which NetworkPolicy
+# admits to mxtl:8081 (operations listener) only. Install there:
+#   helm upgrade --install mxip-ops deploy/helm/mxip -n mx-ops --set opsTools.enabled=true --set opsTools.cronJob.enabled=true
+opsTools:
+  enabled: false
+  image: { repository: mxip/mx-ops, tag: "0.1.0", digest: "" }   # CI pushes and signs ghcr.io/<repo>/mx-ops
+  url: http://mxtl.mx-z3-core.svc:8081
+  tokensSecret: mx-ops-tokens     # keys read / operator / approver / approver2, refreshed by the operations IdP (<= 15 min)
+  job: { enabled: false, name: mx-ops-run, args: [get, /v1/dr/site], ttlSeconds: 3600 }
+  cronJob: { enabled: false, name: mx-ops-probe, schedule: "*/15 * * * *", args: [probe] }
+
 mxtl:
   enabled: false
   image: { repository: mxip/mxtl-ledger, tag: "0.1.0", digest: "" }   # CI sets the signed digest

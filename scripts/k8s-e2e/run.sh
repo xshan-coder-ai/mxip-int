@@ -16,7 +16,7 @@ HELM_APIM_REF="${HELM_APIM_REF:-gateway-4.7.0-5}"     # tags control-plane-/traf
 ACP_BASE="${ACP_BASE:-wso2/wso2am-acp:4.7.0}"
 PG_JAR_VERSION="${PG_JAR_VERSION:-42.7.8}"
 log() { printf '\n== %s  [%s]\n' "$*" "$(date +%T)"; }
-Z1=mx-z1-dmz; Z2=mx-z2-int; Z3=mx-z3-core; ZP=mx-partners
+Z1=mx-z1-dmz; Z2=mx-z2-int; Z3=mx-z3-core; ZP=mx-partners; ZO=mx-ops
 PF_PIDS=()
 cleanup() { for p in "${PF_PIDS[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -60,7 +60,7 @@ kload() {
     echo "imported $i"
   done
 }
-kload mxip/wso2am-acp:4.7.0-pg mxip/mxtl-ledger:dev mxip/mxtl-migrations:dev mxip/mi:dev mxip/webhook-signer:dev
+kload mxip/wso2am-acp:4.7.0-pg mxip/mxtl-ledger:dev mxip/mxtl-migrations:dev mxip/mi:dev mxip/webhook-signer:dev mxip/mx-ops:dev
 
 log "2. Namespaces, NetworkPolicies first (everything below starts under default-deny)"
 kubectl apply -f "$K8S/namespaces.yaml"
@@ -179,9 +179,16 @@ kubectl apply -f "$K8S/manifests/data.yaml" -f "$K8S/manifests/partners.yaml"
 kubectl -n $Z3 rollout status deploy/pg-ledger deploy/pg-apim deploy/rabbitmq --timeout=300s
 kubectl -n $ZP rollout status deploy/ngb-mock deploy/orbitpay-mock deploy/cpr-mock --timeout=180s
 
+# Operations IdP stand-in (P-015, M26): dev-only issuer key per run; MXTL holds only the public key.
+mkdir -p "$OUT/approvals"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUT/approvals/issuer.key.pem" 2>/dev/null
+openssl pkey -in "$OUT/approvals/issuer.key.pem" -pubout -out "$OUT/approvals/issuer.pub.pem"
+kubectl -n $Z3 create secret generic mx-approvals --from-file=issuer.pub.pem="$OUT/approvals/issuer.pub.pem" \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+
 log "4. mxip chart: MXTL + signer (Z3), MI (Z2)"
 helm upgrade --install mxip-core "$ROOT/deploy/helm/mxip" -n $Z3 -f "$K8S/values-mxip.kind.yaml" \
-  --set mxtl.enabled=true --set webhookSigner.enabled=true --wait --timeout 8m
+  --set mxtl.enabled=true --set webhookSigner.enabled=true --set mxtl.approvals.publicKeySecret=mx-approvals --wait --timeout 8m
 MI_UID=$(docker run --rm --entrypoint id mxip/mi:dev -u)   # the image's wso2carbon uid (runAsNonRoot needs it numeric)
 MI_GID=$(docker run --rm --entrypoint id mxip/mi:dev -g)
 docker run --rm --entrypoint sh mxip/mi:dev -c 'id; ls -ld "$WSO2_SERVER_HOME" "$WSO2_SERVER_HOME/conf"'
@@ -438,6 +445,37 @@ printf '%-62s HTTP %s (expect 401: TLS ok, no backend JWT)\n' "CTRL-4 gateway cl
 [[ "$R_GWCERT" == 401 ]] || NEG=1
 kubectl -n $Z1 delete pod probe-gw probe-edge probe-any --wait=false >/dev/null; kubectl -n $Z2 delete pod probe-ctrl --wait=false >/dev/null
 (( NEG == 0 )) || { echo "negative tests failed"; exit 1; }
+
+log "12b. mx-ops tooling (P-015, M26): reaches MXTL's operations listener 8081, never MI's 8080"
+# A read token from the IdP stand-in, delivered as a Secret file (never an argument); the chart's Job and CronJob.
+APPROVAL_DIR="$OUT/approvals" source "$ROOT/scripts/e2e/approval.sh"
+kubectl -n $ZO create secret generic mx-ops-tokens --from-literal=read="$(APPROVAL_DIR="$OUT/approvals" read_jwt ops.k8s 900)" \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+ops_release() {  # job-name args-json
+  helm upgrade --install mxip-ops "$ROOT/deploy/helm/mxip" -n $ZO -f "$K8S/values-mxip.kind.yaml" \
+    --set opsTools.enabled=true --set opsTools.image.tag=dev --set opsTools.cronJob.enabled=true \
+    --set opsTools.job.enabled=true --set opsTools.job.name="$1" --set-json "opsTools.job.args=$2" >/dev/null
+}
+ops_wait() {  # job condition(complete|failed)
+  kubectl -n $ZO wait --for=condition="$2" "job/$1" --timeout=180s >/dev/null \
+    || { { kubectl -n $ZO describe job "$1" | tail -20; kubectl -n $ZO logs "job/$1" --tail=20 || true; echo "mx-ops job $1 not $2"; } >&2; exit 1; }
+  kubectl -n $ZO logs "job/$1" 2>&1 | tail -3
+}
+OPS_FAIL=0
+ops_release mx-ops-read '["get","/v1/dr/site"]'
+OUT_READ=$(ops_wait mx-ops-read complete)
+printf '%-62s %s\n' "OPS-1 mx-ops Job: GET /v1/dr/site on 8081 (read token file)" "$(tr '\n' ' ' <<<"$OUT_READ" | head -c 160)"
+grep -q '"mode"' <<<"$OUT_READ" && grep -q 'HTTP 200' <<<"$OUT_READ" || OPS_FAIL=1
+kubectl -n $ZO create job mx-ops-probe-now --from=cronjob/mx-ops-probe >/dev/null
+OUT_PROBE=$(ops_wait mx-ops-probe-now complete)
+printf '%-62s %s (expect ops open, ledger blocked)\n' "OPS-2 mx-ops CronJob probe: mxtl:8081 vs mxtl:8080" "$OUT_PROBE"
+grep -q '"ops": "open"' <<<"$OUT_PROBE" && grep -q '"ledger": "blocked"' <<<"$OUT_PROBE" || OPS_FAIL=1
+ops_release mx-ops-outcome '["act","/v1/transactions/01ARZ3NDEKTSV4RRFFQ69G5FAV/outcome"]'
+OUT_MI=$(ops_wait mx-ops-outcome failed)
+printf '%-62s %s (expect HTTP 404)\n' "OPS-3 mx-ops Job: POST an outcome (MI path) via 8081" "$(tr '\n' ' ' <<<"$OUT_MI" | head -c 160)"
+grep -q 'HTTP 404' <<<"$OUT_MI" || OPS_FAIL=1
+helm -n $ZO uninstall mxip-ops >/dev/null
+(( OPS_FAIL == 0 )) || { echo "mx-ops cases failed"; exit 1; }
 
 log "13. k6 smoke through the edge (partner mTLS + bound token)"
 # kubectl port-forward exits when its pod connection drops (seen once after the negative tests): re-open it.

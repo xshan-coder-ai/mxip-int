@@ -111,6 +111,32 @@ every 10 s, `mxtl.metrics.dispatch-refresh-ms`). Rules are in `deploy/observabil
   unpublished outbox row / PENDING webhook, payments by state, undeliverable webhooks, open and overdue breaks, DR site
   mode, held DR register entries.
 
+## Operations CLI: mxops (M26)
+
+`tools/mx-ops` (image `ghcr.io/<repo>/mx-ops`, signed like the others) wraps the four-eyes API on MXTL's operations
+listener. It runs in the `mx-ops` namespace, whose NetworkPolicy (`deploy/k8s/network-policies/ops.yaml`) allows egress
+only to DNS, `mxtl:8081` and the APIM control plane (apictl).
+
+| Command | What it does |
+|---|---|
+| `mxops get /v1/recon/breaks?status=OPEN` | operations read; sends the read token |
+| `mxops act /v1/recon/breaks/42/acknowledge [body.json\|-]` | four-eyes action; sends the operator token and the approver token(s) that are set; body `{}` by default |
+| `mxops probe` | exit 0 only when `mxtl:8081` answers and `mxtl:8080` does not (NetworkPolicy self-check) |
+
+- **Tokens never go in arguments:** `MXOPS_READ_TOKEN`, `MXOPS_OPERATOR_TOKEN`, `MXOPS_APPROVER_TOKEN`,
+  `MXOPS_APPROVER2_TOKEN`, or the same names with `_FILE` (the chart mounts Secret `mx-ops-tokens`, keys `read`,
+  `operator`, `approver`, `approver2`). Any token-like argument, or a token pasted into a body, is refused (exit 2).
+  Each operator and approver token is single-use and bound to one action and target (P-009): mint them for the action at
+  hand; read tokens last at most 15 min.
+- **Output:** body on stdout, `HTTP <status>` on stderr; exit 0 on 2xx, 1 otherwise.
+- **Helm** (`opsTools`, in `mx-ops`): `helm upgrade --install mxip-ops deploy/helm/mxip -n mx-ops --set opsTools.enabled=true
+  --set opsTools.cronJob.enabled=true` (CronJob `mx-ops-probe`, every 15 min). One-shot:
+  `--set opsTools.job.enabled=true --set-json 'opsTools.job.args=["get","/v1/dr/site"]'`. The Secret is refreshed by the
+  operations IdP (or ESO from it); never put tokens in values.
+- **Lab:** `docker build -t mxip/mx-ops:dev tools/mx-ops`, then
+  `docker run --rm --network host -e MXOPS_URL=http://localhost:8081 -e MXOPS_READ_TOKEN mxip/mx-ops:dev get /v1/dr/site`
+  with `MXOPS_READ_TOKEN=$(source scripts/e2e/approval.sh; read_jwt)` exported first.
+
 ## Release checklist
 
 Work through it for every release to an environment beyond the lab; record the answers in the release ticket.
@@ -157,7 +183,8 @@ Work through it for every release to an environment beyond the lab; record the a
       bound, CPR drain margin (15 min), overrun grace (30 min), not-before minimum (60 s): production values, not the
       compose overrides.
 - [ ] `deploy/k8s/network-policies` applied unchanged (default deny); only the documented egress values opened;
-      operations tooling runs in `mx-ops` and reaches MXTL on 8081 only (P-015).
+      operations tooling runs in `mx-ops` (`ops.yaml`: egress DNS, `mxtl:8081`, APIM control plane only) and reaches
+      MXTL on 8081 only (P-015); the `mx-ops-probe` CronJob is installed and green.
 - [ ] Operator dashboards installed in `mx-observability` (`--set dashboards.enabled=true`) and the alerts' runbook
       links checked against them.
 - [ ] Alert rules (`deploy/observability/alerts.yml`) loaded; `CprWindowOverrun`, `SettlementPullPoolBusy`,

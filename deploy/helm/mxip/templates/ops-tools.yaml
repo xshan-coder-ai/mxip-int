@@ -1,0 +1,36 @@
+{{- if .Values.opsTools.enabled }}
+{{- $v := .Values.opsTools }}
+{{- if $v.job.enabled }}
+---
+# One-shot operations command (P-015, M26), e.g. args [get, /v1/recon/breaks] or [act, /v1/..., /path/body.json].
+apiVersion: batch/v1
+kind: Job
+metadata: { name: {{ $v.job.name }}, labels: { app: mx-ops } }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: {{ $v.job.ttlSeconds }}
+  template:
+    metadata: { labels: { app: mx-ops } }
+    spec:
+      {{- include "mxip.opsPod" (dict "root" . "args" $v.job.args) | nindent 6 }}
+{{- end }}
+{{- if $v.cronJob.enabled }}
+---
+# Scheduled operations command; default `probe`: the operations port open and the ledger's MI port closed from mx-ops.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: {{ $v.cronJob.name }}, labels: { app: mx-ops } }
+spec:
+  schedule: {{ $v.cronJob.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata: { labels: { app: mx-ops } }
+        spec:
+          {{- include "mxip.opsPod" (dict "root" . "args" $v.cronJob.args) | nindent 10 }}
+{{- end }}
+{{- end }}

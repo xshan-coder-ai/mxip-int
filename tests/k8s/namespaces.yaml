@@ -14,3 +14,8 @@ metadata: { name: mx-z3-core, labels: { mx.zone: z3 } }
 apiVersion: v1
 kind: Namespace
 metadata: { name: mx-partners, labels: { mx.zone: external } }
+---
+# Operations tooling (P-015, M26): reaches only MXTL's operations listener (deploy/k8s/network-policies/ops.yaml).
+apiVersion: v1
+kind: Namespace
+metadata: { name: mx-ops, labels: { mx.zone: ops } }

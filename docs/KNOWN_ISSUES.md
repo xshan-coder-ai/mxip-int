@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M25; M1 baseline below)
+## Verification status (updated 2026-12-16, M26; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,28 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M26 Operations tooling: mxops (2026-12-16)
+
+P-015 follow-up; D-011, D-015, D-016, D-021 unchanged; MXTL and MI unchanged.
+- **CLI** `tools/mx-ops/mxops.py` (stdlib Python, image `mx-ops`, non-root, read-only root): `get` (read token),
+  `act` (operator + approver tokens that are set), `probe` (8081 open and 8080 closed, else exit 3). Tokens only from
+  `MXOPS_*_TOKEN` or `MXOPS_*_TOKEN_FILE`; token-like arguments or bodies refused before anything is sent; tokens never
+  printed. 6 unit tests in CI (`tools/mx-ops/test_mxops.py`).
+- **Helm** `opsTools`: Job (one-shot args) and CronJob (default `probe`, every 15 min) in `mx-ops`, tokens from Secret
+  `mx-ops-tokens` as files; no service-account token mounted. CI renders both and fails if a token env var is set
+  directly.
+- **NetworkPolicy** `deploy/k8s/network-policies/ops.yaml` (new): `mx-ops` default deny; egress only DNS, `mxtl:8081`,
+  APIM control plane 9443 (apictl). With `mxtl-ingress` (M25), 8080 is now refused at both ends.
+- **k8s-e2e** step 12b (kind, policies enforced): MXTL gets the operations IdP's public key (dev-only key per run); the
+  chart's Job reads `GET /v1/dr/site` through 8081 with a read token from the Secret file (OPS-1); the CronJob's probe
+  finds 8081 open and 8080 blocked (OPS-2); a Job posting an outcome (an MI path) through 8081 gets 404 (OPS-3). The
+  existing control (MI-labelled pod → 8080 = 200) keeps the blocked result conclusive.
+- **Images job:** `mx-ops` built with SBOM and provenance, Trivy-scanned and cosign-signed with the others.
+
+### M26 limits
+- Token issuance is the operations IdP's job; the lab mints tokens with `scripts/e2e/approval.sh`. A CronJob doing
+  four-eyes actions is not intended (each action needs two people's fresh tokens); scheduled use is reads and the probe.
 
 ## M25 Operator view (P-015) (2026-12-16)
 
@@ -1028,3 +1050,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci 49735340987, nightly 49735351020) |
 | M24 Hardening | Flyway 12.11 migration image with V1–V14 check, Gaps list updated | **Done 2026-12-16** (ci 49745314811, nightly 49745326125) |
 | M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci 49752501895, nightly 49753370426) |
+| M26 Operations tooling | mxops CLI + image, Helm Job/CronJob, mx-ops NetworkPolicy, kind proof 8081 open / 8080 blocked | **Done 2026-12-16** (ci M26_CI, nightly M26_NIGHTLY) |
