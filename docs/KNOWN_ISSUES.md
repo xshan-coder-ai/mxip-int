@@ -68,6 +68,9 @@ P-015 option (b), Final; D-011, D-015, D-016, D-021 unchanged; MI's ledger calls
 - Dashboards show aggregates; details (which break, which payment) come from the token-checked GETs on 8081, no UI.
 - Grafana itself (users, SSO) is the observability stack's configuration, not this chart.
 - MI's paths on 8080 remain network-authenticated (unchanged design, CH-29); the ops listener does not change that.
+- Nightly 49753370426 showed the M23 pattern again: accept transaction p95 up to 60–70 ms (S2, spike) with iowait 4–6 %
+  and CPU idle; spike recovery 6.2 s. The new gauge refresh only reads (no WAL, no commit flush); per-hop data attribute it to
+  PostgreSQL commits on the runner disk, as in M23.
 
 ## M23 Accept-path latency under load (2026-12-16)
 
