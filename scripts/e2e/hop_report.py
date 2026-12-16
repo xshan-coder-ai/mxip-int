@@ -9,6 +9,8 @@
   cpu_busy_pct, cpu_iowait_pct, cpu_steal_pct   the runner as a whole (/proc/stat)
   top_containers      mean docker CPU % per container in the window (100 % = one core), the 5 busiest
   sampler_max_gap_ms  longest gap between samples (taken every 2 s): a frozen runner delays the sampler too
+  pg_checkpoints, pg_ckpt_buffers, pg_ckpt_write_ms   checkpoints completed, buffers they wrote and time spent writing
+  pg_wal_mb, pg_wal_fpi_pct    WAL written in the window and the share of WAL records that were full-page images
 p95s come from Prometheus bucket deltas (histogram_quantile's linear interpolation); a p95 in the last finite bucket's
 overflow is reported as that bound with "+" in *_note. The gateway's share is estimated by the caller (k6 p95 - MI p95).
 """
@@ -148,6 +150,14 @@ def hops(samples, t0, t1):
     if n:
         top = sorted(((k.replace("mxip-", "").replace("-1", ""), round(v / n)) for k, v in agg.items()), key=lambda x: -x[1])[:5]
         out["top_containers"] = " ".join(f"{k} {v}" for k, v in top)
+    p0, p1 = s0.get("pg") or {}, s1.get("pg") or {}
+    if p0 and p1:
+        dp = {k: p1.get(k, 0) - p0.get(k, 0) for k in p1}
+        out["pg_checkpoints"] = int(dp.get("ckpt_timed", 0) + dp.get("ckpt_requested", 0))
+        out["pg_ckpt_buffers"] = int(dp.get("ckpt_buffers", 0))
+        out["pg_ckpt_write_ms"] = int(dp.get("ckpt_write_ms", 0))
+        out["pg_wal_mb"] = round(dp.get("wal_bytes", 0) / 1048576, 1)
+        out["pg_wal_fpi_pct"] = round(100 * dp.get("wal_fpi", 0) / dp["wal_records"], 1) if dp.get("wal_records") else None
     d = [b - a for a, b in zip(s0["cpu"], s1["cpu"])]
     total = sum(d) or 1
     out["cpu_busy_pct"] = round(100 * (1 - (d[3] + d[4]) / total), 1)

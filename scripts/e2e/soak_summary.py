@@ -17,13 +17,13 @@ def hop_table(rows):
     if not any(h for _, _, h in rows):
         return []
     out = ["", "Accept latency by hop (p95 ms; APIM + MI = k6 - MXTL HTTP and gateway = k6 - MI are estimates; MI's histogram starts at 190 ms; tx = pool acquire + SQL + commit):", "",
-           "| Window | k6 | APIM + MI (est.) | Gateway (est.) | MI | MXTL HTTP | MXTL tx | Pool acquire | Pool pending max | GC ms | CPU busy % | iowait % | steal % | Busiest containers (CPU %) |",
-           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| Window | k6 | APIM + MI (est.) | Gateway (est.) | MI | MXTL HTTP | MXTL tx | Pool acquire | Pool pending max | GC ms | CPU busy % | iowait % | steal % | PG ckpt write ms | WAL MB | FPI % | Busiest containers (CPU %) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for label, k6, h in rows:
         h = h or {}
         out.append(f"| {label} | {k6} | {_v(h, 'apim_mi_est_p95_ms')} | {_v(h, 'gateway_est_p95_ms')} | {_v(h, 'mi_p95_ms')} | {_v(h, 'mxtl_http_p95_ms')} | "
                    f"{_v(h, 'mxtl_tx_p95_ms')} | {_v(h, 'pool_acquire_p95_ms')} | {_v(h, 'pool_pending_max')} | "
-                   f"{_v(h, 'gc_pause_ms')} | {_v(h, 'cpu_busy_pct')} | {_v(h, 'cpu_iowait_pct')} | {_v(h, 'cpu_steal_pct')} | {h.get('top_containers', '-')} |")
+                   f"{_v(h, 'gc_pause_ms')} | {_v(h, 'cpu_busy_pct')} | {_v(h, 'cpu_iowait_pct')} | {_v(h, 'cpu_steal_pct')} | {_v(h, 'pg_ckpt_write_ms')} | {_v(h, 'pg_wal_mb')} | {_v(h, 'pg_wal_fpi_pct')} | {h.get('top_containers', '-')} |")
     return out
 
 

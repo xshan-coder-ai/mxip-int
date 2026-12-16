@@ -83,6 +83,16 @@ class Knee(unittest.TestCase):
     def test_without_hops_keeps_the_old_rule(self):
         self.assertTrue(lr.attributed({"accept_p95_ms": 13}, [{"accept_p95_ms": 62}]))
 
+    def test_pg_checkpoint_and_wal_deltas(self):
+        a, b = sample(0, {"+Inf": 0}), sample(2000, {"+Inf": 1})
+        a["pg"] = {"ckpt_timed": 3, "ckpt_requested": 0, "ckpt_buffers": 100, "ckpt_write_ms": 50, "wal_records": 1000,
+                   "wal_fpi": 100, "wal_bytes": 0}
+        b["pg"] = {"ckpt_timed": 4, "ckpt_requested": 0, "ckpt_buffers": 900, "ckpt_write_ms": 4050, "wal_records": 2000,
+                   "wal_fpi": 400, "wal_bytes": 2 * 1048576}
+        out = h.hops([a, b], 0, 2000)
+        self.assertEqual((out["pg_checkpoints"], out["pg_ckpt_buffers"], out["pg_ckpt_write_ms"]), (1, 800, 4000))
+        self.assertEqual((out["pg_wal_mb"], out["pg_wal_fpi_pct"]), (2.0, 30.0))
+
     def test_sampler_gap(self):
         s = [sample(0, {"+Inf": 0}), sample(2000, {"+Inf": 1}), sample(9000, {"+Inf": 2})]
         self.assertEqual(h.hops(s, 0, 9000)["sampler_max_gap_ms"], 7000)
