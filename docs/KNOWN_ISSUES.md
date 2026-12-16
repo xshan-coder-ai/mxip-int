@@ -75,6 +75,8 @@ D-011, D-015, D-016, D-021 unchanged; instrumentation and report only (no accept
 - The disk contention behind the reproduced rise is not explained (no checkpoint, CPU idle); next occurrence will show
   in the per-window iowait, WAL and checkpoint columns. Production commit latency depends on the managed database's
   storage, not this runner.
+- `pg_ckpt_write_ms` is PostgreSQL's checkpoint write-phase time, which includes the pacing sleeps of a spread
+  checkpoint (one window showed 107 s): read it as "a checkpoint was writing", not as disk busy time.
 - Branch `m23-baseline` (experiment) left on the remote; delete when convenient.
 
 ## M22 Alerting for the dispatch path (2026-12-16)
@@ -983,4 +985,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M20 NGB dispatch concurrency | Gate on the MXTL claim (P-014), O32, soak L check | **Done 2026-12-15** (nightly-soak run 49579731109) |
 | M21 Lost-trigger recovery | Quick re-drive (payments, webhooks), gate waiting line, stale-claim window | **Done 2026-12-16** (ci 49616684678, nightly 49616764418) |
 | M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
-| M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci FINAL_CI, nightly FINAL_NIGHTLY) |
+| M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci 49735340987, nightly 49735351020) |
