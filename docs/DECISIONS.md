@@ -133,7 +133,7 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 
 
 
-### P-015 Operator view for v0.1: Grafana over MXTL metrics, actions through the four-eyes API — Proposed (awaiting approval; nothing implemented)
+### P-015 Operator view for v0.1: Grafana over MXTL metrics, actions through the four-eyes API — Final (option (b) approved 2026-12-16; implemented in M25)
 - **Gap:** every operations action (breaks, reversals, refund releases, saga resolves, CPR windows, webhook
   re-delivery, DR register and runbook) is API-only with operator + approver tokens (P-009). There is no view of what
   needs attention beyond alerts.
@@ -170,3 +170,11 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   - NetworkPolicy `mx-ops` → `mxtl:8080`, and the read token required on ops GETs (401 without it).
   - Runbook links from each alert to its dashboard panel.
   - D-011, D-015, D-016 and D-021 unchanged; MI's ledger calls unchanged.
+- **As built (M25), one change from the approved text:** the operations namespace reaches MXTL on a separate
+  **operations listener, port 8081**, not on 8080. On 8080, MI's ledger calls (accept, claim, outcome, saga steps,
+  webhooks, settlement ingest) are authenticated by the network alone, so admitting `mx-ops` there would let any pod in
+  that namespace post an NGB outcome. Port 8081 serves only the ops GETs (read token) and the four-eyes actions (their
+  own operator and approver tokens); everything else answers 404 there (`OpsAccess`). NetworkPolicy: `mx-ops` →
+  `mxtl:8081` only; 8080 stays MI + observability. The read token goes in `X-MX-Operator` (`use=read`, role
+  `ops-viewer`, ≤ 15 min, reusable, not recorded). It is required on the ops GETs on both ports; MI's reads (a payment's
+  status, the live quote, the file register lookup) need none.

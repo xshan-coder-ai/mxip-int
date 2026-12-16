@@ -243,10 +243,14 @@ class ApprovalIT {
         assertEquals("ops.v", verifier.verifyRead(t).subject());                  // reusable until it expires
         assertEquals(before, jdbc.sql("SELECT count(*) FROM mx_approval_use").query(Integer.class).single());
         assertEquals(401, status(() -> verifier.verifyRead(null)));
-        assertEquals(401, status(() -> verifier.verifyRead(read("ops.v", "ops-viewer", -1000, 300, "read"))));   // expired
-        assertEquals(401, status(() -> verifier.verifyRead(read("ops.v", "ops-viewer", 0, 3600, "read"))));      // over 15 min
-        assertEquals(401, status(() -> verifier.verifyRead(read("ops.v", "ops-viewer", 0, 300, "operator"))));   // not a read token
-        assertEquals(403, status(() -> verifier.verifyRead(read("ops.v", "ops-operator", 0, 300, "read"))));     // no viewer role
+        String expired = read("ops.v", "ops-viewer", -1000, 300, "read");
+        String tooLong = read("ops.v", "ops-viewer", 0, 3600, "read");
+        String operatorUse = read("ops.v", "ops-viewer", 0, 300, "operator");
+        String noRole = read("ops.v", "ops-operator", 0, 300, "read");
+        assertEquals(401, status(() -> verifier.verifyRead(expired)));
+        assertEquals(401, status(() -> verifier.verifyRead(tooLong)));          // over 15 min
+        assertEquals(401, status(() -> verifier.verifyRead(operatorUse)));      // not a read token
+        assertEquals(403, status(() -> verifier.verifyRead(noRole)));           // no viewer role
         String foreign = token(FOREIGN.getPrivate(), "ops.v", "ops-viewer", "", "", 0, 300, "rf1", "read");
         assertEquals(401, status(() -> verifier.verifyRead(foreign)));
         // and a read token never stands in for an operator or approver token

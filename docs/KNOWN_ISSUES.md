@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M23; M1 baseline below)
+## Verification status (updated 2026-12-16, M25; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,37 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M25 Operator view (P-015) (2026-12-16)
+
+P-015 option (b), Final; D-011, D-015, D-016, D-021 unchanged; MI's ledger calls unchanged.
+- **Ledger gauges in MXTL** (`LedgerOpsMetrics`, every 15 s, aggregates only): `mx_unknown_oldest_age_seconds`,
+  `mx_received_oldest_age_seconds`, `mx_outbox_unpublished_oldest_age_seconds`, `mx_webhook_undelivered_oldest_age_seconds`,
+  `mx_transactions_by_state{state}`, `mx_webhook_undeliverable` (was `_total` from the exporter; a count),
+  `mx_recon_breaks_open{status,break_type}`, `mx_recon_breaks_overdue{owner}`, `mx_dr_site_mode{mode}`,
+  `mx_dr_held_entries`. The SQL exporter config is deleted (it never ran, and PostgreSQL admits only MXTL).
+- **Alerts repointed:** the 7 ledger alerts use `max()` over replicas; `WebhookUndeliverable` fires when the count
+  rose in 15 min. promtool tests `tests/alerts/ledger-ops.test.yml` (lagging replica, breaks by label, rise then flat).
+- **Read token** (`ApprovalVerifier.verifyRead`): `use=read`, role `ops-viewer`, ≤ 15 min, reusable, not recorded,
+  never accepted as an operator or approver token. Required on the ops GETs (breaks, DR register and site, CPR windows,
+  sagas, settlement file list) on both ports; MI's reads (payment status, live quote, file register lookup) need none.
+- **Operations listener 8081** (`OpsPortConfig`, `OpsAccess`): serves the ops GETs and the four-eyes actions only;
+  MI's paths and actuator 404; paths matched on the container-normalised servlet path. NetworkPolicy `mx-ops` →
+  `mxtl:8081`; Helm container and Service port `ops`. **Deviation from the approved text** (`mx-ops` → 8080): see
+  P-015 "As built": 8080 carries MI's network-authenticated writes.
+- **Dashboards:** 4 generated JSON files in the chart (`scripts/gen_dashboards.py`, `--check` in CI), Prometheus
+  datasource variable only; Helm `dashboards.enabled` ConfigMap for Grafana's sidecar; compose Grafana provisions the
+  same files with Prometheus as its only datasource.
+- **Tests:** `ApprovalIT` read token (reusable, expired, over 15 min, operator use, no role, foreign key) and
+  `OpsAccess` by port and path; `LedgerOpsMetricsIT` (breaks by label, overdue by owner, DR mode and holds, label
+  sets removed when empty); e2e `ops-access-cases.sh` P1–P5 (read token, MI paths, listener 404s, gauges equal the
+  ledger, Grafana dashboards and datasource, every panel query valid in Prometheus); the case scripts' ops GETs carry
+  read tokens.
+
+### M25 limits
+- Dashboards show aggregates; details (which break, which payment) come from the token-checked GETs on 8081, no UI.
+- Grafana itself (users, SSO) is the observability stack's configuration, not this chart.
+- MI's paths on 8080 remain network-authenticated (unchanged design, CH-29); the ops listener does not change that.
 
 ## M23 Accept-path latency under load (2026-12-16)
 
@@ -950,15 +981,14 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 - `deploy/compose/mi/deployment.local.toml` mounts at `/home/wso2carbon/wso2mi-4.6.0/conf` (layout per the product's Docker distribution; confirm on the image).
 - Compose e2e uses a **local API variant** (no partner mTLS, scopes stripped). Real scopes, partner mTLS and cert-bound tokens are covered by `k8s-e2e` (M4).
 - Two WSO2 build inputs are taken from the MI image rather than a Maven repository (Synapse/Axis2 provided jars, the CAR plugin's axiom dependency). Replace with WSO2's subscription Nexus once available.
-- **No operator path to MXTL in Kubernetes** (found scoping P-015): `mxtl-ingress` admits only MI and `mx-observability`; operators cannot call the four-eyes APIs in a cluster yet. Fix proposed in P-015.
-- **SQL exporter not deployed** (found scoping P-015): 7 alerts (5 pages: `UnknownAgeP99Breach`, `ReceivedNotDispatched`, `OutboxBacklog`, `WebhookUndelivered`, `ReconBreakP1Overdue`; tickets `WebhookUndeliverable`, `ReconBreakEscalated`) read its gauges, but nothing runs it and PostgreSQL's NetworkPolicy would refuse it. P-015 proposes exposing those gauges from MXTL instead.
+- ~~No operator path to MXTL in Kubernetes; SQL exporter not deployed~~ resolved in M25 (P-015): operations listener 8081 for `mx-ops`; ledger gauges from MXTL, exporter retired.
 - The images job (build, Trivy, cosign) runs only on `main`; `deploy-dev` stays off until a self-hosted `mx-dev` runner exists and `DEV_DEPLOY_ENABLED=true`.
 
 ## Gaps (not implemented in v0.1)
 
 1. ~~Webhook delivery~~ done in M3; operator re-delivery and partner "not before" done in M13.
 2. ~~CPR permit-fee saga~~ done in M5; operating windows and paused clocks in M13; quote refusal, test-permit release and calendar changes in M14; quote cut-off and overrun alerting in M15; WS-Security signing in M16.
-3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; corrections and approver identity in M8; operator identity and lost settlement windows in M9; remaining: an operator UI (all operations are API-only today, with operator + approver tokens).
+3. ~~Settlement and reconciliation~~ done in M5; egress values and cadence in M6; break workflow (closure, write-off, letters) in M7; corrections and approver identity in M8; operator identity and lost settlement windows in M9; operator view in M25 (P-015: Grafana dashboards over ledger gauges, read-token ops GETs, operations listener); a dedicated operator UI is deferred past v0.1.
 4. ~~Reversals~~ done in M6 (REV records, four-eyes request/refusal) and M7 (NGB letter confirmation); remaining: real mechanism (Q-051).
 5. ~~APIM Kubernetes values (Pattern 3)~~ done in M4 (incl. gateway -> MI mTLS and the KM deploy step).
 6. ~~DR (D-CH33-1/2/3)~~ done: lost-window register, DR holds and NGB holidays in M10 (D-CH33-3, TBL-CH40-07); two-site failover drill with the MXTL runbook (hold on start, declare, epoch, FULL/FAST mode) in M11 (D-CH33-1/2). Lab limit: broker, MI, APIM and mocks are shared between sites.
@@ -994,3 +1024,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
 | M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci 49735340987, nightly 49735351020) |
 | M24 Hardening | Flyway 12.11 migration image with V1–V14 check, Gaps list updated | **Done 2026-12-16** (ci 49745314811, nightly 49745326125) |
+| M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci M25_CI, nightly M25_NIGHTLY) |
