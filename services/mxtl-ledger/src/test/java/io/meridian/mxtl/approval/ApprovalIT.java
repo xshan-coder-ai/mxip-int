@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.meridian.mxtl.recon.SettlementController;
 import io.meridian.mxtl.recon.SettlementIngest;
+import io.meridian.mxtl.web.OpsAccess;
+import jakarta.servlet.FilterChain;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -76,6 +81,7 @@ class ApprovalIT {
     @Autowired SettlementController settlement;
     @Autowired SettlementIngest ingest;
     @Autowired JdbcClient jdbc;
+    @Autowired OpsAccess opsAccess;
 
     private static KeyPair keyPair() {
         try {
@@ -222,5 +228,75 @@ class ApprovalIT {
         assertEquals(403, status(() -> verifier.verifyOperator(noRole, "break.propose", "62")));
         String other = op("ops.a", "break.propose", "63");
         assertEquals(401, status(() -> verifier.verifyOperator(other, "break.propose", "62")));
+    }
+
+    static String read(String sub, String role, long iatOffset, long life, String use) throws Exception {
+        return token(ISSUER.getPrivate(), sub, role, "", "", iatOffset, life, UUID.randomUUID().toString(), use);
+    }
+
+    /** P-015 (M25): read tokens for the operations GETs: ops-viewer, at most 15 min, reusable, nothing recorded. */
+    @Test
+    void readTokenIsReusableShortLivedAndViewerOnly() throws Exception {
+        String t = read("ops.v", "ops-viewer", 0, 600, "read");
+        int before = jdbc.sql("SELECT count(*) FROM mx_approval_use").query(Integer.class).single();
+        assertEquals("ops.v", verifier.verifyRead(t).subject());
+        assertEquals("ops.v", verifier.verifyRead(t).subject());                  // reusable until it expires
+        assertEquals(before, jdbc.sql("SELECT count(*) FROM mx_approval_use").query(Integer.class).single());
+        assertEquals(401, status(() -> verifier.verifyRead(null)));
+        assertEquals(401, status(() -> verifier.verifyRead(read("ops.v", "ops-viewer", -1000, 300, "read"))));   // expired
+        assertEquals(401, status(() -> verifier.verifyRead(read("ops.v", "ops-viewer", 0, 3600, "read"))));      // over 15 min
+        assertEquals(401, status(() -> verifier.verifyRead(read("ops.v", "ops-viewer", 0, 300, "operator"))));   // not a read token
+        assertEquals(403, status(() -> verifier.verifyRead(read("ops.v", "ops-operator", 0, 300, "read"))));     // no viewer role
+        String foreign = token(FOREIGN.getPrivate(), "ops.v", "ops-viewer", "", "", 0, 300, "rf1", "read");
+        assertEquals(401, status(() -> verifier.verifyRead(foreign)));
+        // and a read token never stands in for an operator or approver token
+        String r = read("ops.v", "ops-viewer", 0, 300, "read");
+        assertEquals(401, status(() -> verifier.verifyOperator(r, "break.acknowledge", "1")));
+    }
+
+    private int filter(String method, String path, int port, String token, AtomicBoolean passed) throws Exception {
+        MockHttpServletRequest req = new MockHttpServletRequest(method, path);
+        req.setServletPath(path);
+        req.setLocalPort(port);
+        if (token != null) req.addHeader("X-MX-Operator", token);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        passed.set(false);
+        FilterChain chain = (a, b) -> passed.set(true);
+        opsAccess.doFilter(req, res, chain);
+        return res.getStatus();
+    }
+
+    /** P-015 (M25): ops GETs need a read token on every port; the ops listener serves ops GETs and actions only. */
+    @Test
+    void opsAccessByPortAndPath() throws Exception {
+        AtomicBoolean passed = new AtomicBoolean();
+        String t = read("ops.v", "ops-viewer", 0, 600, "read");
+        assertEquals(401, filter("GET", "/v1/recon/breaks", 8080, null, passed));
+        assertEquals(false, passed.get());
+        filter("GET", "/v1/recon/breaks", 8080, t, passed);
+        assertEquals(true, passed.get());
+        filter("GET", "/v1/dr/site", 8081, t, passed);
+        assertEquals(true, passed.get());
+        assertEquals(403, filter("GET", "/v1/sagas/X", 8080, read("ops.v", "ops-operator", 0, 300, "read"), passed));
+        // MI's reads and writes on 8080: untouched, no token
+        filter("GET", "/v1/transactions/01ARZ3NDEKTSV4RRFFQ69G5FAV", 8080, null, passed);
+        assertEquals(true, passed.get());
+        filter("GET", "/v1/quotes/live", 8080, null, passed);
+        assertEquals(true, passed.get());
+        filter("POST", "/v1/transactions/01ARZ3NDEKTSV4RRFFQ69G5FAV/outcome", 8080, null, passed);
+        assertEquals(true, passed.get());
+        // the ops listener: MI's paths and actuator 404; four-eyes actions reach their controllers
+        for (String[] mp : new String[][] {{"POST", "/v1/accept"}, {"GET", "/v1/transactions/01ARZ3NDEKTSV4RRFFQ69G5FAV"},
+                {"POST", "/v1/transactions/01ARZ3NDEKTSV4RRFFQ69G5FAV/claim"}, {"POST", "/v1/saga-steps/1/outcome"},
+                {"POST", "/v1/webhooks/X/delivered"}, {"POST", "/v1/settlement-files"}, {"GET", "/actuator/prometheus"},
+                {"GET", "/v1/quotes/live"}}) {
+            assertEquals(404, filter(mp[0], mp[1], 8081, t, passed), mp[1]);
+            assertEquals(false, passed.get(), mp[1]);
+        }
+        for (String path : new String[] {"/v1/recon/breaks/7/acknowledge", "/v1/transactions/X/reversal-request",
+                "/v1/dr/site/declare", "/v1/cpr/windows", "/v1/webhooks/X/redeliver", "/v1/settlement-files/3/revalidate"}) {
+            filter("POST", path, 8081, null, passed);
+            assertEquals(true, passed.get(), path);
+        }
     }
 }

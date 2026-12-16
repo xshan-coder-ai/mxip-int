@@ -64,8 +64,10 @@ spec:
       containers:
         - name: mxtl
           image: {{ include "mxip.image" (dict "root" . "img" $v.image) }}
-          ports: [ { name: http, containerPort: 8080 } ]
+          # 8080: MI only (z3-core mxtl-ingress); 8081: operations listener, ops GETs + four-eyes actions (P-015)
+          ports: [ { name: http, containerPort: 8080 }, { name: ops, containerPort: 8081 } ]
           env:
+            - { name: MXTL_OPS_PORT, value: "8081" }
             - { name: MXTL_DB_URL, value: {{ $v.db.url | quote }} }
             - { name: MXTL_DB_POOL, value: {{ $v.db.pool | quote }} }
             - name: MXTL_DB_PASSWORD
@@ -144,7 +146,7 @@ kind: Service
 metadata: { name: mxtl, labels: { app: mxtl } }
 spec:
   selector: { app: mxtl }
-  ports: [ { name: http, port: 8080, targetPort: http } ]
+  ports: [ { name: http, port: 8080, targetPort: http }, { name: ops, port: 8081, targetPort: ops } ]
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

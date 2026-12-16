@@ -30,7 +30,7 @@ sql1() { "${DC[@]}" exec -T postgres psql -U mxtl_owner -d mxtl -At -c "$1"; }
 sql2() { "${DC[@]}" --profile dr exec -T postgres-dc2 psql -U mxtl_owner -d mxtl -At -c "$1"; }
 fail() { echo "CASE FAILED: $*" >&2; dump; exit 1; }
 dump() {
-  echo "dc2 site: $(curl -s "$MXTL/v1/dr/site" 2>/dev/null | head -c 400)"
+  echo "dc2 site: $(curl -s -H "$(RH)" "$MXTL/v1/dr/site" 2>/dev/null | head -c 400)"
   echo "dc2 rows: $(sql2 "SELECT string_agg(mx_txn_id || '=' || state || '/' || claim_version, ' ') FROM mx_transaction WHERE op_payment_ref LIKE 'DRD-%'" 2>/dev/null)"
   echo "runbook: $(sql2 "SELECT string_agg(step || ':' || operator || '/' || coalesce(approver,'-'), ' ' ORDER BY id) FROM mx_dr_runbook" 2>/dev/null)"
   echo "last response: $(head -c 600 /tmp/drd.body 2>/dev/null)"
@@ -107,7 +107,7 @@ docker network connect --alias postgres-dc2 "$NET" "$CID2"
 [[ "$(sql2 "SELECT pg_is_in_recovery()")" == f ]] || fail "DC2 still in recovery"
 "${DC[@]}" -f dr-site.yml up -d --no-deps mxtl
 until_eq "MXTL on DC2 ready" 180 "curl -s $MXTL/actuator/health/readiness | jq -r .status" UP
-[[ "$(curl -s "$MXTL/v1/dr/site" | jq -r .mode)" == DR_HOLD ]] || fail "site hold not on at start"
+[[ "$(curl -s -H "$(RH)" "$MXTL/v1/dr/site" | jq -r .mode)" == DR_HOLD ]] || fail "site hold not on at start"
 sleep 35                                                    # MI's DNS cache (JVM 30 s) forgets DC1's address
 until_eq "gateway reaches DC2" 90 "curl -sk -o /dev/null -w '%{http_code}' $GW/payments/v1/$PH -H 'Authorization: Bearer $TOKEN'" 200
 echo "  DC1 fenced; DC2 promoted; site hold on from start"
@@ -166,7 +166,7 @@ echo "  PL1, PL2 recreated, matched to NGB's waiting records, SETTLED; webhook s
 log "S6 resume dispatch"
 post 409 "resume another declaration" /v1/dr/site/resume '{"declaration_id":"DR-OTHER","operator":"ops.a","approver":"ops.b"}'
 post 200 "resume" /v1/dr/site/resume "$(jq -nc --arg d "$DEC" '{declaration_id:$d, operator:"ops.a", approver:"ops.b"}')"
-[[ "$(curl -s "$MXTL/v1/dr/site" | jq -r .mode)" == NORMAL ]] || fail "site still held"
+[[ "$(curl -s -H "$(RH)" "$MXTL/v1/dr/site" | jq -r .mode)" == NORMAL ]] || fail "site still held"
 until_eq "PN0 COMPLETED after re-drive" 120 "sql2 \"SELECT state FROM mx_transaction WHERE mx_txn_id = '$PN0'\"" COMPLETED
 read -r PN1 _ <<<"$(pay 52 "DRD-N1-$S")"
 until_eq "PN1 COMPLETED on DC2" 120 "sql2 \"SELECT state FROM mx_transaction WHERE mx_txn_id = '$PN1'\"" COMPLETED

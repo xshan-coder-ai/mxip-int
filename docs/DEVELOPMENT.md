@@ -91,7 +91,7 @@ every 10 s, `mxtl.metrics.dispatch-refresh-ms`). Rules are in `deploy/observabil
 | `LostTriggersRedriven` (ticket) | any `mx_redrive_quick_total{kind}` increase in 15 min | Was MXTL restarted or unreachable? MI claim / webhook-ack errors | Informational after a known restart; otherwise find why MI dropped triggers. |
 | `DispatchClaimsStale` (ticket) | `mx_dispatch_submitting_stale` > 0 for 3 min | MI ↔ NGB timeouts; MI → MXTL outcome calls | They go UNKNOWN at the 2 min deadline and inquiry resolves them; never re-submit by hand. |
 | `DispatchDeadlineSweepStalled` (page) | `mx_dispatch_submitting_oldest_age_seconds` over 240 s for 2 min | MXTL maintenance job (60 s, advisory lock 0x4D58_0002) running? DB locks | Restart the stuck replica; never move SUBMITTING rows by SQL. |
-| `ReceivedNotClaimed2m` (page) | `mx_dispatch_received_oldest_age_seconds` (not flagged, not DR-held) over 120 s for 1 min | Outbox backlog (`OutboxBacklog`), RabbitMQ `ngb-dispatch` consumers, MI claim errors, gate line | M21 recovers lost triggers in under a minute: a payment older than 2 min means relay, broker or MI is down. `ReceivedNotDispatched` (SQL exporter, 5 min) stays the backstop. |
+| `ReceivedNotClaimed2m` (page) | `mx_dispatch_received_oldest_age_seconds` (not flagged, not DR-held) over 120 s for 1 min | Outbox backlog (`OutboxBacklog`), RabbitMQ `ngb-dispatch` consumers, MI claim errors, gate line | M21 recovers lost triggers in under a minute: a payment older than 2 min means relay, broker or MI is down. `ReceivedNotDispatched` (all RECEIVED, 5 min) stays the backstop. |
 
 ## Release checklist
 

@@ -73,6 +73,12 @@ jobs:
           helm lint deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true
           helm template t deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true > /tmp/rendered.yaml
           helm template k deploy/helm/mxip -f tests/k8s/values-mxip.kind.yaml --set mxtl.enabled=true --set mi.enabled=true --set webhookSigner.enabled=true >> /tmp/rendered.yaml
+          # P-015 dashboards: current with the generator, every one in the ConfigMap, Prometheus queries only
+          python3 scripts/gen_dashboards.py --check
+          helm template o deploy/helm/mxip -n mx-observability --set dashboards.enabled=true > /tmp/dashboards.yaml
+          test "$(grep -c '^  mxip-.*\.json: ' /tmp/dashboards.yaml)" = 4
+          ! grep -h '"type": "' deploy/helm/mxip/dashboards/*.json | grep -E '"type": "(postgres|grafana-postgresql-datasource|mysql|loki)"'
+          cat /tmp/dashboards.yaml >> /tmp/rendered.yaml
       - name: kubeconform
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
@@ -80,7 +86,7 @@ jobs:
       - name: Prometheus alert rules (promtool check + unit tests)
         run: |
           docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest check rules deploy/observability/alerts.yml
-          docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest test rules tests/alerts/cpr-overrun.test.yml tests/alerts/dispatch-path.test.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest test rules tests/alerts/cpr-overrun.test.yml tests/alerts/dispatch-path.test.yml tests/alerts/ledger-ops.test.yml
 
   e2e:
     name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal, break, correction, lost-window, DR cases + oracle)
@@ -136,6 +142,8 @@ jobs:
         run: scripts/e2e/lost-window-cases.sh
       - name: DR lost-window register cases G1-G4 (Orbit Pay list, MATCHED/CANDIDATE/ESCALATED, four-eyes Present/Absent, holds)
         run: scripts/e2e/dr-cases.sh
+      - name: Operator access cases P1-P5 (read token on ops GETs, operations listener 8081, ledger gauges, Grafana dashboards)
+        run: scripts/e2e/ops-access-cases.sh
       - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows + holidays, O19 DR register, O20-O22, O23 profiles, O24 outbox)
         if: always() && steps.e2e.outcome != 'skipped'
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8

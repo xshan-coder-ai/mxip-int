@@ -1,0 +1,11 @@
+{{- if .Values.dashboards.enabled }}
+# Operator dashboards (P-015): Prometheus queries only, aggregates only (no payment-level data); actions stay on the
+# four-eyes API through the operations listener.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mxip-dashboards
+  labels: { app: mxip, {{ .Values.dashboards.label }}: "1" }
+data:
+{{ (.Files.Glob "dashboards/*.json").AsConfig | indent 2 }}
+{{- end }}

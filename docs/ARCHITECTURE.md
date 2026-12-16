@@ -259,7 +259,7 @@ Rollouts are `maxUnavailable: 0`; migrations are expand-only and run as a pre-up
 | Signal | Source | Key items |
 |---|---|---|
 | Traces | MXTL (Micrometer → OTLP), MI (`[opentelemetry]`), gateway | Correlation ID from the edge through MI and MXTL |
-| Metrics | Actuator/Prometheus, MI metric handler, RabbitMQ, SQL exporter | `mx_unknown_oldest_age_seconds` (NFR p99 < 15 min), RECEIVED age, outbox lag, parked messages, ledger 5xx |
+| Metrics | Actuator/Prometheus (incl. ledger gauges, P-015), MI metric handler, RabbitMQ | `mx_unknown_oldest_age_seconds` (NFR p99 < 15 min), RECEIVED age, outbox lag, parked messages, ledger 5xx |
 | Logs | ECS JSON (MXTL), MI logs | Event names, `mx_txn_id`, `correlation_id`; never bodies |
 
 Alert rules: `deploy/observability/alerts.yml`.
@@ -274,7 +274,7 @@ services/mxtl-ledger/       Java 21 / Spring Boot ledger: domain, SQL, outbox re
 deploy/compose/             local stack (APIM, MI, MXTL, PostgreSQL, RabbitMQ, NGB mock, OTel)
 deploy/helm/mxip/           Kubernetes workloads per zone, ExternalSecrets, PDB, HPA, migration Job
 deploy/k8s/network-policies zone default-deny + allowed crossings
-deploy/observability/       collector, Prometheus, alerts, SQL exporter queries
+deploy/observability/       collector, Prometheus, alerts (dashboards: deploy/helm/mxip/dashboards)
 mocks/ngb/                  WireMock NGB: success, business fault, post-then-timeout (Case B)
 tests/                      architecture lint, k6 smoke with idempotency invariants
 ```

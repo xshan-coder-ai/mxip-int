@@ -1,20 +1,20 @@
-# Payment-invariant and SLO alerts (CH-50). Ledger gauges come from the SQL exporter queries in
-# deploy/observability/sql-exporter.yaml (mx_* metrics).
+# Payment-invariant and SLO alerts (CH-50). Ledger gauges come from MXTL itself (LedgerOpsMetrics, P-015/M25; the SQL
+# exporter is retired). Every MXTL replica reads the same rows, hence max().
 groups:
   - name: mxip-payments
     rules:
       - alert: UnknownAgeP99Breach
-        expr: mx_unknown_oldest_age_seconds > 900
+        expr: max(mx_unknown_oldest_age_seconds) > 900
         for: 2m
         labels: { severity: page }
         annotations: { summary: "UNKNOWN payment older than 15 min (NFR p99 < 15 min)" }
       - alert: ReceivedNotDispatched
-        expr: mx_received_oldest_age_seconds > 300
+        expr: max(mx_received_oldest_age_seconds) > 300
         for: 5m
         labels: { severity: page }
         annotations: { summary: "Accepted payments not dispatched: broker, relay or MI consumers" }
       - alert: OutboxBacklog
-        expr: mx_outbox_unpublished_oldest_age_seconds > 60
+        expr: max(mx_outbox_unpublished_oldest_age_seconds) > 60
         for: 2m
         labels: { severity: page }
         annotations: { summary: "Outbox relay stalled (F30-02)" }
@@ -28,12 +28,12 @@ groups:
         labels: { severity: page }
         annotations: { summary: "MXTL 5xx above 1%" }
       - alert: WebhookUndelivered
-        expr: mx_webhook_undelivered_oldest_age_seconds > 4200      # cap 12 x TTL 5 min + 10 min margin
+        expr: max(mx_webhook_undelivered_oldest_age_seconds) > 4200      # cap 12 x TTL 5 min + 10 min margin
         for: 5m
         labels: { severity: page }
         annotations: { summary: "Webhook PENDING beyond the retry budget (lost error publish?)" }
       - alert: WebhookUndeliverable
-        expr: increase(mx_webhook_undeliverable_total[15m]) > 0
+        expr: max(mx_webhook_undeliverable) > max(mx_webhook_undeliverable offset 15m)   # count rose in 15 min
         labels: { severity: ticket }
         annotations: { summary: "Webhook recorded undeliverable; partner relies on GET until re-delivery" }
   - name: mxip-settlement
@@ -52,11 +52,11 @@ groups:
         labels: { severity: ticket }
         annotations: { summary: "Settlement pull failing for 3+ runs (700101 transport, 700109 breaker open; CH-50 RC-01)" }
       - alert: ReconBreakP1Overdue
-        expr: mx_recon_breaks_overdue{owner="reconciliation-p1"} > 0
+        expr: max(mx_recon_breaks_overdue{owner="reconciliation-p1"}) > 0
         labels: { severity: page }
         annotations: { summary: "P1 settlement break past due (CH-40 TBL-CH40-06; CH-50 RC-03)" }
       - alert: ReconBreakEscalated
-        expr: mx_recon_breaks_open{status="ESCALATED"} > 0
+        expr: max(sum by (instance) (mx_recon_breaks_open{status="ESCALATED"})) > 0
         labels: { severity: ticket }
         annotations: { summary: "Settlement break escalated past its due time (FIG-CH40-02)" }
   - name: mxip-cpr

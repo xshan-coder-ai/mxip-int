@@ -35,6 +35,8 @@ public class ApprovalVerifier {
     public static final String HEADER = "X-MX-Approval";
     public static final String OPERATOR_HEADER = "X-MX-Operator";
     public static final String OPERATOR = "ops-operator";
+    /** P-015 (M25): role of a read token ({@code use=read}) for the operations GETs. */
+    public static final String VIEWER = "ops-viewer";
     public static final String HEADER_2 = "X-MX-Approval-2";
     public static final String OPS = "ops-approver";
     public static final String FINANCE = "finance-approver";
@@ -94,6 +96,39 @@ public class ApprovalVerifier {
         if (!OPERATOR_ACTIONS.contains(action)) throw new IllegalArgumentException("unknown operator action " + action);
         if (token == null || token.isBlank()) throw new ApprovalException(401, "operator-required", "operator token missing");
         return check(token, "operator", OPERATOR, action, target, null);
+    }
+
+    /**
+     * Verifies a read token for the operations GETs (P-015, M25): {@code use=read}, role {@code ops-viewer}, issuer,
+     * audience, signature and lifetime (at most max-lifetime, 15 min) as for every token; not bound to an action or a
+     * target and reusable until it expires, so nothing is recorded. Throws {@link ApprovalException}.
+     */
+    public Approval verifyRead(String token) {
+        if (token == null || token.isBlank()) throw new ApprovalException(401, "read-token-required", "read token missing");
+        Map<String, Object> c = claims(token.trim());
+        String sub = lifetimeChecked(c);
+        if (!"read".equals(c.get("use"))) throw invalid("token is not a read token");
+        List<String> roles = c.get("roles") instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
+        if (!roles.contains(VIEWER)) throw new ApprovalException(403, "approval-role", "token lacks role " + VIEWER);
+        return new Approval(sub, str(c, "jti"), roles);
+    }
+
+    /** Issuer, audience, sub/jti and lifetime checks shared by every token kind; returns the subject. */
+    private String lifetimeChecked(Map<String, Object> c) {
+        long now = clock.instant().getEpochSecond();
+        long skew = seconds(props.clockSkew(), 60);
+        long maxLife = seconds(props.maxLifetime(), 900);
+        String sub = str(c, "sub");
+        String jti = str(c, "jti");
+        Long iat = num(c, "iat");
+        Long exp = num(c, "exp");
+        if (!props.issuer().equals(c.get("iss"))) throw invalid("issuer");
+        if (!audienceMatches(c.get("aud"))) throw invalid("audience");
+        if (sub == null || sub.isBlank() || jti == null || jti.isBlank() || jti.length() > 128) throw invalid("sub/jti");
+        if (iat == null || exp == null || exp <= iat || exp - iat > maxLife) throw invalid("lifetime");
+        if (iat > now + skew) throw invalid("issued in the future");
+        if (exp + skew < now) throw invalid("expired");
+        return sub;
     }
 
     private Approval check(String token, String use, String role, String action, String target, String operator) {

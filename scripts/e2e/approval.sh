@@ -22,6 +22,12 @@ approval_jwt() {
 # operator_jwt sub action target: the operator's own token (M9; use=operator, role ops-operator)
 operator_jwt() { approval_jwt "$1" ops-operator "$2" "$3" 300 "$APPROVAL_DIR/issuer.key.pem" 0 "" operator; }
 
+# read_jwt [sub] [exp_offset_s=600] [role=ops-viewer] [use=read]: a read token for the operations GETs (P-015, M25):
+# reusable until it expires, not bound to an action or a target.
+read_jwt() { approval_jwt "${1:-ops.viewer}" "${3:-ops-viewer}" "" "" "${2:-600}" "$APPROVAL_DIR/issuer.key.pem" 0 "" "${4:-read}"; }
+# RH: the header line for a read token (curl -H "$(RH)")
+RH() { printf 'X-MX-Operator: %s' "$(read_jwt)"; }
+
 # approval_args path json: sets APPROVAL_ARGS (curl -H ...) for an approval endpoint, minting a token whose subject
 # is the body's "approver" (and "approver2"); other paths, or no approver in the body, get no header.
 approval_args() {

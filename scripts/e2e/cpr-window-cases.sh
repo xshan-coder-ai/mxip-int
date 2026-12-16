@@ -51,7 +51,7 @@ pay() {  # amount ref purpose quote_id -> mx_txn_id
   [[ "$(tail -1 <<<"$r")" == 202 ]] || fail "accept for $2 returned $(tail -1 <<<"$r"): $(head -1 <<<"$r")"
   head -1 <<<"$r" | jq -r .mx_txn_id
 }
-saga_state() { curl -s "$MXTL/v1/sagas/$1" | jq -r .state; }
+saga_state() { curl -s -H "$(RH)" "$MXTL/v1/sagas/$1" | jq -r .state; }
 cpr_calls() { curl -s "$CPR/__admin/calls" | jq --arg o "$1" --arg s "$2" '[.calls[] | select(.op == $o and .business_ref == $s)] | length'; }
 quote_calls() { curl -s "$CPR/__admin/calls" | jq --arg p "$1" '[.calls[] | select(.op == "QuoteFee" and .permit_id == $p)] | length'; }
 journal() { sql "SELECT count(*) FROM mx_saga_journal WHERE saga_id = '$SAGA' AND entry_type = '$1'"; }
@@ -89,7 +89,7 @@ echo "  503 cpr-window, Retry-After ${RA} s, no QuoteFee, nothing recorded"
 
 log "K3 fee payment inside the window: step HELD, clock paused, CPR not called"
 ID=$(pay "$AMT" "FEE-$P" PERMIT_FEE "$QID")
-t=0; until SAGA=$(curl -s "$MXTL/v1/sagas/by-payment/$ID" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
+t=0; until SAGA=$(curl -s -H "$(RH)" "$MXTL/v1/sagas/by-payment/$ID" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
   t=$((t+2)); (( t > 30 )) && fail "no saga for $ID"; sleep 2; done
 t=0; until [[ "$(saga_state "$SAGA")" == PAID ]]; do t=$((t+2)); (( t > 60 )) && fail "saga not PAID ($(saga_state "$SAGA"))"; sleep 2; done
 t=0; until [[ "$(journal CLOCK_PAUSED)" == 1 ]]; do t=$((t+2)); (( t > 20 )) && fail "clock not paused"; sleep 2; done
@@ -159,7 +159,7 @@ four_eyes 201 "window" /v1/cpr/windows "$OVW"
 OID=$(jq -r .window_id /tmp/cw.body)
 sleep 4
 ID=$(pay "$RAMT" "FEE-$R" PERMIT_FEE "$RQID")
-t=0; until SAGA=$(curl -s "$MXTL/v1/sagas/by-payment/$ID" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
+t=0; until SAGA=$(curl -s -H "$(RH)" "$MXTL/v1/sagas/by-payment/$ID" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
   t=$((t+2)); (( t > 30 )) && fail "no saga for $ID"; sleep 2; done
 t=0; until [[ "$(step)" == HELD:CPR_WINDOW && "$(journal CLOCK_PAUSED)" == 1 ]]; do
   t=$((t+2)); (( t > 60 )) && fail "step not HELD / clock not paused: $(step)"; sleep 2; done

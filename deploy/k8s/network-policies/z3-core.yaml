@@ -19,6 +19,11 @@ spec:
           podSelector: { matchLabels: { app: mi } }
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-observability } }
       ports: [ { protocol: TCP, port: 8080 } ]
+    # P-015: operations tooling reaches only the operations listener (ops GETs with a read token, four-eyes actions);
+    # MI's ledger calls on 8080 stay MI-only.
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mx-ops } }
+      ports: [ { protocol: TCP, port: 8081 } ]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

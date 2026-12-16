@@ -8,6 +8,13 @@ global:
   externalSecrets: true
   otlpEndpoint: http://otel-collector.mx-observability.svc:4318   # base URL; /v1/traces and /v1/metrics are appended
 
+# Operator dashboards (P-015): a ConfigMap of the JSON in dashboards/, labelled for Grafana's dashboard sidecar.
+# Install once in the observability namespace:
+#   helm upgrade --install mxip-obs deploy/helm/mxip -n mx-observability --set dashboards.enabled=true
+dashboards:
+  enabled: false
+  label: grafana_dashboard          # the sidecar's label (kube-prometheus-stack default)
+
 mxtl:
   enabled: false
   image: { repository: mxip/mxtl-ledger, tag: "0.1.0", digest: "" }   # CI sets the signed digest

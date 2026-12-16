@@ -27,9 +27,9 @@ log() { printf '\n== %s\n' "$*"; }
 sql() { (cd "$COMPOSE_DIR" && docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -c "$1"); }
 fail() { echo "CASE FAILED: $*" >&2; dump; exit 1; }
 dump() {
-  [[ -n "${SAGA:-}" ]] && { echo "saga: $(curl -s "$MXTL/v1/sagas/$SAGA")"; echo "journal: $(sql "SELECT string_agg(entry_type || ':' || coalesce(to_state,'-'), ',' ORDER BY id) FROM mx_saga_journal WHERE saga_id = '$SAGA'")"; } || true
+  [[ -n "${SAGA:-}" ]] && { echo "saga: $(curl -s -H "$(RH)" "$MXTL/v1/sagas/$SAGA")"; echo "journal: $(sql "SELECT string_agg(entry_type || ':' || coalesce(to_state,'-'), ',' ORDER BY id) FROM mx_saga_journal WHERE saga_id = '$SAGA'")"; } || true
   echo "cpr calls: $(curl -s "$CPR/__admin/calls" | jq -c '[.calls[] | {op, permit_id, business_ref}]' | tail -c 1500)"
-  echo "settlement files: $(curl -s "$MXTL/v1/settlement-files" | head -c 1500)"
+  echo "settlement files: $(curl -s -H "$(RH)" "$MXTL/v1/settlement-files" | head -c 1500)"
   echo "rejections: $(sql "SELECT string_agg(left(evidence::text, 300), ' | ') FROM mx_journal WHERE to_state = 'REJECTED' AND recorded_at > now() - interval '3 minutes'")"
   echo "--- mi (last 5 min, fee/settlement lines)"
   (cd "$COMPOSE_DIR" && docker compose logs --no-color --since 5m mi) | grep -v 'has been deployed\|Initializing' \
@@ -52,8 +52,8 @@ pay() {  # amount ref purpose [quote_id] -> mx_txn_id
   [[ "$(tail -1 <<<"$r")" == 202 ]] || fail "accept for $2 returned $(tail -1 <<<"$r"): $(head -1 <<<"$r")"
   head -1 <<<"$r" | jq -r .mx_txn_id
 }
-saga_of() { curl -s "$MXTL/v1/sagas/by-payment/$1" | jq -r .saga_id; }
-saga_state() { curl -s "$MXTL/v1/sagas/$1" | jq -r .state; }
+saga_of() { curl -s -H "$(RH)" "$MXTL/v1/sagas/by-payment/$1" | jq -r .saga_id; }
+saga_state() { curl -s -H "$(RH)" "$MXTL/v1/sagas/$1" | jq -r .state; }
 wait_saga() {  # saga state timeout
   local t=0; until [[ "$(saga_state "$1")" == "$2" ]]; do
     t=$((t+3)); (( t > $3 )) && fail "saga $1 not $2 within $3 s (is $(saga_state "$1"))"; sleep 3; done; echo "  saga $2 after ${t}s"
@@ -117,7 +117,7 @@ case_f2() {
   quote "PMT-$RUN-SLOW"; [[ "$QS" == 409 ]] || fail "quote while the fee is in progress returned $QS (S9: 409)"
   echo "  second quote while in progress -> 409"
   wait_saga "$SAGA" CPR_UNKNOWN 120
-  [[ "$(curl -s "$MXTL/v1/sagas/$SAGA" | jq -r .refund_txn_id)" == null ]] || fail "refund exists on an unknown"
+  [[ "$(curl -s -H "$(RH)" "$MXTL/v1/sagas/$SAGA" | jq -r .refund_txn_id)" == null ]] || fail "refund exists on an unknown"
   S=$(op POST "/v1/sagas/$SAGA/refund-release" '{"operator":"ops.a","approver":"ops.b"}')
   [[ "$S" == 409 ]] || fail "refund release on CPR_UNKNOWN returned $S: $(cat /tmp/op.body)"
   echo "  refund release refused ($S $(jq -r .type /tmp/op.body 2>/dev/null))"

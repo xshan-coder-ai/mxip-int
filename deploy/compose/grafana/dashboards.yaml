@@ -1,0 +1,9 @@
+# LOCAL DEV ONLY. The same JSON files Helm ships in the mxip-dashboards ConfigMap.
+apiVersion: 1
+providers:
+  - name: mxip
+    folder: MXIP
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options: { path: /var/lib/grafana/dashboards/mxip }

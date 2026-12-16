@@ -1,0 +1,97 @@
+# promtool test rules (M25): ledger alerts now read MXTL's own gauges (P-015), aggregated over replicas with max().
+rule_files: [ ../../deploy/observability/alerts.yml ]
+evaluation_interval: 1m
+tests:
+  - name: ages and backlogs over two replicas
+    interval: 1m
+    input_series:
+      # both replicas read the same rows; one replica lagging by a refresh must not change the result
+      - series: 'mx_unknown_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 600 960x5 0'
+      - series: 'mx_unknown_oldest_age_seconds{job="mxtl", instance="mxtl-1:8080"}'
+        values: '0 590 950x5 0'
+      - series: 'mx_received_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 400x10'
+      - series: 'mx_outbox_unpublished_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 30 90 90 90 0'
+      - series: 'mx_webhook_undelivered_oldest_age_seconds{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 4300x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UnknownAgeP99Breach
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: UnknownAgeP99Breach
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "UNKNOWN payment older than 15 min (NFR p99 < 15 min)" }
+      - eval_time: 5m
+        alertname: ReceivedNotDispatched
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ReceivedNotDispatched
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "Accepted payments not dispatched: broker, relay or MI consumers" }
+      - eval_time: 4m
+        alertname: OutboxBacklog
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "Outbox relay stalled (F30-02)" }
+      - eval_time: 5m
+        alertname: OutboxBacklog
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: WebhookUndelivered
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "Webhook PENDING beyond the retry budget (lost error publish?)" }
+
+  - name: undeliverable count rising, then flat
+    interval: 1m
+    input_series:
+      - series: 'mx_webhook_undeliverable{job="mxtl", instance="mxtl-0:8080"}'
+        values: '2x20 3x40'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: WebhookUndeliverable
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: WebhookUndeliverable
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "Webhook recorded undeliverable; partner relies on GET until re-delivery" }
+      - eval_time: 40m
+        alertname: WebhookUndeliverable
+        exp_alerts: []
+
+  - name: breaks
+    interval: 1m
+    input_series:
+      - series: 'mx_recon_breaks_overdue{job="mxtl", instance="mxtl-0:8080", owner="reconciliation-p1"}'
+        values: '0 0 1 1'
+      - series: 'mx_recon_breaks_overdue{job="mxtl", instance="mxtl-0:8080", owner="reconciliation"}'
+        values: '3 3 3 3'
+      - series: 'mx_recon_breaks_open{job="mxtl", instance="mxtl-0:8080", status="ESCALATED", break_type="UNMATCHED"}'
+        values: '0 1 1 1'
+      - series: 'mx_recon_breaks_open{job="mxtl", instance="mxtl-0:8080", status="ESCALATED", break_type="FIELD_MISMATCH"}'
+        values: '0 0 1 1'
+      - series: 'mx_recon_breaks_open{job="mxtl", instance="mxtl-0:8080", status="NEW", break_type="UNMATCHED"}'
+        values: '5 5 5 5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ReconBreakP1Overdue
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ReconBreakP1Overdue
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "P1 settlement break past due (CH-40 TBL-CH40-06; CH-50 RC-03)" }
+      - eval_time: 0m
+        alertname: ReconBreakEscalated
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ReconBreakEscalated
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "Settlement break escalated past its due time (FIG-CH40-02)" }

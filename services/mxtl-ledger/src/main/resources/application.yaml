@@ -31,6 +31,8 @@ server:
   shutdown: graceful
 
 mxtl:
+  ops:
+    port: ${MXTL_OPS_PORT:8081}   # P-015: operations listener (ops GETs + four-eyes actions only); 0 = off
   accept:
     lock-timeout: 2s          # must stay below MI's ledger endpoint timeout (3 s, CH-25) -> 409 in-flight
     statement-timeout: 2500ms

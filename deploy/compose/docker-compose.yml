@@ -103,7 +103,7 @@ services:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\r\n\r\n' >&3 && grep -q '\"UP\"' <&3"]
       interval: 10s
       retries: 30
-    ports: ["8080:8080"]
+    ports: ["8080:8080", "8081:8081"]   # 8081: operations listener (P-015)
 
   # Stateful NGB mock (mocks/ngb/ngb_mock.py): postings per e2e_id, truthful GetTransferStatus,
   # WireMock-compatible request journal on /__admin/requests for the oracle.
@@ -217,6 +217,11 @@ services:
 
   grafana:
     image: grafana/grafana:latest
+    # P-015: Prometheus is the only datasource; the operator dashboards are the Helm chart's own files.
+    volumes:
+      - ./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/mxip.yaml:ro
+      - ./grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/mxip.yaml:ro
+      - ../helm/mxip/dashboards:/var/lib/grafana/dashboards/mxip:ro
     ports: ["3000:3000"]
 
 volumes:

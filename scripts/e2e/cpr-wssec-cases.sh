@@ -7,6 +7,7 @@
 #   S3 a fee through MI: quote and RegisterFeePaid signed and accepted -> REGISTERED
 #   S4 CPR holds a different key for MX ("unregistered key"): RegisterFeePaid -> security fault -> CPR_UNKNOWN, never a
 #      refund, one call; restored afterwards
+source "$(dirname "${BASH_SOURCE[0]}")/approval.sh"   # read tokens for the ops GETs (P-015)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 COMPOSE_DIR="$ROOT/deploy/compose"
@@ -33,7 +34,7 @@ calls_for() {  # op ref|permit -> json list of {status, signature, signature_val
   curl -s "$CPR/__admin/calls" | jq -c --arg o "$1" --arg r "$2" \
     '[.calls[] | select(.op == $o and (.business_ref == $r or .permit_id == $r) and (.lab_direct | not)) | {status, signature, signature_valid}]'
 }
-saga_state() { curl -s "$MXTL/v1/sagas/$1" | jq -r .state; }
+saga_state() { curl -s -H "$(RH)" "$MXTL/v1/sagas/$1" | jq -r .state; }
 pay() {  # amount ref quote_id -> mx_txn_id
   local body r
   body=$(jq -nc --arg a "$1" --arg r "$2" --arg q "$3" \
@@ -49,7 +50,7 @@ fee() {  # permit -> sets QID AMT ID SAGA
   QID=$(jq -r .quote_id /tmp/ws.body); AMT=$(jq -r .amount /tmp/ws.body)
 }
 saga_for() {
-  local t=0; until SAGA=$(curl -s "$MXTL/v1/sagas/by-payment/$1" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
+  local t=0; until SAGA=$(curl -s -H "$(RH)" "$MXTL/v1/sagas/by-payment/$1" | jq -r .saga_id) && [[ "$SAGA" =~ ^[0-9A-Z]{26}$ ]]; do
     t=$((t+2)); (( t > 30 )) && fail "no saga for $1"; sleep 2; done
 }
 
@@ -94,7 +95,7 @@ curl -sf -X POST "$CPR/__admin/trust" -d '{"mode":"registered"}' >/dev/null
 [[ "$(calls_for RegisterFeePaid "$SAGA")" == '[{"status":500,"signature":"untrusted","signature_valid":true}]' ]] || fail "RegisterFeePaid: $(calls_for RegisterFeePaid "$SAGA")"
 sleep 10
 [[ "$(saga_state "$SAGA")" == CPR_UNKNOWN ]] || fail "saga moved on its own: $(saga_state "$SAGA")"
-[[ "$(curl -s "$MXTL/v1/sagas/$SAGA" | jq -r '.refund_txn_id // "none"')" == none ]] || fail "refund created"
+[[ "$(curl -s -H "$(RH)" "$MXTL/v1/sagas/$SAGA" | jq -r '.refund_txn_id // "none"')" == none ]] || fail "refund created"
 [[ "$(sql "SELECT count(*) FROM mx_saga_journal WHERE saga_id = '$SAGA' AND to_state IN ('COMPENSATING','REFUNDED')")" == 0 ]] || fail "compensation started"
 [[ "$(calls_for RegisterFeePaid "$SAGA" | jq length)" == 1 ]] || fail "RegisterFeePaid retried without evidence"
 echo "  one RegisterFeePaid (signed with MX's key, untrusted by CPR) -> CPR_UNKNOWN; no refund, no retry"
