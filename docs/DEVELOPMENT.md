@@ -168,6 +168,9 @@ Work through it for every release to an environment beyond the lab; record the a
 - [ ] V11 seeds partner decimal profiles from current behaviour: review them for every onboarded partner.
 
 **3. Secrets (Vault, synced by ESO into each namespace; never in images, Git or values)**
+- [ ] P-005 conditions: etcd encryption at rest enabled for Secrets (`EncryptionConfiguration`, KMS or aescbc/secretbox)
+      in every cluster; RBAC: only ESO's service account and the consuming workloads read Secrets in `mx-z1-dmz`,
+      `mx-z2-int`, `mx-z3-core`, `mx-ops` (no human `get`/`list`); evidence attached to the release ticket.
 - [ ] `mxip/mxtl/app` (db_password, rabbit_password) and `mxip/mxtl/owner` (db_owner_password, migrations only).
 - [ ] `mxip/webhook-keys` (WEBHOOK_KEYS_<PARTNER>, newest first) for every partner with webhooks.
 - [ ] `mxip/mi` (rabbit_password, keystore_password, truststore_password, coord_db_password).
@@ -192,10 +195,8 @@ Work through it for every release to an environment beyond the lab; record the a
 - [ ] Alert rules (`deploy/observability/alerts.yml`) loaded; `CprWindowOverrun`, `SettlementPullPoolBusy`,
       `DispatchGateLineStalled`, `DispatchDeadlineSweepStalled` and `ReceivedNotClaimed2m` routed to the on-call page.
 
-**5. Approvals still open (do not release past these without a decision)**
-- [ ] P-005: External Secrets Operator amends D-CH29-1 (secret delivery) — needs approval.
-- [ ] P-013: CPR WS-Security signed by the JDK XML Signature extension instead of Rampart `enableSec` — needs
-      confirmation.
+**5. Decisions and open questions**
+- Platform decisions P-005 (with its conditions, §3), P-007, P-013, P-014 and P-015 are Final (2026-12-16); none open.
 - [ ] Open partner/agency questions that gate features: Q-051 reversal mechanism, Q-058 SFTP and private link,
       Q-065/Q-066 CPR (test permit, windows, inquiry), Q-001 File connector update level.
 

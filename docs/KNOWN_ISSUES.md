@@ -1036,6 +1036,10 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ## Open items
 
+- **Decisions closed 2026-12-16:** operations listener 8081 confirmed (P-015); P-005 approved with conditions (etcd
+  encryption, Secrets RBAC; release checklist §3); P-007 approved; P-013 confirmed; P-014 accepted. All platform
+  decisions are Final. Questions to NGB (Q-041, Q-050, Q-051, Q-058) and CPR (Q-065, Q-066) sent as drafts 2026-12-16.
+
 - ~~Flyway image behind Boot's Flyway~~ aligned in M24: migration image and compose use `flyway/flyway:12.11-alpine` (= Boot 4.2's 12.11); compose e2e asserts V1–V14 applied, none failed, Flyway 12.x.
 - `deploy/compose/mi/deployment.local.toml` mounts at `/home/wso2carbon/wso2mi-4.6.0/conf` (layout per the product's Docker distribution; confirm on the image).
 - Compose e2e uses a **local API variant** (no partner mTLS, scopes stripped). Real scopes, partner mTLS and cert-bound tokens are covered by `k8s-e2e` (M4).

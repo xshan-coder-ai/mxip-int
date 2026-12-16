@@ -44,17 +44,19 @@ Idempotency and fencing depend on exact locking (`ON CONFLICT DO NOTHING` waits,
 ### P-004 Stored responses written by a deterministic JSON writer — Final
 Replays must be byte-identical for 24 h across deployments; a library's serialiser settings must not change stored bytes.
 
-### P-005 Secrets via External Secrets Operator — Proposed (**changes the D-CH29-1 mechanism**)
+### P-005 Secrets via External Secrets Operator — Final (approved 2026-12-16 with conditions; **changes the D-CH29-1 mechanism**)
 - **Handbook:** MI reads flow secrets from HashiCorp through the Vault Java driver.
 - **Here:** Vault stays the source; ESO syncs to Kubernetes Secrets, injected as env vars (`$SYSTEM:` / `$env{}`), the same for MI, MXTL and the migration Job.
 - **Why:** one mechanism for every workload, no Vault driver in the MI image, rotation by ESO refresh plus a rolling restart.
 - **Cost:** secrets exist as Kubernetes Secrets (etcd encryption and RBAC required); rotation needs a restart.
-- **Needs approval** because it amends a handbook decision.
+- **Approved 2026-12-16 on two conditions** (release checklist §3): etcd encryption at rest is enabled for Secrets in every
+  cluster, and RBAC lets only ESO's service account and the consuming workloads read the synced Secrets (no human
+  `get`/`list` on Secrets in the zone namespaces).
 
 ### P-006 MI replicas fixed, MXTL autoscaled — Final
 MI consumer count × prefetch is the concurrency limit toward NGB (oracle O6), so MI does not autoscale. MXTL is stateless and scales on CPU.
 
-### P-007 Dispatch deadline in MXTL — Proposed
+### P-007 Dispatch deadline in MXTL — Final (approved 2026-12-16)
 A SUBMITTING payment with no outcome after 2 min moves to UNKNOWN with evidence `NO_OUTCOME_BEFORE_DEADLINE`. Closes the gap where MI crashes, or its outcome report fails, after claiming.
 
 ### P-008 APIOps with apictl; workloads with Helm; images signed — Final
@@ -92,7 +94,7 @@ Precision is per partner and currency in `mx_partner_currency_profile`, configur
 start; clients without a profile keep the currency default, and existing clients were migrated to explicit rows with
 the precision they already had, so no partner's behaviour changed on upgrade.
 
-### P-013 CPR WS-Security signed by a tested JDK XML Signature extension, not Rampart `enableSec` — Proposed (M16; **implementation of CH-41 §5.1**)
+### P-013 CPR WS-Security signed by a tested JDK XML Signature extension, not Rampart `enableSec` (M16; **implementation of CH-41 §5.1**) — Final (confirmed 2026-12-16)
 - **Handbook:** MI signs Body and Timestamp after transformation with `enableSec` and a policy key (CH-41 §5.1, U-100).
 - **Here:** the same wire format (WS-Security 1.0 X.509 token profile: BinarySecurityToken, Timestamp, RSA-SHA256,
   exclusive C14N, SHA-256 over Timestamp and Body) produced by `io.meridian.mi.wssec.WsSecuritySignMediator`, driven
@@ -103,10 +105,11 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   tamper, fail closed) and verified end to end against an independent verifier (the CPR mock, lxml + cryptography).
 - **Cost:** a class mediator (the architecture lint now allow-lists exactly this one); WS-Security options beyond
   signing (encryption, SAML) would need Rampart or more code.
-- **Needs confirmation** because CH-41 names `enableSec`; switching back changes only `CprSignSeq`.
+- **Confirmed 2026-12-16.** Switching back to `enableSec` would change only `CprSignSeq`. Verify the signature format
+  against CPR's test endpoint once CPR provides one (Q-065/Q-066).
 
 
-### P-014 Bound NGB dispatch concurrency with a gate on the MXTL claim (extends D-021) — Adopted (M20, finding F47)
+### P-014 Bound NGB dispatch concurrency with a gate on the MXTL claim (extends D-021) — Final (M20, finding F47; reviewed and accepted 2026-12-16)
 - **Problem:** CH-32 §6 requires 2 × C + R ≤ L, assuming C consumers bound the SubmitTransfer calls. MI dispatches with
   non-blocking calls and acks on hand-off (F1), so in-flight calls follow arrival rate × NGB latency: 14 in the M19
   spike with C = 1.
@@ -170,7 +173,7 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   - NetworkPolicy `mx-ops` → `mxtl:8080`, and the read token required on ops GETs (401 without it).
   - Runbook links from each alert to its dashboard panel.
   - D-011, D-015, D-016 and D-021 unchanged; MI's ledger calls unchanged.
-- **As built (M25), one change from the approved text:** the operations namespace reaches MXTL on a separate
+- **As built (M25), one change from the approved text (confirmed 2026-12-16):** the operations namespace reaches MXTL on a separate
   **operations listener, port 8081**, not on 8080. On 8080, MI's ledger calls (accept, claim, outcome, saga steps,
   webhooks, settlement ingest) are authenticated by the network alone, so admitting `mx-ops` there would let any pod in
   that namespace post an NGB outcome. Port 8081 serves only the ops GETs (read token) and the four-eyes actions (their
