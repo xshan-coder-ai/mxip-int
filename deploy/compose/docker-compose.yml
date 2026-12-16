@@ -9,6 +9,11 @@ x-otel: &otel
 services:
   postgres:
     image: postgres:18-alpine
+    # M23: OLTP checkpoint settings (stock: 5 min / 1 GB / no WAL compression). A checkpoint flushing the dirty pages of
+    # an earlier phase competed with accept commits on the runner disk (accept transaction p95 5 -> 25 ms, iowait up);
+    # rarer, wider-spread checkpoints and compressed full-page images cut that I/O. Same values recommended for the
+    # managed database (docs/DEVELOPMENT.md release checklist).
+    command: ["postgres", "-c", "checkpoint_timeout=15min", "-c", "max_wal_size=2GB", "-c", "wal_compression=lz4"]
     environment:
       POSTGRES_DB: mxtl
       POSTGRES_USER: mxtl_owner
