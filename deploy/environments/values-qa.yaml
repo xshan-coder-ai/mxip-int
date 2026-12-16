@@ -6,8 +6,8 @@ global:
   externalSecrets: true
 
 mxtl:
-  image: { repository: mxip-int/mxtl-ledger, digest: "sha256:<candidate digest: mxtl-ledger>" }
-  migrationsImage: { repository: mxip-int/mxtl-migrations, digest: "sha256:<candidate digest: mxtl-migrations>" }
+  image: { repository: mxip-int/mxtl-ledger, digest: "sha256:REPLACE-WITH-CANDIDATE-DIGEST-mxtl-ledger" }
+  migrationsImage: { repository: mxip-int/mxtl-migrations, digest: "sha256:REPLACE-WITH-CANDIDATE-DIGEST-mxtl-migrations" }
   replicas: 3
   hpa: { enabled: true, minReplicas: 3, maxReplicas: 4, cpu: 65 }
   db: { url: "jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full", pool: 20 }
@@ -18,11 +18,11 @@ mxtl:
   webhookDefaultTarget: ""
 
 webhookSigner:
-  image: { repository: mxip-int/webhook-signer, digest: "sha256:<candidate digest: webhook-signer>" }
+  image: { repository: mxip-int/webhook-signer, digest: "sha256:REPLACE-WITH-CANDIDATE-DIGEST-webhook-signer" }
   replicas: 2
 
 mi:
-  image: { repository: mxip-int/mi, digest: "sha256:<candidate digest: mi>" }
+  image: { repository: mxip-int/mi, digest: "sha256:REPLACE-WITH-CANDIDATE-DIGEST-mi" }
   replicas: 2
   ngbCoreBankUrl: https://<ngb-test-host>/CoreBank/TransferService
   ngbCoreBankInquiryUrl: https://<ngb-test-host>/CoreBank/TransferService
@@ -35,4 +35,4 @@ mi:
     cpr: { enabled: true, cidrs: [ "198.51.100.0/28" ], port: 8443 }       # <CPR test CIDR>
 
 opsTools:
-  image: { repository: mxip-int/mx-ops, digest: "sha256:<candidate digest: mx-ops>" }
+  image: { repository: mxip-int/mx-ops, digest: "sha256:REPLACE-WITH-CANDIDATE-DIGEST-mx-ops" }

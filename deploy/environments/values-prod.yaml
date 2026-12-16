@@ -6,8 +6,8 @@ global:
   externalSecrets: true
 
 mxtl:
-  image: { repository: mxip-int/mxtl-ledger, digest: "sha256:<digest signed off in QA: mxtl-ledger>" }
-  migrationsImage: { repository: mxip-int/mxtl-migrations, digest: "sha256:<digest signed off in QA: mxtl-migrations>" }
+  image: { repository: mxip-int/mxtl-ledger, digest: "sha256:REPLACE-WITH-QA-SIGNED-DIGEST-mxtl-ledger" }
+  migrationsImage: { repository: mxip-int/mxtl-migrations, digest: "sha256:REPLACE-WITH-QA-SIGNED-DIGEST-mxtl-migrations" }
   replicas: 3
   hpa: { enabled: true, minReplicas: 3, maxReplicas: 8, cpu: 65 }
   db: { url: "jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full", pool: 20 }
@@ -18,11 +18,11 @@ mxtl:
   webhookDefaultTarget: ""                                    # never set in production
 
 webhookSigner:
-  image: { repository: mxip-int/webhook-signer, digest: "sha256:<digest signed off in QA: webhook-signer>" }
+  image: { repository: mxip-int/webhook-signer, digest: "sha256:REPLACE-WITH-QA-SIGNED-DIGEST-webhook-signer" }
   replicas: 2
 
 mi:
-  image: { repository: mxip-int/mi, digest: "sha256:<digest signed off in QA: mi>" }
+  image: { repository: mxip-int/mi, digest: "sha256:REPLACE-WITH-QA-SIGNED-DIGEST-mi" }
   replicas: 2                                                 # change only together with the NGB limit
   ngbCoreBankUrl: https://<ngb-production-host>/CoreBank/TransferService
   ngbCoreBankInquiryUrl: https://<ngb-production-host>/CoreBank/TransferService
@@ -35,4 +35,4 @@ mi:
     cpr: { enabled: true, cidrs: [ "203.0.113.16/28" ], port: 8443 }       # <agency tunnel CIDR (CH-46)>
 
 opsTools:
-  image: { repository: mxip-int/mx-ops, digest: "sha256:<digest signed off in QA: mx-ops>" }
+  image: { repository: mxip-int/mx-ops, digest: "sha256:REPLACE-WITH-QA-SIGNED-DIGEST-mx-ops" }
