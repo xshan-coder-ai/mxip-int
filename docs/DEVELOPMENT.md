@@ -139,6 +139,30 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
   `docker run --rm --network host -e MXOPS_URL=http://localhost:8081 -e MXOPS_READ_TOKEN mxip/mx-ops:dev get /v1/dr/site`
   with `MXOPS_READ_TOKEN=$(source scripts/e2e/approval.sh; read_jwt)` exported first.
 
+## Environments and the dev deploy (M28)
+
+- **Values per environment:** `deploy/environments/values-dev.yaml`, `values-qa.yaml`, `values-prod.yaml` (examples,
+  no secrets; `<placeholders>` filled in the environment repository). CI renders all three for every component and
+  fails if one breaks or holds a password or private key. Images come from GHCR (`ghcr.io/xshan-coder-ai/mxip-int/...`)
+  by digest; `mxtl.migrationsImage` names the Flyway image; `mxtl.approvals.externalSecret.path` makes the chart create
+  the approvals key Secret from Vault.
+- **`deploy-dev` job** (self-hosted runner `mx-dev`, GitHub environment `dev`, enabled by `DEV_DEPLOY_ENABLED=true`):
+  installs `mxip-core` (ledger, webhook signer), `mxip-int` (MI) and `mxip-ops` with `values-dev.yaml` and the digests
+  the `images` job just built and signed, imports the API, mints a fresh partner token and runs the k6 smoke over
+  partner mTLS. It needs:
+
+| Kind | Name | Holds |
+|---|---|---|
+| Secret | `APIM_DEV_USER`, `APIM_DEV_PASSWORD` | apictl login to the Dev control plane |
+| Secret | `DEV_PARTNER_CLIENT_ID`, `DEV_PARTNER_CLIENT_SECRET` | the Dev test partner app's client credentials |
+| Secret | `DEV_PARTNER_CERT`, `DEV_PARTNER_KEY` | the test partner's client certificate and key (PEM) |
+| Variable | `DEV_API_URL` | e.g. `https://api.dev.mx.example/payments/v1` |
+| Variable | `DEV_TOKEN_URL` | e.g. `https://api.dev.mx.example/oauth2/token` (through the edge) |
+
+- **Partner token:** `scripts/ci/partner-token.sh` (client credentials through the edge with the partner's
+  certificate; the secret goes to curl on stdin, the token is masked and passed to k6 through the environment). The
+  k8s-e2e mints its smoke token with the same script.
+
 ## Release checklist
 
 Work through it for every release to an environment beyond the lab; record the answers in the release ticket.
@@ -147,11 +171,13 @@ Work through it for every release to an environment beyond the lab; record the a
 - [ ] `ci` green on the release commit (all 7 jobs) and the last `nightly-soak` green on it or on a later commit
       without code changes (oracle O1–O32 PASS, no failed k6 checks).
 - [ ] Images by digest, never by tag: `ghcr.io/<repo>/mxtl-ledger`, `ghcr.io/<repo>/mxtl-migrations`,
-      `ghcr.io/<repo>/mi` from the `images` job of that commit; cosign signatures verified
+      `ghcr.io/<repo>/mi`, `ghcr.io/<repo>/mx-ops` from the `images` job of that commit, set in
+      `deploy/environments/values-<env>.yaml`; cosign signatures verified
       (`cosign verify --certificate-identity-regexp '.*/xshan-coder-ai/mxip-int/.*' --certificate-oidc-issuer
       https://token.actions.githubusercontent.com <image>@<digest>`); SBOM and provenance attached; Trivy shows no
       fixable HIGH/CRITICAL.
-- [ ] The webhook-signer image built and scanned the same way (compose builds it; pin its digest in the values).
+- [ ] The webhook-signer image (`ghcr.io/<repo>/webhook-signer`, built, scanned and signed by the `images` job) pinned
+      by digest in the values.
 - [ ] Chart `deploy/helm/mxip` version and appVersion bumped (now 0.1.0 / 0.1.0); `helm lint` and the rendered
       manifests pass kubeconform; image digests set in the environment's values file, not on the command line.
 - [ ] WSO2 images pinned to the subscription update level agreed for the release (MI 4.6.0, APIM 4.7.0; U27+ for

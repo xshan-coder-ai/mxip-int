@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M27; M1 baseline below)
+## Verification status (updated 2026-12-16, M28; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,29 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M28 Environment values and the dev deploy (2026-12-16)
+
+Closes the setup gaps the setup handbook found; D-011, D-015, D-016, D-021 unchanged; no service code changed.
+- **`deploy/environments/values-{dev,qa,prod}.yaml`** (examples, no secrets): GHCR registry and repositories, images by
+  digest (QA/prod placeholders), partner endpoints, egress CIDR placeholders, approvals ExternalSecret. CI
+  (`deploy-lint`) renders each with ledger + signer, MI and mx-ops, checks the approvals ExternalSecret and the GHCR
+  migrations image are there, and fails on a password or private key in the file.
+- **Chart:** `mxtl.approvals.externalSecret.path` (optional) renders an ExternalSecret creating
+  `approvals.publicKeySecret` (key `issuer.pub.pem`) from Vault; `mxtl.migrationsImage` makes the Flyway image's
+  repository, tag and digest configurable (it was fixed to `mxip/mxtl-migrations` with the ledger's tag, so it could
+  not come from GHCR or be pinned by digest).
+- **`deploy-dev`:** uses `values-dev.yaml` and the digests output by the `images` job (ledger, migrations, MI, signer,
+  mx-ops), installs `mxip-ops` too, mints a fresh partner token (`scripts/ci/partner-token.sh`) instead of the static
+  `DEV_PARTNER_TOKEN`, and runs the k6 smoke with the partner's client certificate. The k8s-e2e mints its smoke token
+  with the same script, so CI exercises it against a real APIM.
+- **Images job:** now also builds, scans (Trivy) and signs `webhook-signer`, which no job published before.
+
+### M28 limits
+- `deploy-dev` has not run yet: it still needs the `mx-dev` runner and the Dev secrets and variables listed in
+  `docs/DEVELOPMENT.md`.
+- The QA and production files carry placeholders (`<...>`, documentation CIDRs 192.0.2.0/24, 198.51.100.0/24,
+  203.0.113.0/24) until NGB and CPR answer Q-041, Q-050 and Q-058.
 
 ## M27 Outbox order stress (2026-12-16)
 
@@ -1090,3 +1113,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci 49752501895, nightly 49753370426) |
 | M26 Operations tooling | mxops CLI + image, Helm Job/CronJob, mx-ops NetworkPolicy, kind proof 8081 open / 8080 blocked | **Done 2026-12-16** (ci 49772050225, nightly 49772079914) |
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
+| M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci M28_CI) |
