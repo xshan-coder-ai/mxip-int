@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M22; M1 baseline below)
+## Verification status (updated 2026-12-16, M23; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,40 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M23 Accept-path latency under load (2026-12-16)
+
+D-011, D-015, D-016, D-021 unchanged; instrumentation and report only (no accept or dispatch behaviour change).
+- **Question:** M22 nightly 49712516837 showed accept p95 13 → 62/45/206 ms at ramp steps S3–S5 and spike recovery
+  9.3 s (M21 2.7 s).
+- **Repeat runs:** of 8 green nightlies (M19–M23 instrumented), the rise appeared in 2 (1dd4028: S2/S3 40/64 ms then
+  15 ms again; 5062ba1), never monotonic with load. Two instrumented repeats (49717836782, 49717846901) and the
+  final nightly (FINAL_NIGHTLY) stayed flat at 15–20 ms with no knee; spike recovery 2.6–3.6 s. Recovery depends on the
+  dispatch backlog at the gate (L = 8, lognormal NGB latency), which varies run to run.
+- **Breakdown by hop** (instrumented runs, p95): MXTL POST /v1/accept 5–7 ms (spike 9), of which the accept
+  transaction (pool acquire + SQL + commit, the PostgreSQL hop) 5–7 ms (spike 8); pool acquire about 1 ms, pending
+  0 in every window (pool of 20 never waits); MXTL GC 13–36 ms per 45 s window; runner 17–47 % busy, iowait < 1 %,
+  steal 0. APIM + MI (k6 − MXTL) 10–15 ms, flat. MI's own histogram starts at 190 ms, so MI cannot be separated
+  from APIM (MI p95 reported as "<190"); APIM, MI and RabbitMQ are the busiest containers but none near a core.
+- **Conclusion:** no MX bottleneck up to 19/s (spike 32/s). The accept path has no advisory lock (only the quote's saga
+  row lock for fee payments), the pool never queues, and the outbox insert is part of a 5 ms transaction. The
+  occasional rise is a runner stall outside MX's hops.
+- **Fixed (smallest real cause):** the knee rule turned those stalls into a "knee" (M22 S3, 1dd4028 S2). With hop
+  data, a latency knee now needs the rise in MX's own hops (MXTL p95 above twice S1's, pool waits) or a saturated
+  runner (CPU busy ≥ 85 %) in every later step; otherwise the report shows `latency_rise` (not attributed, runner)
+  and no knee. Completion-rate knees are unchanged.
+- **Instrumentation:** MXTL SLO histograms for `http.server.requests` and `hikaricp.connections.acquire`, new timer
+  `mx_accept_tx_seconds`; MI metric handler + `-DenablePrometheusApi=true` in compose (Helm already had the handler
+  but not the flag, so production's `mi:9201/metric-service/metrics` scrape served nothing: flag added);
+  `scripts/e2e/hop_sampler.py` (MXTL, MI, /proc/stat, `docker stats` every 2 s during ramp and spike) and
+  `hop_report.py` (bucket-delta p95 per step/phase, GC, pool, CPU, busiest containers, sampler gap); per-hop table
+  in the soak summary and log; `test_hop_report.py` (9 tests) in CI.
+
+### M23 limits
+- MI's latency buckets (first bound 190 ms) are not configurable through any documented setting; APIM and MI are
+  reported together as an estimate (k6 p95 − MXTL p95; p95s do not subtract exactly).
+- A future stall is attributed only by its absence from MX's hops; the sampler gap and per-container CPU help, but
+  the runner's neighbours are invisible.
 
 ## M22 Alerting for the dispatch path (2026-12-16)
 
@@ -944,3 +978,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M20 NGB dispatch concurrency | Gate on the MXTL claim (P-014), O32, soak L check | **Done 2026-12-15** (nightly-soak run 49579731109) |
 | M21 Lost-trigger recovery | Quick re-drive (payments, webhooks), gate waiting line, stale-claim window | **Done 2026-12-16** (ci 49616684678, nightly 49616764418) |
 | M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
+| M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU) in the soak; runner stalls no longer called a knee | **Done 2026-12-16** (ci FINAL_CI, nightly FINAL_NIGHTLY) |

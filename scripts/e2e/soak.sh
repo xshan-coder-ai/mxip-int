@@ -121,7 +121,8 @@ latency_json() {  # NGB_LATENCY spec -> mock JSON
     *) fail "NGB_LATENCY '$1': none | fixed:MS | uniform:MIN:MAX | lognormal:MEDIAN:SIGMA" ;;
   esac
 }
-metric() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" '$1 == m || index($1, m "{") == 1 {print int($2); exit}'; }
+# reads the whole scrape: an early awk exit makes curl fail with SIGPIPE under pipefail (M23: larger histograms)
+metric() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" '!f && ($1 == m || index($1, m "{") == 1) {v = int($2); f = 1} END {if (f) print v}'; }
 load_phase() {  # mode prefix extra-k6-env... -> sets LOAD_JSON
   local mode="$1" prefix="$2"; shift 2
   token

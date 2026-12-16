@@ -57,7 +57,8 @@ quote_calls() { curl -s "$CPR/__admin/calls" | jq --arg p "$1" '[.calls[] | sele
 journal() { sql "SELECT count(*) FROM mx_saga_journal WHERE saga_id = '$SAGA' AND entry_type = '$1'"; }
 step() { sql "SELECT status || ':' || coalesce(held_reason,'-') FROM mx_saga_step WHERE saga_id = '$SAGA' ORDER BY step_id DESC LIMIT 1"; }
 iso() { date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ; }
-metric() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" '$1 == m || index($1, m "{") == 1 {print int($2); exit}'; }
+# reads the whole scrape: an early awk exit makes curl fail with SIGPIPE under pipefail (M23: larger histograms)
+metric() { curl -s "$MXTL/actuator/prometheus" | awk -v m="$1" '!f && ($1 == m || index($1, m "{") == 1) {v = int($2); f = 1} END {if (f) print v}'; }
 
 P="PMT-$RUN-WIN"
 QS=$(curl -sk -o /tmp/cw.body -w '%{http_code}' "$GW/permits/v1/$P/fee" -H "Authorization: Bearer $TOKEN")
