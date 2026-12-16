@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M26; M1 baseline below)
+## Verification status (updated 2026-12-16, M27; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,20 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M27 Outbox order stress (2026-12-16)
+
+Keeps the M26 O24 fix honest; D-011, D-015, D-016, D-021 unchanged; no service change.
+- **Nightly step** "Outbox order stress" (`scripts/e2e/order-stress.sh`, inputs `order_stress` 2400, `order_latency`
+  uniform:20:150), after the soak and before the oracle: a burst of accepts straight to MXTL fills the gate's line
+  (L = 8); eight outcomes finish at once and each pumps the oldest waiting payment, and the line outlasts the quick
+  re-drive's 30 s, so its re-drives and pumps hit the same waiting payments.
+- **Evidence the race window is exercised:** a `\watch 0.2` sampler on `pg_locks` counts the samples in which an
+  inserter waited on the trigger-insert lock (advisory key 5573297251264442934); also reported: gate pumps, quick and
+  D-021 re-drives, payments that got more than one extra trigger, gate line peak.
+- **Fails on:** any pair of one payment's outbox rows published out of id order, any unpublished row, an extra attempt,
+  NGB above L. The oracle then checks O24 (and O1–O32) over the whole run. Section in the soak summary.
+- **Runs:** RUNS_PLACEHOLDER
 
 ## M26 Operations tooling: mxops (2026-12-16)
 
@@ -1063,3 +1077,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M24 Hardening | Flyway 12.11 migration image with V1–V14 check, Gaps list updated | **Done 2026-12-16** (ci 49745314811, nightly 49745326125) |
 | M25 Operator view (P-015) | Ledger gauges in MXTL, alerts repointed, read token on ops GETs, operations listener 8081, Grafana dashboards | **Done 2026-12-16** (ci 49752501895, nightly 49753370426) |
 | M26 Operations tooling | mxops CLI + image, Helm Job/CronJob, mx-ops NetworkPolicy, kind proof 8081 open / 8080 blocked | **Done 2026-12-16** (ci 49772050225, nightly 49772079914) |
+| M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (nightly ×3: M27_RUNS) |

@@ -70,14 +70,31 @@ def open_rows(o):
     ]
 
 
-def main(d, soak_outcome, oracle_outcome):
+def order_lines(o):
+    """M27 outbox order stress (O24) section."""
+    if not o or o.get("skipped"):
+        return []
+    if o.get("failed"):
+        return ["", f"### Outbox order stress: FAIL ({o['failed']})"]
+    return ["", f"### Outbox order stress ({o['payments']} accepts into the gate, L {o['ngb_limit']}, NGB {o['ngb_latency']})", "",
+            "| Measure | Value |", "|---|---|",
+            f"| Drained, all COMPLETED | {o['drain_s']} s; gate line peak {o['gate_line_peak']}; refusals {o['gate_refusals']} |",
+            f"| Extra triggers | {o['gate_pumps']} gate pumps, {o['quick_redrives']} quick re-drives, {o['d021_redrives']} D-021; "
+            f"{o['payments_multi_trigger']} payments got more than one |",
+            f"| Trigger-insert lock waits | {o['lock_wait_samples']} of {o['samples']} samples (max {o['lock_waiters_max']} waiting) |",
+            f"| Out-of-order outbox pairs (O24) | **{o['out_of_order_pairs']}** |",
+            f"| Extra attempts | {o['extra_attempts']}; NGB max in flight {o['ngb_max_in_flight']} |"]
+
+
+def main(d, soak_outcome, oracle_outcome, order_outcome="skipped"):
     out = pathlib.Path(d)
     s = json.loads((out / "summary.json").read_text()) if (out / "summary.json").exists() else {}
     failure = json.loads((out / "failure.json").read_text()).get("failed") if (out / "failure.json").exists() else None
     oracle = (out / "oracle.txt").read_text() if (out / "oracle.txt").exists() else ""
     breaks = [l for l in oracle.splitlines() if l.startswith("BREAK")]
     oracle_pass = "oracle: PASS" in oracle and not breaks
-    ok = soak_outcome == "success" and oracle_outcome == "success" and oracle_pass
+    order = json.loads((out / "order-stress.json").read_text()) if (out / "order-stress.json").exists() else {}
+    ok = soak_outcome == "success" and oracle_outcome == "success" and oracle_pass and order_outcome in ("success", "skipped", "")
     u = s.get("unknown_resolution") or {}
     lines = [
         f"## Nightly soak {'PASS' if ok else 'FAIL'} {s.get('run', '')}",
@@ -99,6 +116,7 @@ def main(d, soak_outcome, oracle_outcome):
         "",
     ]
     lines += ramp_lines(s.get("ramp") or {}, s.get("spike") or {})
+    lines += order_lines(order)
     lines += [""]
     if failure:
         lines += [f"**Soak failure:** {failure}", ""]
@@ -110,4 +128,4 @@ def main(d, soak_outcome, oracle_outcome):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

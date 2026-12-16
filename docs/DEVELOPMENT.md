@@ -70,7 +70,9 @@ sagas (quote, pay, REGISTERED, one QuoteFee each), and rounds of `fault-cases.sh
 token per phase; since M18 also an open-model phase (`payments-open.js`, inputs `open_rate`, `open_duration`) and a
 second job, `finality`, with a 90 s finality window running `finality-cases.sh` (NOT_FOUND → FAILED, oracle O31).
 Since M19 also a stepped ramp and a spike (`payments-ramp.js`; inputs `ramp_target`, `spike_rate`, `ngb_latency`)
-with per-step rates, p95 and the knee in the summary, and NGB's in-flight maximum checked against `NGB_L`. Since M23 each step and spike
+with per-step rates, p95 and the knee in the summary, and NGB's in-flight maximum checked against `NGB_L`. Since M27 a
+step "Outbox order stress" (`order-stress.sh`, inputs `order_stress`, `order_latency`) drives the gate's line with concurrent
+outcomes and re-drives and fails on any out-of-order outbox pair (O24). Since M23 each step and spike
 phase also gets accept p95 by hop (`hop_sampler.py` → `hop_report.py`: MXTL HTTP, accept transaction, pool acquire,
 MI, APIM + MI estimate, GC, runner CPU, busiest containers); a latency rise that MX's hops do not show is reported as
 `latency_rise` (runner stall), not a knee. The oracle O1–O32 runs last. `scripts/e2e/soak_summary.py` writes the job summary and
