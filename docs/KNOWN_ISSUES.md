@@ -40,37 +40,42 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
 
 ## M23 Accept-path latency under load (2026-12-16)
 
-D-011, D-015, D-016, D-021 unchanged; instrumentation and report only (no accept or dispatch behaviour change).
+D-011, D-015, D-016, D-021 unchanged; instrumentation and report only (no accept, dispatch or database change).
 - **Question:** M22 nightly 49712516837 showed accept p95 13 → 62/45/206 ms at ramp steps S3–S5 and spike recovery
   9.3 s (M21 2.7 s).
-- **Repeat runs:** of 8 green nightlies (M19–M23 instrumented), the rise appeared in 2 (1dd4028: S2/S3 40/64 ms then
-  15 ms again; 5062ba1), never monotonic with load. Two instrumented repeats (49717836782, 49717846901) and the
-  final nightly (FINAL_NIGHTLY) stayed flat at 15–20 ms with no knee; spike recovery 2.6–3.6 s. Recovery depends on the
-  dispatch backlog at the gate (L = 8, lognormal NGB latency), which varies run to run.
-- **Breakdown by hop** (instrumented runs, p95): MXTL POST /v1/accept 5–7 ms (spike 9), of which the accept
-  transaction (pool acquire + SQL + commit, the PostgreSQL hop) 5–7 ms (spike 8); pool acquire about 1 ms, pending
-  0 in every window (pool of 20 never waits); MXTL GC 13–36 ms per 45 s window; runner 17–47 % busy, iowait < 1 %,
-  steal 0. APIM + MI (k6 − MXTL) 10–15 ms, flat. MI's own histogram starts at 190 ms, so MI cannot be separated
-  from APIM (MI p95 reported as "<190"); APIM, MI and RabbitMQ are the busiest containers but none near a core.
-- **Conclusion:** no MX bottleneck up to 19/s (spike 32/s). The accept path has no advisory lock (only the quote's saga
-  row lock for fee payments), the pool never queues, and the outbox insert is part of a 5 ms transaction. The
-  occasional rise is a runner stall outside MX's hops.
-- **Fixed (smallest real cause):** the knee rule turned those stalls into a "knee" (M22 S3, 1dd4028 S2). With hop
-  data, a latency knee now needs the rise in MX's own hops (MXTL p95 above twice S1's, pool waits) or a saturated
-  runner (CPU busy ≥ 85 %) in every later step; otherwise the report shows `latency_rise` (not attributed, runner)
-  and no knee. Completion-rate knees are unchanged.
-- **Instrumentation:** MXTL SLO histograms for `http.server.requests` and `hikaricp.connections.acquire`, new timer
-  `mx_accept_tx_seconds`; MI metric handler + `-DenablePrometheusApi=true` in compose (Helm already had the handler
-  but not the flag, so production's `mi:9201/metric-service/metrics` scrape served nothing: flag added);
-  `scripts/e2e/hop_sampler.py` (MXTL, MI, /proc/stat, `docker stats` every 2 s during ramp and spike) and
-  `hop_report.py` (bucket-delta p95 per step/phase, GC, pool, CPU, busiest containers, sampler gap); per-hop table
-  in the soak summary and log; `test_hop_report.py` (9 tests) in CI.
+- **Repeat runs** (6 instrumented nightlies on M23 commits): flat in 5 (p95 13–20 ms, no knee, recovery 1.8–3.6 s);
+  one (cb7ea8d, 49725937241) reproduced a rise (S2/S3 22/31 ms, spike 45 ms). Earlier history: 2 of 6 green
+  nightlies (1dd4028, 5062ba1). Never monotonic with load; recovery follows the dispatch backlog at the gate (L = 8,
+  random NGB latency) and varies run to run.
+- **Breakdown by hop** (p95, flat runs): MXTL POST /v1/accept 5–7 ms (spike 9); accept transaction (pool acquire +
+  SQL + commit = the PostgreSQL hop) 5–7 ms (spike 8.5); pool acquire about 1 ms, pending 0 in every window (pool 20);
+  MXTL GC 12–36 ms per 45 s window; runner 13–47 % busy, iowait < 1 %, steal 0; APIM + MI (k6 − MXTL) 6–15 ms.
+- **Where the rise is:** in the reproducing run it was entirely in the accept transaction (5 → 13.8 → 24.9 ms, spike
+  36.7 ms) while iowait rose 0.9 → 3.9–4.8 %; APIM + MI stayed 6–10 ms, pool and CPU unchanged. So the occasional rise
+  is PostgreSQL commit latency on a busy runner disk, not the accept code, the pool or the outbox insert.
+- **Checkpoint hypothesis tested, not confirmed:** baseline (stock PostgreSQL, 49730548740) and checkpoint tuning
+  (15 min, 2 GB, lz4; 49730552012) ran in parallel with checkpoint/WAL counters: both flat; the baseline's one
+  checkpoint during the ramp wrote 172 buffers with no rise. The tuning was reverted (not shown to matter; it would also
+  mask the next occurrence). No MX bottleneck up to 19/s (spike 32/s).
+- **Fixed:** (1) the knee rule turned runner/disk stalls into a "knee" (M22 S3, 1dd4028 S2): with hop data a latency
+  knee now needs the rise in MXTL's HTTP p95 (> 2× S1's), pool waits or a saturated runner (CPU ≥ 85 %) in every later
+  step; otherwise `latency_rise` (not attributed) and no knee. (2) Helm had MI's metric handler but not
+  `-DenablePrometheusApi=true`, so production's `mi:9201/metric-service/metrics` scrape served nothing: flag added.
+  (3) `soak.sh` / `cpr-window-cases.sh` metric helpers exited awk early; with the larger scrape curl got SIGPIPE under
+  pipefail (failed nightly 49723442636): they now read the whole page.
+- **Instrumentation:** MXTL SLO histograms (`http.server.requests`, `hikaricp.connections.acquire`) and timer
+  `mx_accept_tx_seconds`; MI metric handler in compose; `scripts/e2e/hop_sampler.py` (MXTL, MI, /proc/stat,
+  `docker stats`, PostgreSQL checkpointer/WAL every 2 s during ramp and spike) and `hop_report.py` (bucket-delta p95
+  per step/phase, pool, GC, CPU, busiest containers, sampler gap, checkpoints, WAL MB, FPI %); per-hop table in the
+  soak summary and log; `test_hop_report.py` (10 tests) in CI.
 
 ### M23 limits
-- MI's latency buckets (first bound 190 ms) are not configurable through any documented setting; APIM and MI are
-  reported together as an estimate (k6 p95 − MXTL p95; p95s do not subtract exactly).
-- A future stall is attributed only by its absence from MX's hops; the sampler gap and per-container CPU help, but
-  the runner's neighbours are invisible.
+- MI's latency buckets start at 190 ms and are not configurable through a documented setting: MI is reported as
+  "<190" and APIM + MI only together (k6 p95 − MXTL p95, an estimate).
+- The disk contention behind the reproduced rise is not explained (no checkpoint, CPU idle); next occurrence will show
+  in the per-window iowait, WAL and checkpoint columns. Production commit latency depends on the managed database's
+  storage, not this runner.
+- Branch `m23-baseline` (experiment) left on the remote; delete when convenient.
 
 ## M22 Alerting for the dispatch path (2026-12-16)
 
@@ -978,4 +983,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M20 NGB dispatch concurrency | Gate on the MXTL claim (P-014), O32, soak L check | **Done 2026-12-15** (nightly-soak run 49579731109) |
 | M21 Lost-trigger recovery | Quick re-drive (payments, webhooks), gate waiting line, stale-claim window | **Done 2026-12-16** (ci 49616684678, nightly 49616764418) |
 | M22 Dispatch-path alerting | MXTL gauges/counters, 7 alert rules + promtool tests, runbook, restart-case counter check | **Done 2026-12-16** (ci 49709040797, nightly 49712516837) |
-| M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU) in the soak; runner stalls no longer called a knee | **Done 2026-12-16** (ci FINAL_CI, nightly FINAL_NIGHTLY) |
+| M23 Accept-path latency | Per-hop p95 (MXTL HTTP/tx/pool, MI, APIM+MI est., GC, CPU, PG) in the soak; stalls outside MX no longer called a knee | **Done 2026-12-16** (ci FINAL_CI, nightly FINAL_NIGHTLY) |
