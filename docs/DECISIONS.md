@@ -131,3 +131,42 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   uptime right after start) for RECEIVED payments and PENDING webhook deliveries whose trigger was lost; the 15-min
   re-drive stays the backstop and the claim's compare-and-set is unchanged.
 
+
+
+### P-015 Operator view for v0.1: Grafana over MXTL metrics, actions through the four-eyes API — Proposed (awaiting approval; nothing implemented)
+- **Gap:** every operations action (breaks, reversals, refund releases, saga resolves, CPR windows, webhook
+  re-delivery, DR register and runbook) is API-only with operator + approver tokens (P-009). There is no view of what
+  needs attention beyond alerts.
+- **Found while scoping (true for every option):**
+  1. *No operator path to MXTL in Kubernetes.* `mxtl-ingress` (z3-core) admits only MI (Z2) and `mx-observability`;
+     `mx-ops` reaches only the APIM control plane (apictl). Today an operator cannot call any four-eyes endpoint in a
+     cluster; the labs use localhost.
+  2. *The SQL exporter is not deployed.* `deploy/observability/sql-exporter.yaml` feeds `mx_unknown_oldest_age_seconds`,
+     `mx_received_oldest_age_seconds`, `mx_outbox_unpublished_oldest_age_seconds`, `mx_webhook_undelivered_*` and
+     `mx_recon_breaks_open/overdue`, used by 7 alerts (5 of them pages), but no chart or manifest runs it, and
+     `pg-ledger-ingress` admits only MXTL and the migrations Job. In a cluster those alerts never fire.
+  3. *Ledger GETs are unauthenticated* (breaks, sagas, CPR windows, DR site, webhooks): safe only because the network
+     path is MI-only. Operator tokens are single-use and bound to one action and target, so they cannot authenticate
+     browsing.
+- **Options:**
+
+| | (a) Read-only ops page served by MXTL | (b) Grafana over MXTL metrics + API for actions | (c) Defer past v0.1 |
+|---|---|---|---|
+| What | `/ops` HTML in the ledger: open breaks, held CPR steps, gate line, DR register, with detail rows | MXTL exposes the missing gauges itself (replacing the SQL exporter, as M22 did for dispatch); provisioned dashboards (attention, dispatch, CPR, DR, reconciliation); drill-down by the existing GET APIs; actions as today | Alerts + API only |
+| Effort (lab, incl. tests) | 2–3 milestones: page, a browsing session (OIDC login to `mx-ops-idp` or a new reusable read token), CSP/XSS hardening, ingress, e2e | 1.5–2 milestones: about 10 gauges, 4–5 dashboard JSONs (compose + Helm ConfigMap), ops ingress, read token on ops GETs, promtool/e2e checks | 0 for the UI; findings 1–2 still need about 1 milestone |
+| Data exposure | Payment-level detail in a human-facing page | Aggregates only in Grafana (no references or accounts in the observability zone); details only via token-checked GETs | Unchanged |
+| Four-eyes tokens | Unchanged for actions; a session or read token is new auth code in the ledger | Unchanged for actions; one new token use `use=read` (role `ops-viewer`, ≤ 15 min, reusable, not bound to a target), verified by the P-009 code; required on ops GETs, not on the MI paths | Unchanged |
+| NetworkPolicies | New human-reachable ingress into Z3's ledger (from an ops gateway or `mx-ops`) | Grafana → Prometheus inside `mx-observability`, no new rule; one new rule `mx-ops` (runbook/tooling pod) → `mxtl:8080`, needed for actions in any case; no rule into PostgreSQL | One new rule `mx-ops` → `mxtl:8080` (finding 1) |
+| Risk | Largest new surface on the most sensitive service; UI code in the ledger's release cycle | Small: metrics and dashboards; auth change limited to ops GETs | Operators blind between alerts; finding 2 stays |
+
+- **Recommendation: (b).** It closes findings 1–2, which v0.1 needs anyway, puts no human-facing UI and no PostgreSQL
+  access next to the ledger, and keeps the four-eyes path exactly as it is. Revisit (a) after v0.1 if ops volume
+  calls for it, as a separate ops service in Z2 behind SSO that calls the MXTL APIs, not as pages in the ledger.
+- **If approved, the work would be:**
+  - MXTL gauges for oldest UNKNOWN, oldest unpublished outbox row, oldest PENDING webhook, open and overdue breaks by
+    owner and status, DR site mode and held register entries; the SQL exporter retired; existing alerts repointed
+    (promtool tests updated).
+  - Provisioned Grafana dashboards in compose and Helm, read from Prometheus only.
+  - NetworkPolicy `mx-ops` → `mxtl:8080`, and the read token required on ops GETs (401 without it).
+  - Runbook links from each alert to its dashboard panel.
+  - D-011, D-015, D-016 and D-021 unchanged; MI's ledger calls unchanged.

@@ -950,6 +950,8 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 - `deploy/compose/mi/deployment.local.toml` mounts at `/home/wso2carbon/wso2mi-4.6.0/conf` (layout per the product's Docker distribution; confirm on the image).
 - Compose e2e uses a **local API variant** (no partner mTLS, scopes stripped). Real scopes, partner mTLS and cert-bound tokens are covered by `k8s-e2e` (M4).
 - Two WSO2 build inputs are taken from the MI image rather than a Maven repository (Synapse/Axis2 provided jars, the CAR plugin's axiom dependency). Replace with WSO2's subscription Nexus once available.
+- **No operator path to MXTL in Kubernetes** (found scoping P-015): `mxtl-ingress` admits only MI and `mx-observability`; operators cannot call the four-eyes APIs in a cluster yet. Fix proposed in P-015.
+- **SQL exporter not deployed** (found scoping P-015): 7 alerts (5 pages: `UnknownAgeP99Breach`, `ReceivedNotDispatched`, `OutboxBacklog`, `WebhookUndelivered`, `ReconBreakP1Overdue`; tickets `WebhookUndeliverable`, `ReconBreakEscalated`) read its gauges, but nothing runs it and PostgreSQL's NetworkPolicy would refuse it. P-015 proposes exposing those gauges from MXTL instead.
 - The images job (build, Trivy, cosign) runs only on `main`; `deploy-dev` stays off until a self-hosted `mx-dev` runner exists and `DEV_DEPLOY_ENABLED=true`.
 
 ## Gaps (not implemented in v0.1)
