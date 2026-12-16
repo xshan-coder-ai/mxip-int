@@ -196,7 +196,8 @@ Work through it for every release to an environment beyond the lab; record the a
       `DispatchGateLineStalled`, `DispatchDeadlineSweepStalled` and `ReceivedNotClaimed2m` routed to the on-call page.
 
 **5. Decisions and open questions**
-- Platform decisions P-005 (with its conditions, §3), P-007, P-013, P-014 and P-015 are Final (2026-12-16); none open.
+- Platform decisions P-005 (with its conditions, §3), P-007, P-013, P-014 and P-015 are Final (2026-12-16).
+- [ ] P-001 (Java 21 + Spring Boot 4 for MXTL) is still Proposed: confirm before release.
 - [ ] Open partner/agency questions that gate features: Q-051 reversal mechanism, Q-058 SFTP and private link,
       Q-065/Q-066 CPR (test permit, windows, inquiry), Q-001 File connector update level.
 
