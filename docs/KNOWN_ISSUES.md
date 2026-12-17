@@ -81,6 +81,10 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
   the ledger image build (second time that day); the ledger Dockerfile now retries `dependency:go-offline` 4 times with
   backoff and `-U`. Verified: ci 50012442127 (all test and image jobs green; `deploy-dev` queued over 35 minutes with
   no runner), nightly 50017664685 green.
+- **Sixth attempt, 2026-12-17** (probe 49998729746 reported green with a runner name): the API at 10:35 UTC still
+  returns that run and both its jobs as `queued` with no runner, last updated 07:13 UTC. Dispatch run 50023672408
+  passed all six test jobs and the images job; `deploy-dev` queued from 10:18 UTC with no runner (17 minutes at the
+  last check).
 - Fixed on the way (main CI was red at a7e7609):
   - The `webhook-signer` image build failed on an Ubuntu mirror serving a mismatched index during sync. The ledger and
     signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.
@@ -1189,4 +1193,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
-| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127; nightly 50017664685 green; images green 49951487864) |
+| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127, 50023672408; nightly 50017664685 green; images green 49951487864) |
