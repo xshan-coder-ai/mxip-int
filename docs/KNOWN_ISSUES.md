@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-16, M29; M1 baseline below)
+## Verification status (updated 2026-12-17, M30; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -37,6 +37,28 @@ CI and e2e (pass 2):
 | 13 | Trivy gate: HIGH CVE-2026-136270 (glibc `libc-bin`, fixed in 2.39-0ubuntu8.13) in the Temurin base | `images` job | OS security upgrade in the ledger runtime stage |
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
+
+## M30 First Dev deploy attempt (2026-12-17)
+
+**Result: the first `deploy-dev` run has not executed a step yet: no runner picked it up.**
+- Push runs 49947027424 and 49951487864 skipped `deploy-dev`: the workflow does not see `DEV_DEPLOY_ENABLED == 'true'`.
+  Likely cause: it was created as a variable of the `dev` environment. A job's `if:` is evaluated before the
+  environment applies, so only a **repository** variable works there (Settings → Secrets and variables → Actions →
+  Variables → Repository variables). Environment-scoped `DEV_API_URL`, `DEV_TOKEN_URL` and `DEV_APIM_URL` are fine:
+  steps see them.
+- Added `workflow_dispatch` input `deploy_dev` to `ci.yml`. Dispatch run 49955916673 (`deploy_dev=true`) built,
+  scanned and signed all images, then `deploy-dev` stayed **queued for more than 16 minutes with no runner assigned**
+  and no pending environment approval. No online runner has both labels `self-hosted` and `mx-dev`: the runner is
+  offline, registered without the custom label `mx-dev`, or registered to another repository or organization group
+  this repository cannot use. A re-queued dispatch run starts the deploy as soon as such a runner comes online.
+- Fixed on the way (main CI was red at a7e7609):
+  - The `webhook-signer` image build failed on an Ubuntu mirror serving a mismatched index during sync. The ledger and
+    signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.
+  - Trivy failed the new `mx-ops` image on sqlite-libs CVE-2026-119586 (HIGH, fixed in 3.54.1-r1). The image now runs
+    `apk upgrade` with retries, like the other images apply OS fixes. Images green in run 49951487864.
+- Preflight, Helm, the API import, the token, the smoke and the post-deploy checks are unchanged from M29 and still
+  unconfirmed against Dev. Pull secret, ESO store, APIM env and egress CIDRs (`values-dev.yaml` still holds
+  documentation ranges) can only be fixed after the first run reaches them.
 
 ## M29 Dev deploy checks (2026-12-16)
 
@@ -1137,3 +1159,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
+| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no `self-hosted, mx-dev` runner online** (dispatch 49955916673; images green 49951487864) |

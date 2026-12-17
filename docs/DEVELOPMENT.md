@@ -146,7 +146,7 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
   fails if one breaks or holds a password or private key. Images come from GHCR (`ghcr.io/xshan-coder-ai/mxip-int/...`)
   by digest; `mxtl.migrationsImage` names the Flyway image; `mxtl.approvals.externalSecret.path` makes the chart create
   the approvals key Secret from Vault.
-- **`deploy-dev` job** (self-hosted runner `mx-dev`, GitHub environment `dev`, enabled by `DEV_DEPLOY_ENABLED=true`):
+- **`deploy-dev` job** (self-hosted runner `mx-dev`, GitHub environment `dev`, enabled by the **repository** variable `DEV_DEPLOY_ENABLED=true`, because an environment variable is not visible to the job's `if:`; or run `gh workflow run ci.yml --ref main -f deploy_dev=true`). The runner must be online with both labels `self-hosted` and `mx-dev`:
   installs `mxip-core` (ledger, webhook signer), `mxip-int` (MI) and `mxip-ops` with `values-dev.yaml` and the digests
   the `images` job just built and signed, imports the API, mints a fresh partner token and runs the k6 smoke over
   partner mTLS. It needs:
