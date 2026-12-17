@@ -274,8 +274,17 @@ yaml.safe_dump({"environments": [e for e in d["environments"] if e["name"] == "k
 PY
 apictl add env k8s --apim "$APIM" >/dev/null 2>&1 || true
 apictl login k8s -u admin -p admin -k
-apictl import api -f "$WORK" -e k8s --params "$PARAMS_DIR" --update --rotate-revision -k \
-  || apictl import api -f "$WORK" -e k8s --params "$PARAMS_DIR" -k
+# Import with --update so a retry after a partial first attempt (API created, revision failed: APIM 400 900350
+# "Can not create API Revision" while its registry warms up) updates instead of hitting 409 "already exists".
+apim_import() {  # dir params
+  local i
+  for i in 1 2 3 4 5; do
+    apictl import api -f "$1" -e k8s --params "$2" --update --rotate-revision -k && return 0
+    echo "apictl import retry $i"; sleep 6
+  done
+  return 1
+}
+apim_import "$WORK" "$PARAMS_DIR"
 # The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
 for _ in $(seq 1 24); do
   out=$(apictl change-status api -a Publish -n PaymentsAPI -v v1 -e k8s -k 2>&1) && break
@@ -308,8 +317,7 @@ src, dst = sys.argv[1:3]
 d = yaml.safe_load(open(src))
 yaml.safe_dump({"environments": [e for e in d["environments"] if e["name"] == "k8s"]}, open(dst, "w"), sort_keys=False)
 PY
-apictl import api -f "$FWORK" -e k8s --params "$FPARAMS" --update --rotate-revision -k \
-  || apictl import api -f "$FWORK" -e k8s --params "$FPARAMS" -k
+apim_import "$FWORK" "$FPARAMS"
 for _ in $(seq 1 24); do
   out=$(apictl change-status api -a Publish -n PermitFeesAPI -v v1 -e k8s -k 2>&1) && break
   grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
