@@ -4,7 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:   # re-run on main (e.g. deploy-dev) without a commit
+  workflow_dispatch:   # re-run on main without a commit; deploy_dev=true forces the Dev deploy
+    inputs:
+      deploy_dev:
+        description: Deploy to Dev even if the repository variable DEV_DEPLOY_ENABLED is not true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -304,8 +309,10 @@ jobs:
 
   deploy-dev:
     name: Deploy to dev (APIM via apictl, workloads via Helm)
-    # Needs the self-hosted mx-dev runner; enable with repository variable DEV_DEPLOY_ENABLED=true.
-    if: github.ref == 'refs/heads/main' && vars.DEV_DEPLOY_ENABLED == 'true'
+    # Needs the self-hosted mx-dev runner. Enable with the REPOSITORY variable DEV_DEPLOY_ENABLED=true: a variable of
+    # the dev environment is not visible here (job conditions are evaluated before the environment applies).
+    # Manual run: workflow_dispatch with deploy_dev=true.
+    if: github.ref == 'refs/heads/main' && (vars.DEV_DEPLOY_ENABLED == 'true' || inputs.deploy_dev == true)
     needs: [images]
     runs-on: [self-hosted, mx-dev]     # runner inside the dev network; no cluster creds in GitHub
     environment: dev
