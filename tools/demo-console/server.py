@@ -276,8 +276,8 @@ def sc_late(run, lab):
     pid, _, _ = _send(run, lab, "250777", "the bank will answer too late")
     if not pid:
         return False
-    run.say("info", "The bank simulator is set to answer after 15 seconds; MXIP waits only 10. Watch what happens.")
-    s = _wait(run, lab, pid, {"COMPLETED", "FAILED"}, 90)
+    run.say("info", "The bank simulator is set to answer after 15 seconds; MXIP waits only 10. Watch what happens (about a minute).")
+    s = _wait(run, lab, pid, {"COMPLETED", "FAILED"}, 150)
     _story(run, lab, pid)
     if s == "COMPLETED":
         run.say("ok", "Done: MXIP never guessed. It marked the payment as unknown, asked the bank, learned the money "
@@ -339,7 +339,7 @@ SCENARIOS = {  # id: (title, what the audience will see, function, seconds)
     "insufficient": ("Customer has too little money", "The bank refuses it; no money moves; the partner is told.",
                      sc_insufficient, 10),
     "late": ("The bank answers too late", "MXIP never guesses: it checks with the bank before saying anything.",
-             sc_late, 40),
+             sc_late, 75),
     "duplicate": ("Partner sends it twice", "The same request arrives twice; only one payment is made.",
                   sc_duplicate, 10),
     "conflict": ("Same request key, different amount", "A mistaken reuse is refused, not processed.", sc_conflict, 5),
