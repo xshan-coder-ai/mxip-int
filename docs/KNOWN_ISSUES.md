@@ -77,7 +77,9 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
   signed the images; `deploy-dev` queued again with no runner. Its kind e2e failed on an APIM race: the Permit Fees
   import got 400 900350 "Can not create API Revision" after creating the API, and the fallback import without
   `--update` then got 409. `scripts/k8s-e2e/run.sh` now retries the import up to 5 times with `--update
-  --rotate-revision`.
+  --rotate-revision`. The rerun (50011548645) then failed earlier, on Maven Central 429 for the parent POM inside
+  the ledger image build (second time that day); the ledger Dockerfile now retries `dependency:go-offline` 4 times with
+  backoff and `-U`.
 - Fixed on the way (main CI was red at a7e7609):
   - The `webhook-signer` image build failed on an Ubuntu mirror serving a mismatched index during sync. The ledger and
     signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.

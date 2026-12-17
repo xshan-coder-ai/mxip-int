@@ -2,7 +2,9 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
-RUN --mount=type=cache,target=/root/.m2 mvn -q -B dependency:go-offline
+# Maven Central rate-limits shared CI egress (429): retry with backoff; -U re-requests after a cached failure (M30).
+RUN --mount=type=cache,target=/root/.m2 ok=0; for i in 1 2 3 4; do mvn -q -B -U dependency:go-offline && ok=1 && break; \
+      echo "maven retry $i"; sleep $((i * 30)); done; [ "$ok" = 1 ]
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 mvn -q -B -DskipTests package \
  && java -Djarmode=tools -jar target/mxtl-ledger-*.jar extract --layers --launcher --destination /out
