@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""MXIP demo console (M31): a one-page web UI that lets non-technical people run named scenarios against the LOCAL lab
+stack (scripts/e2e/run.sh) and see, in plain words, what happened to each payment.
+
+LAB ONLY. It reads the per-run, dev-only credentials run.sh writes to deploy/compose/.e2e (partner client, approvals
+signing key), talks only to localhost, and listens only on 127.0.0.1. It refuses to start without those lab files.
+Never point it at Dev, QA or production.
+
+  python3 tools/demo-console/server.py              # then open http://localhost:8095
+  python3 tools/demo-console/server.py --selftest   # run every scenario headless; exit 0 only if all behave (CI)
+
+Standard library only; uses `docker compose exec` (read-only SQL on the ledger journal) and `openssl` (lab read token),
+like the scripts in scripts/e2e.
+"""
+import base64
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+HERE = os.path.dirname(os.path.abspath(__file__))
+COMPOSE_DIR = os.path.join(ROOT, "deploy", "compose")
+LAB = os.path.join(COMPOSE_DIR, ".e2e")
+PORT = int(os.environ.get("DEMO_PORT", "8095"))
+
+GW = "https://localhost:8243/payments/v1"
+APIM = "https://localhost:9443"
+MXTL = "http://localhost:8080"
+OPS = "http://localhost:8081"
+ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+
+# Plain words for the ledger states (TxnState) and for the components.
+STATE_WORDS = {
+    "RECEIVED": "Accepted and recorded; waiting its turn to go to the bank",
+    "SUBMITTING": "Being sent to the bank (NGB)",
+    "UNKNOWN": "The bank did not answer in time; MXIP is asking the bank what happened",
+    "COMPLETED": "The bank confirmed the transfer",
+    "FAILED": "The bank refused the transfer; no money moved",
+    "REJECTED": "Refused at the door; never sent to the bank",
+    "SETTLED": "Matched against the bank's settlement file",
+    "RECON_EXCEPTION": "Held for a person to check against the bank's records",
+    "REVERSAL_PENDING": "A reversal was requested and is waiting for the bank",
+    "REVERSED": "The transfer was reversed",
+}
+PARTNER_WORDS = {
+    "PENDING": "in progress", "COMPLETED": "completed", "FAILED": "failed",
+    "REVERSING": "being reversed", "REVERSED": "reversed",
+}
+HEALTH = [  # (name, plain description, url, healthy if status in)
+    ("API gateway", "Where partners send payments", GW + "/01ARZ3NDEKTSV4RRFFQ69G5FAV", (401,)),
+    ("Ledger", "The record of every payment", MXTL + "/actuator/health/readiness", (200,)),
+    ("Integration engine", "Talks to the bank", "http://localhost:8290/payments/v1/01ARZ3NDEKTSV4RRFFQ69G5FAV", (401,)),
+    ("Message queue", "Hands work between services", "http://localhost:15672/", (200,)),
+    ("Bank simulator", "Pretends to be NGB", "http://localhost:8089/__admin/health", (200,)),
+    ("Partner simulator", "Pretends to be Orbit Pay", "http://localhost:8090/__admin/health", (200,)),
+    ("Permit registry simulator", "Pretends to be CPR", "http://localhost:8091/__admin/health", (200,)),
+]
+LINKS = [
+    ("Monitoring dashboards (Grafana)", "http://localhost:3000"),
+    ("API Publisher", "https://localhost:9443/publisher"),
+    ("Message queue console", "http://localhost:15672"),
+    ("Tracing (Jaeger)", "http://localhost:16686"),
+]
+
+
+class LabError(Exception):
+    pass
+
+
+def plain_state(state):
+    return STATE_WORDS.get(state, state.replace("_", " ").capitalize() if state else "")
+
+
+def journal_to_timeline(rows):
+    """rows of (entry_type, from_state, to_state, hh:mm:ss.ms) -> state changes in plain words, oldest first."""
+    out = []
+    for entry, frm, to, at in rows:
+        if not to or to == frm:
+            continue
+        out.append({"at": at, "state": to, "words": plain_state(to), "detail": entry})
+    return out
+
+
+def b64url(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def lab_jwt(key_file, sub, role, use, ttl=600, now=None, sign=None):
+    """A lab read token (P-015: use=read, role ops-viewer), signed with the per-run dev key via openssl."""
+    now = int(now if now is not None else time.time())
+    head = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    body = b64url(json.dumps({"iss": "mx-ops-idp", "aud": "mxtl-approvals", "sub": sub, "roles": [role], "act": "",
+                              "tgt": "", "jti": uuid.uuid4().hex, "use": use, "iat": now, "exp": now + ttl},
+                             separators=(",", ":")).encode())
+    signing = f"{head}.{body}".encode()
+    sig = (sign or _openssl_sign)(key_file, signing)
+    return f"{head}.{body}.{b64url(sig)}"
+
+
+def _openssl_sign(key_file, data):
+    r = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_file, "-binary"], input=data,
+                       capture_output=True, check=False)
+    if r.returncode != 0:
+        raise LabError("openssl could not sign the lab read token")
+    return r.stdout
+
+
+class Lab:
+    """Everything that touches the running lab stack; replaced by a fake in the unit tests."""
+
+    def __init__(self):
+        self._token, self._token_exp = None, 0
+        self._ctx = ssl.create_default_context()
+        self._ctx.check_hostname = False          # localhost lab certificates only (urls are fixed above)
+        self._ctx.verify_mode = ssl.CERT_NONE
+
+    @staticmethod
+    def lab_ready():
+        need = [os.path.join(LAB, "partner-client"), os.path.join(LAB, "approvals", "issuer.key.pem")]
+        return [p for p in need if not os.path.isfile(p)]
+
+    def http(self, method, url, body=None, headers=None, timeout=20):
+        if not url.startswith(("https://localhost:", "http://localhost:")):
+            raise LabError("the demo console talks to localhost only")
+        data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+        req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=self._ctx) as r:
+                return r.status, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError, TimeoutError):
+            return 0, ""
+
+    def partner_token(self):
+        if self._token and time.time() < self._token_exp - 60:
+            return self._token
+        with open(os.path.join(LAB, "partner-client")) as f:
+            cred = f.read().strip()
+        auth = base64.b64encode(cred.encode()).decode()
+        st, txt = self.http("POST", APIM + "/oauth2/token", b"grant_type=client_credentials",
+                            {"Authorization": "Basic " + auth, "Content-Type": "application/x-www-form-urlencoded"})
+        if st != 200:
+            raise LabError(f"the gateway did not issue a partner token (HTTP {st}); is the lab stack running?")
+        j = json.loads(txt)
+        self._token, self._token_exp = j["access_token"], time.time() + int(j.get("expires_in", 3600))
+        return self._token
+
+    def read_token(self):
+        return lab_jwt(os.path.join(LAB, "approvals", "issuer.key.pem"), "demo.viewer", "ops-viewer", "read")
+
+    def journal(self, mx_txn_id):
+        if not ULID.match(mx_txn_id or ""):
+            raise LabError("not a payment id")
+        q = ("SELECT entry_type, coalesce(from_state,''), coalesce(to_state,''), to_char(recorded_at,'HH24:MI:SS.MS') "
+             f"FROM mx_journal WHERE mx_txn_id = '{mx_txn_id}' ORDER BY id")
+        r = subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "mxtl_owner", "-d", "mxtl",
+                            "-At", "-F", "\t", "-c", q], cwd=COMPOSE_DIR, capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            raise LabError("could not read the ledger journal")
+        return [tuple(line.split("\t")) for line in r.stdout.splitlines() if line.count("\t") == 3]
+
+
+# ---------------------------------------------------------------- scenarios
+def payment_body(ref, amount):
+    return {"op_payment_ref": ref, "amount": amount, "currency": "IQD",
+            "creditor": {"ngb_account": "NGB0012345678"}, "purpose": "TRANSFER"}
+
+
+class Run:
+    def __init__(self, scenario):
+        self.id = uuid.uuid4().hex[:12]
+        self.scenario = scenario
+        self.steps, self.payments = [], []
+        self.done, self.passed = False, None
+        self.lock = threading.Lock()
+
+    def say(self, kind, text):
+        with self.lock:
+            self.steps.append({"at": time.strftime("%H:%M:%S"), "kind": kind, "text": text})
+
+    def view(self):
+        with self.lock:
+            return {"id": self.id, "scenario": self.scenario, "steps": list(self.steps), "payments": list(self.payments),
+                    "done": self.done, "passed": self.passed}
+
+
+def _headers(lab, key=None, token=True):
+    h = {"Content-Type": "application/json", "X-Correlation-ID": "demo-" + uuid.uuid4().hex[:8]}
+    if token:
+        h["Authorization"] = "Bearer " + lab.partner_token()
+    if key:
+        h["Idempotency-Key"] = key
+    return h
+
+
+def _send(run, lab, amount, label):
+    ref = f"DEMO-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:4]}"
+    key = str(uuid.uuid4())
+    run.say("info", f"Orbit Pay sends a payment of {int(amount):,} IQD to account NGB0012345678 ({label}).")
+    st, txt = lab.http("POST", GW + "/", payment_body(ref, amount), _headers(lab, key))
+    if st != 202:
+        run.say("fail", f"The gateway did not accept it (HTTP {st}).")
+        return None, ref, key
+    pid = json.loads(txt)["mx_txn_id"]
+    with run.lock:
+        run.payments.append(pid)
+    run.say("ok", f"MXIP accepted it straight away and gave it the tracking number {pid}. "
+                  "The partner hears \"in progress\"; nothing is promised before the bank answers.")
+    return pid, ref, key
+
+
+def _wait(run, lab, pid, want, timeout):
+    """Poll the partner-visible status until it is in `want`; narrate each change."""
+    seen, end = None, time.time() + timeout
+    while time.time() < end:
+        st, txt = lab.http("GET", f"{GW}/{pid}", headers=_headers(lab))
+        if st == 200:
+            s = json.loads(txt).get("status")
+            if s != seen:
+                seen = s
+                run.say("info", f"The partner checks the status: {PARTNER_WORDS.get(s, s)}.")
+            if s in want:
+                return s
+        time.sleep(1)
+    return seen
+
+
+def _story(run, lab, pid):
+    try:
+        rows = journal_to_timeline(lab.journal(pid))
+        if rows:
+            run.say("info", "What the ledger recorded, step by step (it keeps every step and never rewrites one):")
+        for step in rows:
+            run.say("step", f"{step['at']}  {step['words']}.")
+    except LabError as e:
+        run.say("warn", f"Could not read the ledger's record: {e}")
+
+
+def sc_normal(run, lab):
+    pid, _, _ = _send(run, lab, "250000", "a normal transfer")
+    if not pid:
+        return False
+    s = _wait(run, lab, pid, {"COMPLETED", "FAILED"}, 40)
+    _story(run, lab, pid)
+    if s == "COMPLETED":
+        run.say("ok", "Done: the bank confirmed the transfer and the partner sees \"completed\".")
+        return True
+    run.say("fail", f"Expected \"completed\", got \"{s}\".")
+    return False
+
+
+def sc_insufficient(run, lab):
+    pid, _, _ = _send(run, lab, "250999", "the customer does not have enough money")
+    if not pid:
+        return False
+    s = _wait(run, lab, pid, {"COMPLETED", "FAILED"}, 40)
+    _story(run, lab, pid)
+    if s == "FAILED":
+        run.say("ok", "Done: the bank refused it, no money moved, and the partner is told \"failed\".")
+        return True
+    run.say("fail", f"Expected \"failed\", got \"{s}\".")
+    return False
+
+
+def sc_late(run, lab):
+    pid, _, _ = _send(run, lab, "250777", "the bank will answer too late")
+    if not pid:
+        return False
+    run.say("info", "The bank simulator is set to answer after 15 seconds; MXIP waits only 10. Watch what happens.")
+    s = _wait(run, lab, pid, {"COMPLETED", "FAILED"}, 90)
+    _story(run, lab, pid)
+    if s == "COMPLETED":
+        run.say("ok", "Done: MXIP never guessed. It marked the payment as unknown, asked the bank, learned the money "
+                      "had moved, and only then told the partner \"completed\". The late answer was ignored safely.")
+        return True
+    run.say("fail", f"Expected \"completed\" after the inquiry, got \"{s}\".")
+    return False
+
+
+def sc_duplicate(run, lab):
+    ref = f"DEMO-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:4]}"
+    key, body = str(uuid.uuid4()), payment_body(ref, "125000")
+    run.say("info", "Orbit Pay sends a payment of 125,000 IQD, then its network hiccups and it sends exactly the "
+                    "same request again.")
+    st1, t1 = lab.http("POST", GW + "/", body, _headers(lab, key))
+    st2, t2 = lab.http("POST", GW + "/", body, _headers(lab, key))
+    if st1 != 202 or st2 != 202:
+        run.say("fail", f"Unexpected answers: HTTP {st1} and HTTP {st2}.")
+        return False
+    a, b = json.loads(t1)["mx_txn_id"], json.loads(t2)["mx_txn_id"]
+    with run.lock:
+        run.payments.append(a)
+    if a == b:
+        run.say("ok", f"Both requests got the same tracking number {a}: MXIP recorded one payment, so the customer "
+                      "is charged once.")
+        _wait(run, lab, a, {"COMPLETED", "FAILED"}, 40)
+        _story(run, lab, a)
+        return True
+    run.say("fail", f"Two different payments were created ({a}, {b}).")
+    return False
+
+
+def sc_conflict(run, lab):
+    ref = f"DEMO-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:4]}"
+    key = str(uuid.uuid4())
+    run.say("info", "Orbit Pay sends a payment, then reuses the same request key for a DIFFERENT amount by mistake.")
+    st1, _ = lab.http("POST", GW + "/", payment_body(ref, "100000"), _headers(lab, key))
+    st2, _ = lab.http("POST", GW + "/", payment_body(ref, "900000"), _headers(lab, key))
+    if st1 == 202 and st2 == 422:
+        run.say("ok", "The first was accepted. The second was refused (HTTP 422): MXIP will not let one request key "
+                      "mean two different payments.")
+        return True
+    run.say("fail", f"Expected 202 then 422, got {st1} then {st2}.")
+    return False
+
+
+def sc_no_token(run, lab):
+    run.say("info", "Someone without valid credentials tries to send a payment.")
+    st, _ = lab.http("POST", GW + "/", payment_body("DEMO-INTRUDER", "50000"), _headers(lab, str(uuid.uuid4()), False))
+    if st == 401:
+        run.say("ok", "Refused at the gateway (HTTP 401). It never reached the ledger or the bank.")
+        return True
+    run.say("fail", f"Expected 401, got HTTP {st}.")
+    return False
+
+
+SCENARIOS = {  # id: (title, what the audience will see, function, seconds)
+    "normal": ("Send a normal payment", "A transfer goes in, reaches the bank, and completes.", sc_normal, 10),
+    "insufficient": ("Customer has too little money", "The bank refuses it; no money moves; the partner is told.",
+                     sc_insufficient, 10),
+    "late": ("The bank answers too late", "MXIP never guesses: it checks with the bank before saying anything.",
+             sc_late, 40),
+    "duplicate": ("Partner sends it twice", "The same request arrives twice; only one payment is made.",
+                  sc_duplicate, 10),
+    "conflict": ("Same request key, different amount", "A mistaken reuse is refused, not processed.", sc_conflict, 5),
+    "no_token": ("Request without credentials", "An unauthorised request is stopped at the gateway.", sc_no_token, 3),
+}
+
+
+def execute(run, lab):
+    try:
+        run.passed = bool(SCENARIOS[run.scenario][2](run, lab))
+    except LabError as e:
+        run.say("fail", str(e))
+        run.passed = False
+    except Exception as e:  # keep the demo alive; show a plain message
+        run.say("fail", f"Something unexpected went wrong: {type(e).__name__}.")
+        run.passed = False
+    finally:
+        run.done = True
+
+
+# ---------------------------------------------------------------- status panels
+def health(lab):
+    out = []
+    for name, desc, url, ok in HEALTH:
+        st, _ = lab.http("GET", url, timeout=4)
+        out.append({"name": name, "desc": desc, "up": st in ok})
+    return out
+
+
+def ops_summary(lab):
+    h = {"X-MX-Operator": lab.read_token()}
+    st, txt = lab.http("GET", OPS + "/v1/recon/breaks", headers=h, timeout=6)
+    breaks = None
+    if st == 200:
+        j = json.loads(txt)
+        items = j if isinstance(j, list) else j.get("breaks", j.get("items", []))
+        breaks = sum(1 for b in items if str(b.get("status", "")).upper() != "CLOSED")
+    st2, txt2 = lab.http("GET", OPS + "/v1/dr/site", headers=h, timeout=6)
+    mode = json.loads(txt2).get("mode") if st2 == 200 else None
+    return {"open_breaks": breaks, "site_mode": mode}
+
+
+# ---------------------------------------------------------------- web server
+RUNS = {}
+RUNS_LOCK = threading.Lock()
+LAB_INSTANCE = None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _json(self, status, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        lab = LAB_INSTANCE
+        if self.path in ("/", "/index.html"):
+            with open(os.path.join(HERE, "index.html"), "rb") as f:
+                b = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        elif self.path == "/api/scenarios":
+            self._json(200, [{"id": k, "title": v[0], "what": v[1], "seconds": v[3]} for k, v in SCENARIOS.items()])
+        elif self.path == "/api/health":
+            self._json(200, health(lab))
+        elif self.path == "/api/ops":
+            try:
+                self._json(200, ops_summary(lab))
+            except (LabError, ValueError):
+                self._json(200, {"open_breaks": None, "site_mode": None})
+        elif self.path == "/api/links":
+            self._json(200, [{"name": n, "url": u} for n, u in LINKS])
+        elif self.path.startswith("/api/runs/"):
+            with RUNS_LOCK:
+                r = RUNS.get(self.path.rsplit("/", 1)[-1])
+            self._json(200, r.view()) if r else self._json(404, {"error": "no such run"})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        m = re.match(r"^/api/scenarios/([a-z_]+)/run$", self.path)
+        if not m or m.group(1) not in SCENARIOS:
+            return self._json(404, {"error": "no such scenario"})
+        # Same-origin only: a page on another site cannot start runs in the lab.
+        origin = self.headers.get("Origin")
+        if origin and origin not in (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+            return self._json(403, {"error": "cross-origin request refused"})
+        run = Run(m.group(1))
+        with RUNS_LOCK:
+            RUNS[run.id] = run
+        threading.Thread(target=execute, args=(run, LAB_INSTANCE), daemon=True).start()
+        self._json(202, {"id": run.id})
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def selftest(lab):
+    ok = True
+    for sid in SCENARIOS:
+        run = Run(sid)
+        execute(run, lab)
+        print(f"== {SCENARIOS[sid][0]}: {'PASS' if run.passed else 'FAIL'}")
+        for s in run.steps:
+            print(f"   [{s['kind']}] {s['text']}")
+        ok = ok and run.passed
+    print("demo-console selftest:", "PASS" if ok else "FAIL")
+    return ok
+
+
+def main(argv):
+    global LAB_INSTANCE
+    missing = Lab.lab_ready()
+    if missing:
+        print("The lab stack has not been started (missing " + ", ".join(os.path.relpath(p, ROOT) for p in missing)
+              + "). Run scripts/e2e/run.sh first.", file=sys.stderr)
+        return 2
+    LAB_INSTANCE = Lab()
+    if "--selftest" in argv:
+        return 0 if selftest(LAB_INSTANCE) else 1
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"MXIP demo console (lab only): http://localhost:{PORT}  (Ctrl+C to stop)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

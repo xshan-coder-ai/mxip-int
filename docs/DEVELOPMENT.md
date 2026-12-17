@@ -177,6 +177,28 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
   certificate; the secret goes to curl on stdin, the token is masked and passed to k6 through the environment). The
   k8s-e2e mints its smoke token with the same script.
 
+## Demo console (M31, lab only)
+
+A one-page web UI for non-technical demos of the local lab stack. Start the stack (`scripts/e2e/run.sh`), then
+`make demo` and open http://localhost:8095. Each button plays one situation through the whole platform and explains
+every step in plain words, ending with what the ledger journal recorded:
+
+| Scenario | What the audience sees |
+|---|---|
+| Send a normal payment | Accepted at once (PENDING), sent to the bank, completed |
+| Customer has too little money | Amount ending 999: the bank refuses, no money moves, FAILED |
+| The bank answers too late | Amount ending 777: UNKNOWN, inquiry, COMPLETED; the late reply ignored |
+| Partner sends it twice | Same request and key twice: one payment, one tracking number |
+| Same request key, different amount | 202, then 422 |
+| Request without credentials | 401 at the gateway |
+
+It also shows whether each component answers, open breaks and the DR site mode (read token), and links to Grafana,
+the Publisher, RabbitMQ and Jaeger. Standard library only (`tools/demo-console/server.py`, `index.html`); it uses the
+per-run dev-only credentials in `deploy/compose/.e2e`, talks only to localhost, listens only on 127.0.0.1, refuses
+cross-origin starts, and refuses to start without the lab files. Never point it at Dev, QA or production.
+`python3 tools/demo-console/server.py --selftest` runs every scenario headless; CI runs it right after
+`scripts/e2e/run.sh`, and the unit tests in the contracts job.
+
 ## Release checklist
 
 Work through it for every release to an environment beyond the lab; record the answers in the release ticket.

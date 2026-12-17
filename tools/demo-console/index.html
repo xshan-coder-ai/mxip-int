@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MXIP demo console</title>
+<style>
+  :root { --ink:#1f1f1e; --quiet:#5f5e5a; --line:#e3e1da; --bg:#f7f6f2; --card:#fff; --ok:#1d7a52; --okbg:#e3f3ea;
+          --bad:#a3302d; --badbg:#fbe9e8; --info:#1f5fa8; --infobg:#e7f0fa; --warn:#8a5a0b; --warnbg:#fbf0dc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:16px 28px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; font-weight:600; }
+  .lab { font-size:12px; background:var(--warnbg); color:var(--warn); padding:3px 10px; border-radius:999px; }
+  main { max-width:1180px; margin:0 auto; padding:24px 28px 48px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:24px; }
+  h2 { font-size:15px; text-transform:none; margin:0 0 12px; font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:20px; }
+  .scen { border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:10px; display:flex; gap:14px; align-items:center; }
+  .scen .t { font-weight:600; }
+  .scen .w { color:var(--quiet); font-size:14px; }
+  .scen .s { color:var(--quiet); font-size:12px; }
+  button { font:inherit; font-size:15px; padding:9px 18px; border-radius:8px; border:1px solid var(--ink); background:var(--ink); color:#fff; cursor:pointer; white-space:nowrap; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.ghost { background:transparent; color:var(--ink); }
+  .grow { flex:1; min-width:0; }
+  .health { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:8px; }
+  .h { border-radius:8px; padding:8px 10px; font-size:13px; }
+  .h.up { background:var(--okbg); color:var(--ok); } .h.down { background:var(--badbg); color:var(--bad); }
+  .h b { display:block; font-size:14px; }
+  .story { min-height:320px; }
+  .step { display:flex; gap:10px; padding:9px 0; border-bottom:1px solid var(--line); }
+  .step:last-child { border-bottom:0; }
+  .dot { width:10px; height:10px; border-radius:50%; margin-top:8px; flex:none; }
+  .k-info .dot { background:var(--info); } .k-ok .dot { background:var(--ok); } .k-fail .dot { background:var(--bad); }
+  .k-warn .dot { background:var(--warn); } .k-step .dot { background:#9a98a0; }
+  .k-step { padding-left:20px; color:var(--quiet); font-size:14px; }
+  .k-ok .txt { color:var(--ok); font-weight:600; } .k-fail .txt { color:var(--bad); font-weight:600; }
+  .time { color:var(--quiet); font-size:12px; width:62px; flex:none; margin-top:3px; }
+  .verdict { margin-top:12px; padding:12px 14px; border-radius:8px; font-weight:600; }
+  .verdict.ok { background:var(--okbg); color:var(--ok); } .verdict.bad { background:var(--badbg); color:var(--bad); }
+  .muted { color:var(--quiet); font-size:14px; }
+  .kv { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .kv:last-child { border-bottom:0; }
+  a { color:var(--info); }
+  .links a { display:block; padding:5px 0; font-size:14px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MXIP demo console</h1>
+  <span class="lab">Lab only: simulated bank, partner and registry. No real money.</span>
+  <span class="grow"></span>
+  <button class="ghost" id="refresh">Check the system</button>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Is everything running?</h2>
+      <div class="health" id="health"><span class="muted">Checking…</span></div>
+    </div>
+    <div class="card">
+      <h2>Choose what to show</h2>
+      <p class="muted" style="margin-top:-6px">Each button plays one real situation through the whole platform. The story on the right explains every step as it happens.</p>
+      <div id="scenarios"></div>
+    </div>
+  </section>
+  <section>
+    <div class="card story">
+      <h2 id="storyTitle">What is happening</h2>
+      <div id="story"><p class="muted">Pick a situation on the left and press Show me.</p></div>
+      <div id="verdict"></div>
+    </div>
+    <div class="card">
+      <h2>Operations at a glance</h2>
+      <div id="ops"><span class="muted">Loading…</span></div>
+    </div>
+    <div class="card links">
+      <h2>Look deeper</h2>
+      <div id="links"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let polling = null;
+
+async function getJSON(url, opts) { const r = await fetch(url, opts); return r.json(); }
+
+async function loadHealth() {
+  const box = $('health'); box.replaceChildren(el('span', 'muted', 'Checking…'));
+  try {
+    const items = await getJSON('/api/health');
+    box.replaceChildren(...items.map(h => { const d = el('div', 'h ' + (h.up ? 'up' : 'down'));
+      d.append(el('b', null, (h.up ? 'Running: ' : 'Not answering: ') + h.name), el('span', null, h.desc)); return d; }));
+  } catch { box.replaceChildren(el('span', 'muted', 'The console cannot reach its own server.')); }
+}
+
+async function loadOps() {
+  const box = $('ops');
+  try {
+    const o = await getJSON('/api/ops');
+    const rows = [
+      ['Payments waiting for a person to check (open breaks)', o.open_breaks == null ? 'not available' : String(o.open_breaks)],
+      ['Disaster-recovery mode', o.site_mode == null ? 'not available' : (o.site_mode === 'NORMAL' ? 'Normal operation' : 'On hold (recovery in progress)')],
+    ];
+    box.replaceChildren(...rows.map(([k, v]) => { const d = el('div', 'kv'); d.append(el('span', null, k), el('b', null, v)); return d; }));
+  } catch { box.replaceChildren(el('span', 'muted', 'Not available.')); }
+}
+
+async function loadLinks() {
+  const links = await getJSON('/api/links');
+  $('links').replaceChildren(...links.map(l => { const a = el('a', null, l.name); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; return a; }));
+}
+
+async function loadScenarios() {
+  const list = await getJSON('/api/scenarios');
+  $('scenarios').replaceChildren(...list.map(s => {
+    const row = el('div', 'scen'); const txt = el('div', 'grow');
+    txt.append(el('div', 't', s.title), el('div', 'w', s.what), el('div', 's', 'About ' + s.seconds + ' seconds'));
+    const b = el('button', null, 'Show me'); b.onclick = () => start(s); b.dataset.run = '1';
+    row.append(txt, b); return row;
+  }));
+}
+
+function setButtons(disabled) { document.querySelectorAll('button[data-run]').forEach(b => b.disabled = disabled); }
+
+async function start(s) {
+  setButtons(true); $('storyTitle').textContent = s.title; $('verdict').replaceChildren();
+  $('story').replaceChildren(el('p', 'muted', 'Starting…'));
+  const r = await getJSON('/api/scenarios/' + s.id + '/run', { method: 'POST' });
+  clearInterval(polling);
+  polling = setInterval(() => poll(r.id), 1000);
+}
+
+async function poll(id) {
+  const r = await getJSON('/api/runs/' + id);
+  $('story').replaceChildren(...r.steps.map(s => { const d = el('div', 'step k-' + s.kind);
+    d.append(el('span', 'time', s.kind === 'step' ? '' : s.at), el('span', 'dot'), el('span', 'txt', s.text)); return d; }));
+  if (!r.done) return;
+  clearInterval(polling); setButtons(false);
+  $('verdict').replaceChildren(el('div', 'verdict ' + (r.passed ? 'ok' : 'bad'),
+    r.passed ? 'The platform behaved exactly as designed.' : 'This did not go as expected. Check that everything is running, then try again.'));
+  loadOps();
+}
+
+$('refresh').onclick = () => { loadHealth(); loadOps(); };
+loadHealth(); loadOps(); loadLinks(); loadScenarios();
+</script>
+</body>
+</html>

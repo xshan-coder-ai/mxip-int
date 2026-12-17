@@ -1,4 +1,4 @@
-.PHONY: test lint build up down smoke
+.PHONY: test lint build up down smoke demo
 test:            ## unit + integration tests (needs Docker for Testcontainers)
 	cd services/mxtl-ledger && mvn -B -ntp verify
 	integration/mi-extensions/scripts/install-mi-provided-jars.sh
@@ -18,3 +18,5 @@ down:
 	docker compose -f deploy/compose/docker-compose.yml down -v
 smoke:
 	k6 run tests/k6/payments-smoke.js -e BASE_URL=https://localhost:8243/payments/v1 -e TOKEN=$$TOKEN -e INSECURE=1
+demo:            ## demo console for non-technical demos (lab only; start the stack with scripts/e2e/run.sh first)
+	python3 tools/demo-console/server.py

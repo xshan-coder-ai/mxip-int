@@ -70,6 +70,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/e2e -p 'test_*.py' -v
       - name: mxops CLI self-test (tokens from the environment only)
         run: python3 -m unittest discover -s tools/mx-ops -p 'test_*.py' -v
+      - name: Demo console self-test (scenarios on a fake lab, read token, web guards)
+        run: python3 -m unittest discover -s tools/demo-console -p 'test_*.py' -v
 
   deploy-lint:
     name: Helm + manifests
@@ -138,6 +140,8 @@ jobs:
       - name: Run e2e
         id: e2e
         run: scripts/e2e/run.sh
+      - name: Demo console scenarios on the live stack (M31)
+        run: python3 tools/demo-console/server.py --selftest
       - name: Fault cases A-D (Toxiproxy + mock modes)
         run: scripts/e2e/fault-cases.sh
       - name: Webhook cases W1-W4 (signed delivery, 503 retry, receiver down)

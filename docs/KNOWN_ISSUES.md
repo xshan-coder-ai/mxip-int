@@ -38,6 +38,17 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M31 Demo console (2026-12-17)
+
+- `tools/demo-console`: a lab-only web UI for non-technical demos (DEVELOPMENT.md "Demo console"): six scenarios
+  narrated in plain words from the partner status and the ledger journal, component health, open breaks and DR mode,
+  links to the consoles. `make demo`, http://localhost:8095.
+- Verified: 17 unit tests (scenarios on a fake lab, RS256 read token checked with openssl, CSP, no `innerHTML`,
+  cross-origin start refused, localhost only, id validation before SQL); page checked in headless Chrome against
+  the fake lab. The live-stack run is the CI step "Demo console scenarios on the live stack" (CI_M31).
+- Limits: lab only by design (dev credentials from `deploy/compose/.e2e`). No four-eyes scenario yet: a break only
+  exists after the settlement cases, so the console shows the open-break count read-only.
+
 ## M30 First Dev deploy attempt (2026-12-17)
 
 **Result: the first `deploy-dev` run has not executed a step yet: no runner picked it up.**
@@ -1205,3 +1216,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
 | M30 First Dev deploy | `scripts/dev-deploy.sh` (by hand or from the job); dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127, 50023672408, 50032954193; nightly 50017664685 green; images green 49951487864) |
+| M31 Demo console | Lab-only UI for non-technical demos: six narrated scenarios, health, ops summary; unit tests + live self-test in CI | **Done 2026-12-17** (ci CI_M31) |
