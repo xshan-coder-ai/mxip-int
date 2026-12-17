@@ -51,6 +51,14 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
   and no pending environment approval. No online runner has both labels `self-hosted` and `mx-dev`: the runner is
   offline, registered without the custom label `mx-dev`, or registered to another repository or organization group
   this repository cannot use. A re-queued dispatch run starts the deploy as soon as such a runner comes online.
+- **Second attempt, 2026-12-17** (after the runner was reported online and `DEV_DEPLOY_ENABLED` moved to a repository
+  variable): dispatch run 49962594407 (nightly 49969308578 green on the same commit) built, scanned and signed the images. `deploy-dev` was then queued with no runner
+  assigned for more than 18 minutes before a cancel, and again for more than 20 minutes after `rerun --failed`. No
+  environment approval was pending either time. The repository is owned by a **user account**, so only runners
+  registered on `xshan-coder-ai/mxip-int` itself can take its jobs: a runner on another repository (for example one
+  registered before the payx-int rename to a different repository) or one without the custom label `mx-dev` never
+  matches. The job stays queued for up to 24 hours and starts as soon as a matching runner connects. Kind e2e passed on
+  the rerun after a Maven Central parent-POM fetch failure.
 - Fixed on the way (main CI was red at a7e7609):
   - The `webhook-signer` image build failed on an Ubuntu mirror serving a mismatched index during sync. The ledger and
     signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.
@@ -1159,4 +1167,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
-| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no `self-hosted, mx-dev` runner online** (dispatch 49955916673; images green 49951487864) |
+| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407; images green 49951487864) |
