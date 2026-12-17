@@ -146,6 +146,12 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
   fails if one breaks or holds a password or private key. Images come from GHCR (`ghcr.io/xshan-coder-ai/mxip-int/...`)
   by digest; `mxtl.migrationsImage` names the Flyway image; `mxtl.approvals.externalSecret.path` makes the chart create
   the approvals key Secret from Vault.
+- **Dev deploy by hand** (no GitHub runner needed): from a machine whose kube context reaches Dev, with `kubectl`,
+  `helm`, `apictl`, `k6`, `jq`, `curl`, `docker` (and `cosign` to check signatures) and `docker login ghcr.io`:
+  export the non-secret settings (`SHA`, `APIM_URL`, `TOKEN_URL`, `API_URL`, `PARTNER_CLIENT_ID`, `PARTNER_CERT_FILE`,
+  `PARTNER_KEY_FILE`), read the secrets with `read -rs APIM_PASSWORD; export APIM_PASSWORD` (likewise `APIM_USER`,
+  `PARTNER_CLIENT_SECRET`) so they stay out of shell history, then `DRY_RUN=1 scripts/dev-deploy.sh` and
+  `scripts/dev-deploy.sh`. Keep the partner key file outside the repository and delete it afterwards.
 - **`deploy-dev` job** (self-hosted runner `mx-dev`, GitHub environment `dev`, enabled by the **repository** variable `DEV_DEPLOY_ENABLED=true`, because an environment variable is not visible to the job's `if:`; or run `gh workflow run ci.yml --ref main -f deploy_dev=true`). The runner must be online with both labels `self-hosted` and `mx-dev`:
   installs `mxip-core` (ledger, webhook signer), `mxip-int` (MI) and `mxip-ops` with `values-dev.yaml` and the digests
   the `images` job just built and signed, imports the API, mints a fresh partner token and runs the k6 smoke over

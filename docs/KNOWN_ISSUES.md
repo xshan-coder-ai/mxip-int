@@ -89,6 +89,13 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
   UTC the API still returned it and both its jobs as `queued`, no runner, last updated 07:13 UTC, while other runs in
   the same responses showed live progress. Dispatch run 50032954193: all test and image jobs green; `deploy-dev`
   queued from 11:04 UTC with no runner (40 minutes at the last check).
+- **Alternate route (2026-12-17):** `scripts/dev-deploy.sh` runs the whole Dev deploy (signed digests, preflight,
+  Helm, API import, fresh token, k6 smoke, post-deploy) from any machine whose kube context and network reach Dev, so
+  the first Dev deploy no longer waits for the runner. The `deploy-dev` job now calls the same script with the digests
+  from the images job. It resolves digests from `SHA=<main commit>` (docker buildx), checks the cosign signature
+  (identity: ci.yml on main) when cosign is installed, and has `DRY_RUN=1` and `SKIP=<steps>`. Verified here: syntax,
+  the dry run, refusal of a malformed digest and of missing tools; this workspace cannot reach GHCR or Dev, so the
+  digest lookup and the live steps are untested.
 - Fixed on the way (main CI was red at a7e7609):
   - The `webhook-signer` image build failed on an Ubuntu mirror serving a mismatched index during sync. The ledger and
     signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.
@@ -1197,4 +1204,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
-| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127, 50023672408, 50032954193; nightly 50017664685 green; images green 49951487864) |
+| M30 First Dev deploy | `scripts/dev-deploy.sh` (by hand or from the job); dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127, 50023672408, 50032954193; nightly 50017664685 green; images green 49951487864) |

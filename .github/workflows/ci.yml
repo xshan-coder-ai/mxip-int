@@ -318,34 +318,19 @@ jobs:
     environment: dev
     steps:
       - uses: actions/checkout@v5
-      - name: Preflight (cluster, namespaces, NetworkPolicies, pull secret, Vault store, apictl env)
+      - name: Deploy (scripts/dev-deploy.sh - the same script works by hand from any machine that reaches Dev)
         env:
+          # images by the digests the images job just built, scanned and signed
+          LEDGER_DIGEST: ${{ needs.images.outputs.ledger }}
+          MIGRATIONS_DIGEST: ${{ needs.images.outputs.migrations }}
+          MI_DIGEST: ${{ needs.images.outputs.mi }}
+          MXOPS_DIGEST: ${{ needs.images.outputs.mxops }}
+          SIGNER_DIGEST: ${{ needs.images.outputs.signer }}
           APIM_URL: ${{ vars.DEV_APIM_URL }}
-        run: scripts/ci/dev-preflight.sh
-      - name: Helm upgrade (Z3 then Z2, then mx-ops), images by the digests just signed
-        env:
-          VALUES: deploy/environments/values-dev.yaml
-        run: |
-          helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core -f "$VALUES" \
-            --set mxtl.enabled=true --set webhookSigner.enabled=true \
-            --set mxtl.image.digest=${{ needs.images.outputs.ledger }} \
-            --set mxtl.migrationsImage.digest=${{ needs.images.outputs.migrations }} \
-            --set webhookSigner.image.digest=${{ needs.images.outputs.signer }} --atomic --timeout 10m
-          helm upgrade --install mxip-int deploy/helm/mxip -n mx-z2-int -f "$VALUES" \
-            --set mi.enabled=true --set mi.image.digest=${{ needs.images.outputs.mi }} --atomic --timeout 10m
-          helm upgrade --install mxip-ops deploy/helm/mxip -n mx-ops -f "$VALUES" \
-            --set opsTools.enabled=true --set opsTools.cronJob.enabled=true \
-            --set opsTools.image.digest=${{ needs.images.outputs.mxops }} --atomic --timeout 5m
-      - name: Import API to APIM dev
-        run: |
-          printf '%s' "$APIM_PASSWORD" | apictl login dev -k --username "$APIM_USER" --password-stdin   # never on a command line
-          apictl import api -f apim/payments-api -e dev --params apim/payments-api/Params/api_params.yaml --update --rotate-revision -k
-        env:
           APIM_USER: ${{ secrets.APIM_DEV_USER }}
           APIM_PASSWORD: ${{ secrets.APIM_DEV_PASSWORD }}
-      - name: Mint a fresh partner token (client credentials through the edge, partner mTLS)
-        env:
           TOKEN_URL: ${{ vars.DEV_TOKEN_URL }}
+          API_URL: ${{ vars.DEV_API_URL }}
           PARTNER_CLIENT_ID: ${{ secrets.DEV_PARTNER_CLIENT_ID }}
           PARTNER_CLIENT_SECRET: ${{ secrets.DEV_PARTNER_CLIENT_SECRET }}
           PARTNER_CERT: ${{ secrets.DEV_PARTNER_CERT }}
@@ -354,15 +339,9 @@ jobs:
           umask 077; mkdir -p "$RUNNER_TEMP/partner"
           printf '%s\n' "$PARTNER_CERT" > "$RUNNER_TEMP/partner/client.pem"
           printf '%s\n' "$PARTNER_KEY" > "$RUNNER_TEMP/partner/client.key"
-          TOKEN=$(PARTNER_CERT_FILE="$RUNNER_TEMP/partner/client.pem" PARTNER_KEY_FILE="$RUNNER_TEMP/partner/client.key" scripts/ci/partner-token.sh)
-          echo "::add-mask::$TOKEN"
-          echo "TOKEN=$TOKEN" >> "$GITHUB_ENV"        # k6 reads it from the environment, never from its command line
-      - name: Smoke + invariant check
-        run: |
-          k6 run tests/k6/payments-smoke.js -e BASE_URL=${{ vars.DEV_API_URL }} \
-            -e CLIENT_CERT="$RUNNER_TEMP/partner/client.pem" -e CLIENT_KEY="$RUNNER_TEMP/partner/client.key"
-      - name: Post-deploy checks (ExternalSecrets Ready incl. the approvals key; mx-ops-probe CronJob)
-        run: scripts/ci/dev-postdeploy.sh
+          unset PARTNER_CERT PARTNER_KEY
+          PARTNER_CERT_FILE="$RUNNER_TEMP/partner/client.pem" PARTNER_KEY_FILE="$RUNNER_TEMP/partner/client.key" \
+            scripts/dev-deploy.sh
       - name: Remove the partner key from the runner
         if: always()
         run: rm -rf "$RUNNER_TEMP/partner"
