@@ -1,0 +1,28 @@
+name: runner-probe
+
+# Manual diagnostic for the Dev runner (M30): shows whether any self-hosted runner takes this repository's jobs,
+# whether one with the mx-dev label does, and which deploy tools it has. No secrets, no cluster writes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  any-self-hosted:
+    runs-on: [self-hosted]
+    timeout-minutes: 5
+    steps:
+      - run: echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH"
+  mx-dev:
+    runs-on: [self-hosted, mx-dev]
+    timeout-minutes: 5
+    steps:
+      - name: Runner and deploy tools
+        run: |
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH"
+          for t in kubectl helm apictl k6 curl jq; do
+            if command -v "$t" >/dev/null 2>&1; then echo "ok      $t $(command -v "$t")"; else echo "MISSING $t"; fi
+          done
+          kubectl version --client 2>/dev/null | head -1 || true
+          kubectl cluster-info 2>&1 | head -1 || true
