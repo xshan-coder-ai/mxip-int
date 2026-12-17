@@ -67,6 +67,11 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
   jobs at all, whatever its labels. The runner's service is not connected to GitHub (the Runners page can show the
   last state for a while), it was registered with a token for another repository, or its process is not running
   (`./run.sh` / `svc.sh status` on the host). Its `_diag/Runner_*.log` names the cause.
+- **Fourth attempt, 2026-12-17** (runner reported `Listening for Jobs` and a passing `runner-probe`): no passing probe
+  run exists in this repository. Probe runs 49982321287 and 49998729746 stayed queued (about 45 minutes for the second).
+  Dispatch run 49998746310 (`deploy_dev=true`) passed all six test jobs and the images job; `deploy-dev` then queued
+  with no runner. A probe that passes shows its run id and the runner name under this repository's Actions →
+  runner-probe; if it passed elsewhere, that runner is registered to another repository.
 - Fixed on the way (main CI was red at a7e7609):
   - The `webhook-signer` image build failed on an Ubuntu mirror serving a mismatched index during sync. The ledger and
     signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.
@@ -1175,4 +1180,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M27 Outbox order stress | Nightly stress of concurrent gate pumps, quick re-drives and outcomes; O24 per payment; lock-wait evidence | **Done 2026-12-16** (ci 49787641746; nightly 49787651422, 49793996870, 49800628082) |
 | M28 Environment values + dev deploy | values-dev/qa/prod rendered in CI, deploy-dev on GHCR digests with a fresh partner token, approvals ExternalSecret, signer image | **Done 2026-12-16** (ci 49823719764, nightly 49824161034) |
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
-| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287; images green 49951487864) |
+| M30 First Dev deploy | Dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310; images green 49951487864) |
