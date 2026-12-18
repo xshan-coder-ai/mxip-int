@@ -182,7 +182,7 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   `ops-viewer`, ≤ 15 min, reusable, not recorded). It is required on the ops GETs on both ports; MI's reads (a payment's
   status, the live quote, the file register lookup) need none.
 
-### P-016 The migration Job's Secret comes from a hook ExternalSecret in the chart — Proposed (M37)
+### P-016 The migration Job's Secret comes from a hook ExternalSecret in the chart — Final (M37, approved 2026-12-18)
 - **Problem:** the `mxtl-migrate-<revision>` Job is a `pre-install,pre-upgrade` hook and reads Secret `mxtl-owner`.
   With `global.externalSecrets: true` (Dev, QA, prod) that Secret comes from the `mxtl-owner` ExternalSecret, which was
   a normal release resource. Helm creates every pre-install hook before any normal resource, so on a **first** install

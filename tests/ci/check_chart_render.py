@@ -6,6 +6,8 @@
   PDB    the mxtl PodDisruptionBudget follows the replica floor and allows at least one voluntary disruption.
 
 Usage: check_chart_render.py RENDERED.yaml [--pdb minAvailable=N | --pdb maxUnavailable=N] [--no-external-secrets]
+                              [--show]
+  --show  also print the hook ordering and the PDB as rendered (scripts/dev-deploy.sh uses it, dry run included)
 """
 import sys
 
@@ -68,6 +70,17 @@ def main(argv):
     if "minAvailable" in spec and replicas is not None and spec["minAvailable"] >= replicas:
         fail(f"mxtl PDB minAvailable {spec['minAvailable']} >= replicas {replicas}: no node could ever be drained")
 
+    if "--show" in args:
+        def hook(d):
+            a = d["metadata"].get("annotations", {})
+            return (f"hook={a.get('helm.sh/hook', '-')} weight={a.get('helm.sh/hook-weight', '0')} "
+                    f"delete={a.get('helm.sh/hook-delete-policy', '-')}")
+        if owner:
+            print(f"  render  ExternalSecret/mxtl-owner  {hook(owner)} "
+                  f"creationPolicy={owner['spec'].get('target', {}).get('creationPolicy', 'Owner')}")
+        print(f"  render  Job/{jobs[0]['metadata']['name']}  {hook(jobs[0])}")
+        print(f"  render  PodDisruptionBudget/mxtl  "
+              f"{' '.join(f'{k}={v}' for k, v in spec.items() if k != 'selector')}  (Deployment replicas {replicas})")
     print(f"check_chart_render: OK {path} (PDB {({k: spec[k] for k in spec if k != 'selector'})}, "
           f"owner ExternalSecret {'hook' if owner else 'absent'})")
     return 0

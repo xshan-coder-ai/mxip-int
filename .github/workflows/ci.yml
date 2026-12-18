@@ -118,6 +118,18 @@ jobs:
             python3 tests/ci/check_chart_render.py /tmp/env-$e.yaml --pdb $pdb
             cat /tmp/env-$e.yaml >> /tmp/rendered.yaml
           done
+      - name: dev-deploy dry run renders and checks the Dev releases (M37)
+        run: |
+          # Placeholder digests: the dry run changes nothing and reaches no registry or cluster; it renders the three
+          # Dev releases with the exact deploy arguments and runs tests/ci/check_chart_render.py on mxip-core.
+          F="sha256:$(printf 'a%.0s' $(seq 1 64))"
+          DRY_RUN=1 SKIP=verify LEDGER_DIGEST=$F MIGRATIONS_DIGEST=$F MI_DIGEST=$F MXOPS_DIGEST=$F SIGNER_DIGEST=$F \
+            scripts/dev-deploy.sh | tee /tmp/dry.txt
+          grep -q 'ExternalSecret/mxtl-owner  hook=pre-install,pre-upgrade weight=-5 delete=before-hook-creation creationPolicy=Orphan' /tmp/dry.txt
+          grep -q 'Job/mxtl-migrate-1  hook=pre-install,pre-upgrade weight=0' /tmp/dry.txt
+          grep -q 'PodDisruptionBudget/mxtl  minAvailable=1  (Deployment replicas 2)' /tmp/dry.txt
+          grep -q 'helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core -f deploy/environments/values-dev.yaml' /tmp/dry.txt
+          grep -q 'DRY RUN done (nothing changed)' /tmp/dry.txt
       - name: kubeconform
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
