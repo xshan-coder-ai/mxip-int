@@ -82,7 +82,7 @@
       <h2>Operations at a glance</h2>
       <div id="ops"><span class="muted">Loading…</span></div>
     </div>
-    <div class="card links">
+    <div class="card links" id="linksCard">
       <h2>Look deeper</h2>
       <div id="links"></div>
     </div>
@@ -94,6 +94,26 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 let polling = null;
 
 async function getJSON(url, opts) { const r = await fetch(url, opts); return r.json(); }
+
+// Like getJSON, but a refused or failed request becomes { ok: false, message } instead of a body the page misreads.
+async function call(url, opts) {
+  try {
+    const r = await fetch(url, opts);
+    let body = null; try { body = await r.json(); } catch { body = null; }
+    if (r.ok && body) return { ok: true, body };
+    const why = body && body.error ? body.error : 'HTTP ' + r.status;
+    return { ok: false, message: r.status === 403
+      ? 'The console refused this action because the page was opened from an address it does not accept (' + location.origin + '). The presenter can allow it with DEMO_ALLOWED_ORIGINS.'
+      : 'The console could not do this (' + why + ').' };
+  } catch { return { ok: false, message: 'The console cannot reach its own server. The link may be down.' }; }
+}
+
+const isLocalPage = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
+function failRun(message) {
+  clearInterval(polling); polling = null; setButtons(false); $('ask').replaceChildren();
+  $('verdict').replaceChildren(el('div', 'verdict bad', message));
+}
 
 async function loadHealth() {
   const box = $('health'); box.replaceChildren(el('span', 'muted', 'Checking…'));
@@ -117,7 +137,9 @@ async function loadOps() {
 }
 
 async function loadLinks() {
-  const links = await getJSON('/api/links');
+  // Console links point at the presenter's own machine; from anywhere else they cannot open, so hide them.
+  const links = (await getJSON('/api/links')).filter(l => isLocalPage || !l.local_only);
+  $('linksCard').hidden = links.length === 0;
   $('links').replaceChildren(...links.map(l => { const a = el('a', null, l.name); a.href = l.url; a.target = '_blank'; a.rel = 'noopener'; return a; }));
 }
 
@@ -136,13 +158,17 @@ function setButtons(disabled) { document.querySelectorAll('button[data-run]').fo
 async function start(s) {
   setButtons(true); $('storyTitle').textContent = s.title; $('verdict').replaceChildren(); $('ask').replaceChildren();
   $('story').replaceChildren(el('p', 'muted', 'Starting…'));
-  const r = await getJSON(s.id === 'reset' ? '/api/reset' : '/api/scenarios/' + s.id + '/run', { method: 'POST' });
+  const res = await call(s.id === 'reset' ? '/api/reset' : '/api/scenarios/' + s.id + '/run', { method: 'POST' });
   clearInterval(polling);
-  polling = setInterval(() => poll(r.id), 1000);
+  if (!res.ok || !res.body.id) { $('story').replaceChildren(); return failRun(res.ok ? 'The console did not start this run.' : res.message); }
+  const id = res.body.id;
+  polling = setInterval(() => poll(id), 1000);
 }
 
 async function poll(id) {
-  const r = await getJSON('/api/runs/' + id);
+  const res = await call('/api/runs/' + id);
+  if (!res.ok) return failRun(res.message);
+  const r = res.body;
   $('story').replaceChildren(...r.steps.map(s => { const d = el('div', 'step k-' + s.kind);
     d.append(el('span', 'time', s.kind === 'step' ? '' : s.at), el('span', 'dot'), el('span', 'txt', s.text)); return d; }));
   showChoices(r);
@@ -164,7 +190,8 @@ function showChoices(r) {
   const box = el('div', 'ask'); box.append(el('p', null, r.waiting.prompt + ' You decide:'));
   r.waiting.choices.forEach(c => { const b = el('button', null, c.label);
     b.onclick = async () => { box.querySelectorAll('button').forEach(x => x.disabled = true);
-      await fetch('/api/runs/' + r.id + '/choose/' + c.id, { method: 'POST' }); };
+      const res = await call('/api/runs/' + r.id + '/choose/' + c.id, { method: 'POST' });
+      if (!res.ok) { box.querySelectorAll('button').forEach(x => x.disabled = false); box.append(el('p', 'muted', res.message)); } };
     box.append(b); });
   $('ask').replaceChildren(box);
 }

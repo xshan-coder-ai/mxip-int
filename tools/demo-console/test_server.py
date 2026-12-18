@@ -452,6 +452,61 @@ class Web(unittest.TestCase):
     def test_unknown_scenario_is_404(self):
         self.assertEqual(self.req("/api/scenarios/nope/run", "POST")[0], 404)
 
+    def test_tunnel_origin_is_refused_unless_configured(self):
+        tunnel = "https://dipped-cabbage-magma.ngrok-free.dev"
+        self.assertEqual(self.req("/api/scenarios/no_token/run", "POST", {"Origin": tunnel})[0], 403)
+        saved = S.EXTRA_ORIGINS
+        S.EXTRA_ORIGINS = S.parse_origins(tunnel + "/")[0]
+        try:
+            self.assertEqual(self.req("/api/scenarios/no_token/run", "POST", {"Origin": tunnel})[0], 202)
+            self.assertEqual(self.req("/api/reset", "POST", {"Origin": tunnel.upper()})[0], 202)
+            st, _, body = self.req("/api/scenarios/no_token/run", "POST", {"Origin": tunnel})
+            rid = json.loads(body)["id"]
+            self.assertEqual(self.req(f"/api/runs/{rid}/choose/propose", "POST", {"Origin": tunnel})[0], 409)  # past the origin check
+            self.assertEqual(self.req("/api/reset", "POST", {"Origin": "https://evil.example"})[0], 403)
+            self.assertEqual(self.req("/api/reset", "POST", {"Origin": tunnel + ".evil.example"})[0], 403)
+        finally:
+            S.EXTRA_ORIGINS = saved
+
+    def test_localhost_stays_allowed_by_default(self):
+        self.assertEqual(self.req("/api/reset", "POST", {"Origin": f"http://localhost:{S.PORT}"})[0], 202)
+        self.assertEqual(self.req("/api/reset", "POST", {"Origin": f"http://127.0.0.1:{S.PORT}"})[0], 202)
+
+    def test_links_say_which_open_only_on_the_presenters_machine(self):
+        st, _, body = self.req("/api/links")
+        links = json.loads(body)
+        self.assertEqual(len(links), len(S.LINKS))
+        self.assertTrue(all(l["local_only"] for l in links))      # every console link is localhost today
+        self.assertFalse(S.is_local_url("https://grafana.example.org"))
+        self.assertTrue(S.is_local_url("https://127.0.0.1:9443/publisher"))
+
+    def test_page_reports_a_refused_start_instead_of_polling(self):
+        with open(os.path.join(S.HERE, "index.html")) as f:
+            page = f.read()
+        self.assertNotIn("getJSON(s.id === 'reset'", page)       # the old start read r.id from an error body
+        self.assertIn("if (!res.ok || !res.body.id)", page)
+        self.assertIn("failRun(res.message)", page)
+        self.assertIn("!l.local_only", page)
+
+
+class Origins(unittest.TestCase):
+    def test_parse_keeps_exact_origins_and_rejects_the_rest(self):
+        valid, invalid = S.parse_origins(" https://A.ngrok-free.dev/ , http://10.0.0.5:8095,,*,https://x.dev/path,ftp://h ")
+        self.assertEqual(valid, ["https://a.ngrok-free.dev", "http://10.0.0.5:8095"])
+        self.assertEqual(invalid, ["*", "https://x.dev/path", "ftp://h"])
+        self.assertEqual(S.parse_origins(None), ([], []))
+
+    def test_main_refuses_to_start_with_a_bad_origin(self):
+        saved = os.environ.get("DEMO_ALLOWED_ORIGINS")
+        os.environ["DEMO_ALLOWED_ORIGINS"] = "*"
+        try:
+            self.assertEqual(S.main([]), 2)
+        finally:
+            if saved is None:
+                os.environ.pop("DEMO_ALLOWED_ORIGINS")
+            else:
+                os.environ["DEMO_ALLOWED_ORIGINS"] = saved
+
 
 if __name__ == "__main__":
     unittest.main()

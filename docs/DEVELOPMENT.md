@@ -205,6 +205,14 @@ lab action tokens from the per-run dev key (operator ops.a, approvers ops.a and 
 break, valid 5 minutes. Running it in a lab also opens TIMING (not yet due) MISSING_IN_FILE breaks for other
 completed payments that no settlement file has listed; the open-break count leaves those out.
 
+**Remote demo through a tunnel** (for example ngrok to port 8095): actions (`POST` to start a run, reset, or choose)
+are refused (403) from any origin other than `http://localhost:<port>` / `http://127.0.0.1:<port>`. Allow the tunnel's
+exact origin with `DEMO_ALLOWED_ORIGINS=https://name.ngrok-free.dev make demo` (comma-separated, `scheme://host[:port]`;
+no paths or wildcards; the console refuses to start on a malformed entry). Anyone who has the URL can then run the
+lab scenarios, so stop the tunnel after the demo. The console links (Grafana, Publisher, RabbitMQ, Jaeger) point at
+localhost, so the page hides them when it is not opened from localhost; a refused or failed action is shown on the
+page instead of leaving the story on "Starting…".
+
 ### Between audiences: reset and presenter script (M33)
 
 - **Prepare for the next audience** (button; `POST /api/reset`; `--selftest reset`): closes leftover demo breaks
