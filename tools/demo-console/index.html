@@ -55,6 +55,8 @@
   <h1>MXIP demo console</h1>
   <span class="lab">Lab only: simulated bank, partner and registry. No real money.</span>
   <span class="grow"></span>
+  <a href="/script" target="_blank" rel="noopener" style="font-size:14px">Presenter script</a>
+  <button class="ghost" id="reset" data-run="1">Prepare for the next audience</button>
   <button class="ghost" id="refresh">Check the system</button>
 </header>
 <main>
@@ -134,7 +136,7 @@ function setButtons(disabled) { document.querySelectorAll('button[data-run]').fo
 async function start(s) {
   setButtons(true); $('storyTitle').textContent = s.title; $('verdict').replaceChildren(); $('ask').replaceChildren();
   $('story').replaceChildren(el('p', 'muted', 'Starting…'));
-  const r = await getJSON('/api/scenarios/' + s.id + '/run', { method: 'POST' });
+  const r = await getJSON(s.id === 'reset' ? '/api/reset' : '/api/scenarios/' + s.id + '/run', { method: 'POST' });
   clearInterval(polling);
   polling = setInterval(() => poll(r.id), 1000);
 }
@@ -147,7 +149,9 @@ async function poll(id) {
   if (!r.done) return;
   clearInterval(polling); setButtons(false);
   $('verdict').replaceChildren(el('div', 'verdict ' + (r.passed ? 'ok' : 'bad'),
-    r.passed ? 'The platform behaved exactly as designed.' : 'This did not go as expected. Check that everything is running, then try again.'));
+    r.scenario === 'reset'
+      ? (r.passed ? 'Ready for the next audience.' : 'Not fully tidy; see the last lines above.')
+      : (r.passed ? 'The platform behaved exactly as designed.' : 'This did not go as expected. Check that everything is running, then try again.')));
   loadOps();
 }
 
@@ -165,6 +169,7 @@ function showChoices(r) {
   $('ask').replaceChildren(box);
 }
 
+$('reset').onclick = () => start({ id: 'reset', title: 'Prepare for the next audience' });
 $('refresh').onclick = () => { loadHealth(); loadOps(); };
 loadHealth(); loadOps(); loadLinks(); loadScenarios();
 </script>

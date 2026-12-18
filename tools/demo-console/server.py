@@ -191,6 +191,16 @@ class Lab:
                         "AND status NOT IN ('CLOSED','TIMING') ORDER BY break_id DESC LIMIT 1")
         return (int(row.split("\t")[0]), row.split("\t")[1]) if row else None
 
+    def demo_breaks(self):
+        """Open breaks on demo payments (op_payment_ref DEMO-...): [(break_id, break_type, status)]."""
+        out = self._sql("SELECT b.break_id, b.break_type, b.status FROM mx_recon_break b JOIN mx_transaction t "
+                        "USING (mx_txn_id) WHERE t.op_payment_ref LIKE 'DEMO-%' "
+                        "AND b.status NOT IN ('CLOSED','TIMING') ORDER BY b.break_id")
+        return [(int(a), t, st) for a, t, st in (line.split("\t") for line in out.splitlines() if line.count("\t") == 2)]
+
+    def timing_count(self):
+        return int(self._sql("SELECT count(*) FROM mx_recon_break WHERE status = 'TIMING'") or "0")
+
     def ledger_state(self, mx_txn_id):
         if not ULID.match(mx_txn_id or ""):
             raise LabError("not a payment id")
@@ -229,6 +239,8 @@ class Run:
         """Pause until the presenter picks one of `choices` [(id, label)] in the page (or the selftest's next pick)."""
         if self._auto is not None:
             pick = self._auto.pop(0)
+            if pick == "__stop__":
+                raise LabError("the presenter walked away (selftest stop)")
             self.say("choice", f"{prompt} {dict(choices)[pick]}.")
             return pick
         with self.lock:
@@ -500,6 +512,88 @@ def sc_four_eyes(run, lab):
     return False
 
 
+def _wait_file(lab, name, seconds):
+    end, status = time.time() + seconds, ""
+    while time.time() < end:
+        status = lab.file_status(name)
+        if status in ("DONE", "QUARANTINED"):
+            return status
+        time.sleep(3)
+    return status
+
+
+def sc_reset(run, lab):
+    """Between audiences: close leftover demo cases with the four-eyes flow; let a full bank file match the
+    not-yet-due cases. Lab only, like everything here."""
+    run.say("info", "Getting the lab ready for the next audience: tidying up what earlier demos left behind.")
+    closed, left = 0, []
+    for b, btype, status in lab.demo_breaks():
+        if btype != "FIELD_MISMATCH" or status not in ("OPEN", "ESCALATED", "INVESTIGATING", "BANK_QUERY", "PROPOSED"):
+            left.append(f"case {b} ({btype.replace('_', ' ').lower()}, {status.lower()})")
+            continue
+        if status in ("OPEN", "ESCALATED"):
+            st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/acknowledge", {"actor": "ops.a"},
+                              operator=lab.action_token("ops.a", "operator", "break.acknowledge", b))
+            status = "INVESTIGATING" if st == 200 else status
+        if status == "BANK_QUERY":
+            st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/bank-answer",
+                              {"actor": "ops.a", "note": "NGB letter: posted amount corrected (demo reset)"},
+                              operator=lab.action_token("ops.a", "operator", "break.bank-answer", b))
+            status = "INVESTIGATING" if st == 200 else status
+        if status == "INVESTIGATING":
+            st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/propose",
+                              {"operator": "ops.a", "target": "SETTLED",
+                               "ngb_letter": "NGB letter: posted amount corrected (demo reset)"},
+                              operator=lab.action_token("ops.a", "operator", "break.propose", b))
+            status = "PROPOSED" if st == 200 else status
+        if status == "PROPOSED":
+            st = 0
+            for approver in ("ops.b", "ops.c"):           # never the proposer: four-eyes holds during a reset too
+                st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/approve", {"approver": approver},
+                                  approver=lab.action_token(approver, "approval", "break.approve", b))
+                if st == 200:
+                    break
+            if st == 200:
+                closed += 1
+                continue
+        left.append(f"case {b} (could not be closed automatically; it is {status.lower()})")
+    if closed:
+        run.say("ok", f"Closed {closed} leftover demo case{'s' if closed != 1 else ''} the proper way: Sara proposed "
+                      "the fix and a second officer approved it, exactly as in \"Two people must agree\".")
+    else:
+        run.say("ok", "No leftover demo cases to close.")
+
+    waiting = lab.timing_count()
+    if waiting:
+        run.say("info", f"{waiting} payment{'s are' if waiting != 1 else ' is'} waiting for the bank's end-of-day "
+                        "file (not yet due, so nobody needs to act). Asking the bank simulator for a complete file.")
+        time.sleep(2)                               # the file's cut-off must follow every completed payment
+        seq = lab.next_file_seq()
+        st, txt = lab.http("POST", NGB_ADMIN + "/settlement-file", {"file_seq": seq}, {"Content-Type": "application/json"})
+        if st != 201:
+            run.say("fail", f"The bank simulator did not write its file (HTTP {st}).")
+            return False
+        name = json.loads(txt)["name"]
+        status = _wait_file(lab, name, 240)
+        if status != "DONE":
+            run.say("fail", f"The bank's file {name} was not reconciled within 4 minutes (status: {status or 'not seen'}).")
+            return False
+        still = lab.timing_count()
+        matched = waiting - still if still <= waiting else 0
+        run.say("ok", f"The bank's complete file {name} matched {matched} of them.")
+        if still:
+            left.append(f"{still} payment{'s' if still != 1 else ''} still waiting for a bank file")
+    else:
+        run.say("ok", "No payments are waiting for the bank's file.")
+
+    if left:
+        run.say("warn", "Left for a person to look at: " + "; ".join(left) + ".")
+        return False
+    run.say("ok", "The lab is ready: no open demo cases, nothing waiting on the bank. Press \"Check the system\" "
+                  "to confirm everything is green.")
+    return True
+
+
 SCENARIOS = {  # id: (title, what the audience will see, function, seconds)
     "normal": ("Send a normal payment", "A transfer goes in, reaches the bank, and completes.", sc_normal, 10),
     "insufficient": ("Customer has too little money", "The bank refuses it; no money moves; the partner is told.",
@@ -513,12 +607,59 @@ SCENARIOS = {  # id: (title, what the audience will see, function, seconds)
     "four_eyes": ("Two people must agree", "The bank reports a different amount; you play two officers fixing it.",
                   sc_four_eyes, 60),
 }
+# Presenter script (GET /script): what to press, what to say, what the audience should notice. One printed page.
+SCRIPT = {
+    "normal": ("Press Show me.", "A partner sends a transfer. MXIP answers at once with a tracking number, but promises "
+               "nothing until the bank confirms.", "The status changes from \"in progress\" to \"completed\"."),
+    "insufficient": ("Press Show me.", "The customer does not have enough money. The bank refuses, and MXIP passes that "
+                     "on honestly: no money moves.", "The story ends with \"failed\"; nothing was taken."),
+    "late": ("Press Show me, then talk while it waits (about a minute).",
+             "The bank is slow. Instead of guessing, MXIP marks the payment unknown and asks the bank what happened.",
+             "\"Asking the bank what happened\", then \"completed\". The late answer is ignored safely."),
+    "duplicate": ("Press Show me.", "The partner's network hiccups and the same request arrives twice.",
+                  "Both requests get the same tracking number: the customer is charged once."),
+    "conflict": ("Press Show me.", "The partner reuses a request key for a different amount by mistake.",
+                 "The second request is refused instead of being processed."),
+    "no_token": ("Press Show me.", "Someone without credentials tries to send money.",
+                 "Stopped at the gateway; it never reaches the ledger or the bank."),
+    "four_eyes": ("Press Show me. At the purple buttons: Sara takes the case; then Sara approves herself; then Omar.",
+                  "The bank's end-of-day file disagrees by 1 IQD. A person must check, and no one may approve their own fix.",
+                  "Sara's own approval is refused; Omar's is accepted and the case closes."),
+}
+
+
+def script_html():
+    esc = lambda t: (t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    rows = "".join(
+        f"<tr><td><b>{i}. {esc(SCENARIOS[k][0])}</b><br><span class=q>about {SCENARIOS[k][3]} s</span></td>"
+        f"<td>{esc(SCRIPT[k][0])}</td><td>{esc(SCRIPT[k][1])}</td><td>{esc(SCRIPT[k][2])}</td></tr>"
+        for i, k in enumerate(SCENARIOS, 1))
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>MXIP demo: presenter script</title>
+<style>@page {{ size: A4 landscape; margin: 12mm; }}
+body {{ font: 12px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f1f1e; margin: 16px; }}
+h1 {{ font-size: 18px; margin: 0 0 4px; }} p {{ margin: 4px 0 10px; }} .q {{ color: #5f5e5a; font-size: 11px; }}
+table {{ border-collapse: collapse; width: 100%; }} th, td {{ border: 1px solid #d9d7cf; padding: 6px 8px; vertical-align: top; text-align: left; }}
+th {{ background: #f2f1ec; font-weight: 600; }} ol {{ margin: 4px 0 10px 18px; padding: 0; }}
+.noprint {{ margin-bottom: 10px; }} @media print {{ .noprint {{ display: none; }} body {{ margin: 0; }} }}</style></head>
+<body><div class="noprint"><button onclick="window.print()">Print this page</button></div>
+<h1>MXIP demo: presenter script</h1>
+<p class="q">Lab only: simulated bank (NGB), partner (Orbit Pay) and registry (CPR). No real money moves.</p>
+<b>Before the audience arrives</b>
+<ol><li>Start the lab (<code>scripts/e2e/run.sh</code>) and the console (<code>make demo</code>); open http://localhost:{PORT}.</li>
+<li>Press <b>Prepare for the next audience</b> and wait for \u201cThe lab is ready\u201d.</li>
+<li>Press <b>Check the system</b>: every tile should be green.</li></ol>
+<table><tr><th style="width:18%">Situation</th><th style="width:22%">You do</th><th style="width:32%">You say</th>
+<th style="width:28%">The audience should notice</th></tr>{rows}</table>
+<p class="q">Each story ends with \u201cThe platform behaved exactly as designed\u201d. If it says otherwise, press Check the
+system, then Prepare for the next audience, and run it again.</p></body></html>"""
+
 AUTO = {"four_eyes": ["propose", "self", "second"]}   # selftest: the presenter's clicks
 
 
 def execute(run, lab):
     try:
-        run.passed = bool(SCENARIOS[run.scenario][2](run, lab))
+        fn = sc_reset if run.scenario == "reset" else SCENARIOS[run.scenario][2]
+        run.passed = bool(fn(run, lab))
     except LabError as e:
         run.say("fail", str(e))
         run.passed = False
@@ -579,6 +720,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
+        elif self.path == "/script":
+            b = script_html().encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
         elif self.path == "/api/scenarios":
             self._json(200, [{"id": k, "title": v[0], "what": v[1], "seconds": v[3]} for k, v in SCENARIOS.items()])
         elif self.path == "/api/health":
@@ -609,10 +758,14 @@ class Handler(BaseHTTPRequestHandler):
             if not r:
                 return self._json(404, {"error": "no such run"})
             return self._json(200, {"ok": True}) if r.answer(c.group(2)) else self._json(409, {"error": "not waiting for that"})
-        m = re.match(r"^/api/scenarios/([a-z_]+)/run$", self.path)
-        if not m or m.group(1) not in SCENARIOS:
-            return self._json(404, {"error": "no such scenario"})
-        run = Run(m.group(1))
+        if self.path == "/api/reset":
+            sid = "reset"
+        else:
+            m = re.match(r"^/api/scenarios/([a-z_]+)/run$", self.path)
+            if not m or m.group(1) not in SCENARIOS:
+                return self._json(404, {"error": "no such scenario"})
+            sid = m.group(1)
+        run = Run(sid)
         with RUNS_LOCK:
             RUNS[run.id] = run
         threading.Thread(target=execute, args=(run, LAB_INSTANCE), daemon=True).start()
@@ -625,9 +778,19 @@ class Handler(BaseHTTPRequestHandler):
 def selftest(lab, only=None):
     ok = True
     for sid in (only or list(SCENARIOS)):
+        if sid == "reset":
+            # Leave a demo case behind on purpose (the presenter walks away after Sara's proposal), then reset.
+            lead = Run("four_eyes", auto=["propose", "__stop__"])
+            execute(lead, lab)
+            left = [b for b in lab.demo_breaks() if b[2] == "PROPOSED"]
+            print(f"== Left a demo case behind for the reset: {'yes' if left else 'NO'} {left}")
+            ok = ok and bool(left)
         run = Run(sid, auto=AUTO.get(sid, []))
         execute(run, lab)
-        print(f"== {SCENARIOS[sid][0]}: {'PASS' if run.passed else 'FAIL'}")
+        if sid == "reset" and run.passed:
+            run.passed = not lab.demo_breaks() and lab.timing_count() == 0
+        print(f"== {SCENARIOS[sid][0] if sid in SCENARIOS else 'Prepare for the next audience'}: "
+              f"{'PASS' if run.passed else 'FAIL'}")
         for s in run.steps:
             print(f"   [{s['kind']}] {s['text']}")
         ok = ok and run.passed
@@ -645,7 +808,7 @@ def main(argv):
     LAB_INSTANCE = Lab()
     if "--selftest" in argv:
         only = [a for a in argv if a != "--selftest"]
-        unknown = [a for a in only if a not in SCENARIOS]
+        unknown = [a for a in only if a not in SCENARIOS and a != "reset"]
         if unknown:
             print("unknown scenarios: " + " ".join(unknown), file=sys.stderr)
             return 2

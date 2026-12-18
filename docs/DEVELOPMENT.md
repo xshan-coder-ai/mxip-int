@@ -205,6 +205,19 @@ lab action tokens from the per-run dev key (operator ops.a, approvers ops.a and 
 break, valid 5 minutes. Running it in a lab also opens TIMING (not yet due) MISSING_IN_FILE breaks for other
 completed payments that no settlement file has listed; the open-break count leaves those out.
 
+### Between audiences: reset and presenter script (M33)
+
+- **Prepare for the next audience** (button; `POST /api/reset`; `--selftest reset`): closes leftover demo breaks
+  (FIELD_MISMATCH on payments with `op_payment_ref` `DEMO-...`) through the four-eyes flow from wherever they stopped
+  (OPEN/ESCALATED: ops.a acknowledges; BANK_QUERY: bank answer; INVESTIGATING: ops.a proposes SETTLED on NGB's letter;
+  PROPOSED: ops.b approves, never the proposer). If any TIMING breaks exist, it asks the NGB simulator for a complete
+  settlement file at the next sequence, which matches them (TIMING -> CLOSED, AUTO_MATCHED). It reports each step in
+  plain words and lists anything left for a person (other break types, cases it could not close).
+- **Presenter script** (`/script`, linked in the header): one printable A4 landscape page generated from the
+  scenarios (what to press, what to say, what the audience should notice) plus the before-the-audience checklist.
+- CI runs `--selftest reset` after the four-eyes step: it leaves a demo case behind on purpose (the presenter walks
+  away after Sara's proposal), then resets and passes only if no demo break and no TIMING break is left.
+
 ## Release checklist
 
 Work through it for every release to an environment beyond the lab; record the answers in the release ticket.

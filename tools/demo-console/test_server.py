@@ -24,6 +24,13 @@ class FakeLab:
         self.by_key, self.payments, self.polls, self.broken = {}, {}, {}, broken
         self.n = 0
         self.files, self.breaks, self.states, self.tokens = {}, {}, {}, []
+        self.timing, self.file_bodies = 0, []
+
+    def demo_breaks(self):
+        return [(b, t, st) for b, (p, t, st) in sorted(self.breaks.items()) if st not in ("CLOSED", "TIMING")]
+
+    def timing_count(self):
+        return self.timing
 
     def action_token(self, sub, use, act, tgt):
         self.tokens.append((sub, use, act, tgt))
@@ -80,6 +87,9 @@ class FakeLab:
         if url == S.NGB_ADMIN + "/settlement-file":
             name = f"NGB_MX_SETTLE_20261218_{body['file_seq']:04d}.csv"   # as mocks/ngb/ngb_mock.py names it
             self.files[name] = "DONE"
+            self.file_bodies.append(body)
+            if "only" not in body and body.get("posts", True):
+                self.timing = 0                        # a complete file lists every posting: TIMING breaks match
             for e2e in body.get("amount_delta", {}):
                 pid = e2e[3:]
                 self.breaks[len(self.breaks) + 101] = (pid, "FIELD_MISMATCH", "OPEN")
@@ -88,16 +98,22 @@ class FakeLab:
         if url.startswith(S.OPS + "/v1/recon/breaks/") and method == "POST":
             bid, action = int(url.split("/")[-2]), url.split("/")[-1]
             pid, t, st = self.breaks[bid]
-            expected = {"acknowledge": "operator:ops.a:break.acknowledge", "propose": "operator:ops.a:break.propose"}
+            expected = {"acknowledge": "operator:ops.a:break.acknowledge", "propose": "operator:ops.a:break.propose",
+                        "bank-answer": "operator:ops.a:break.bank-answer"}
+            allowed = {"acknowledge": ("OPEN", "ESCALATED"), "propose": ("INVESTIGATING",), "bank-answer": ("BANK_QUERY",)}
             if action in expected:
                 if headers.get("X-MX-Operator") != f"{expected[action]}:{bid}":
                     return 401, ""
-                self.breaks[bid] = (pid, t, "PROPOSED" if action == "propose" else "ACKNOWLEDGED")
+                if st not in allowed[action]:
+                    return 409, ""
+                self.breaks[bid] = (pid, t, "PROPOSED" if action == "propose" else "INVESTIGATING")
                 return 200, "{}"
             if action == "approve":
                 who = body["approver"]
                 if headers.get("X-MX-Approval") != f"approval:{who}:break.approve:{bid}":
                     return 401, ""
+                if st != "PROPOSED":
+                    return 409, ""
                 if who == "ops.a":
                     return 422, ""
                 self.breaks[bid] = (pid, t, "CLOSED")
@@ -212,6 +228,72 @@ class FourEyes(unittest.TestCase):
         self.assertEqual(S.ops_summary(L())["open_breaks"], 2)
 
 
+class Reset(unittest.TestCase):
+    def test_presenter_walking_away_leaves_a_proposed_case(self):
+        lab = FakeLab()
+        r = run("four_eyes", lab, auto=["propose", "__stop__"])
+        self.assertFalse(r.passed)
+        self.assertEqual([b[2] for b in lab.demo_breaks()], ["PROPOSED"])
+
+    def test_reset_closes_leftovers_with_four_eyes_and_matches_waiting_payments(self):
+        lab = FakeLab()
+        run("four_eyes", lab, auto=["propose", "__stop__"])
+        lab.timing = 5
+        lab.tokens.clear()
+        r = run("reset", lab)
+        text = " ".join(x["text"] for x in r.steps)
+        self.assertTrue(r.passed, text)
+        self.assertIn("Closed 1 leftover demo case", text)
+        self.assertIn("matched 5 of them", text)
+        self.assertEqual((lab.demo_breaks(), lab.timing), ([], 0))
+        self.assertEqual(lab.tokens[-1][:3], ("ops.b", "approval", "break.approve"))   # never the proposer
+        self.assertNotIn("only", lab.file_bodies[-1])                                    # a complete file
+
+    def test_reset_walks_every_open_state(self):
+        lab = FakeLab()
+        lab.payments.update({"P1": "1", "P2": "1", "P3": "1"})
+        lab.breaks.update({201: ("P1", "FIELD_MISMATCH", "OPEN"), 202: ("P2", "FIELD_MISMATCH", "BANK_QUERY"),
+                           203: ("P3", "FIELD_MISMATCH", "ESCALATED")})
+        r = run("reset", lab)
+        self.assertTrue(r.passed, [x["text"] for x in r.steps])
+        self.assertEqual(lab.demo_breaks(), [])
+
+    def test_nothing_to_do_writes_no_file(self):
+        lab = FakeLab()
+        r = run("reset", lab)
+        text = " ".join(x["text"] for x in r.steps)
+        self.assertTrue(r.passed)
+        self.assertIn("No leftover demo cases", text)
+        self.assertIn("No payments are waiting", text)
+        self.assertEqual(lab.file_bodies, [])
+
+    def test_other_break_types_are_left_for_a_person(self):
+        lab = FakeLab()
+        lab.payments["P9"] = "1"
+        lab.breaks[301] = ("P9", "MISSING_IN_FILE", "OPEN")
+        r = run("reset", lab)
+        self.assertFalse(r.passed)
+        self.assertEqual(r.steps[-1]["kind"], "warn")
+        self.assertIn("missing in file", r.steps[-1]["text"])
+
+    def test_selftest_reset_leaves_then_tidies(self):
+        lab = FakeLab()
+        lab.timing = 3
+        self.assertTrue(S.selftest(lab, ["reset"]))
+        self.assertEqual((lab.demo_breaks(), lab.timing), ([], 0))
+
+
+class Script(unittest.TestCase):
+    def test_script_covers_every_scenario_on_one_page(self):
+        self.assertEqual(set(S.SCRIPT), set(S.SCENARIOS))
+        h = S.script_html()
+        for sid, v in S.SCENARIOS.items():
+            self.assertIn(v[0], h)
+        self.assertEqual(h.count("<tr>"), len(S.SCENARIOS) + 1)
+        self.assertIn("@page", h)
+        self.assertIn("Prepare for the next audience", h)
+
+
 class Words(unittest.TestCase):
     def test_every_ledger_state_has_plain_words(self):
         for st in ("RECEIVED", "REJECTED", "SUBMITTING", "UNKNOWN", "COMPLETED", "FAILED",
@@ -323,6 +405,20 @@ class Web(unittest.TestCase):
         self.assertEqual(self.req(f"/api/runs/{rid}/choose/propose", "POST", {"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.req(f"/api/runs/{rid}/choose/propose", "POST")[0], 409)
         self.assertEqual(self.req("/api/runs/000000000000/choose/propose", "POST")[0], 404)
+
+    def test_script_page_and_reset_route(self):
+        st, h, body = self.req("/script")
+        self.assertEqual(st, 200)
+        self.assertIn(b"presenter script", body)
+        st, _, body = self.req("/api/reset", "POST")
+        self.assertEqual(st, 202)
+        rid = json.loads(body)["id"]
+        for _ in range(50):
+            _, _, b = self.req(f"/api/runs/{rid}")
+            if json.loads(b)["done"]:
+                break
+        self.assertEqual(json.loads(b)["scenario"], "reset")
+        self.assertEqual(self.req("/api/reset", "POST", {"Origin": "https://evil.example"})[0], 403)
 
     def test_unknown_scenario_is_404(self):
         self.assertEqual(self.req("/api/scenarios/nope/run", "POST")[0], 404)
