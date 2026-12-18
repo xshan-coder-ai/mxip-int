@@ -69,6 +69,10 @@ demo console settlement-file name regex (ci 50213384317, M32).
   published, published after indexing, gives up) runs in the contracts job.
 - Production manifests, Helm chart and NetworkPolicies are unchanged; the compose lab's RabbitMQ is unchanged (its
   health check first runs after 10 s, when the broker has written its cookie).
+- **Verified:** main CI 50257050085 and nightly 50257057712 started together on 7098c8a, both green on the first
+  attempt (no reruns). Kind log: `RabbitMQ Erlang cookie: rabbitmq 400`, both APIs imported and published through
+  `apim_import`/`apim_publish`, k8s-e2e PASSED; helper self-test 8/8 in the contracts job; `dev-deploy.sh` dry run
+  prints the import and publish steps. The Dev import itself still waits for a runner (or a by-hand run).
 
 ## M34 Demo reset on payments waiting for a bank file; Maven Central mirror in CI (2026-12-18)
 
@@ -1305,4 +1309,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M32 Demo four-eyes scenario | Settlement break on demand; presenter plays two officers; own approval refused, second approves | **Done 2026-12-18** (ci 50216493185: live four-eyes PASS, oracle PASS) |
 | M33 Demo reset + presenter script | Reset between audiences (four-eyes closure of leftovers, complete bank file for TIMING breaks); printable script | **Done 2026-12-18** (ci 50229422859: live reset PASS, oracle PASS) |
 | M34 Live reset on waiting payments; Maven mirror | Demo files list all unsettled payments (fix); `reset_waiting` live step; computed file sequences in two case scripts; Maven Central mirror action | **Done 2026-12-18** (ci 50243861134, nightly 50243877872 concurrent, both green) |
-| M35 CI flake hardening | Deterministic Erlang cookie in kind; shared apictl import/publish retries for k8s-e2e and `deploy-dev`; CI health report | **Done 2026-12-18** (runs: pending) |
+| M35 CI flake hardening | Deterministic Erlang cookie in kind; shared apictl import/publish retries for k8s-e2e and `deploy-dev`; CI health report | **Done 2026-12-18** (ci 50257050085, nightly 50257057712 concurrent, both green first attempt) |
