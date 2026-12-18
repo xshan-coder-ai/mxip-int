@@ -46,9 +46,12 @@ No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts t
 - Verified: 33 unit tests (reset from every open state, never approving as the proposer, a complete file without
   `only`, other break types left for a person, nothing-to-do writes no file, the selftest leaves then tidies; script
   covers every scenario); headless Chrome (reset story, script page prints on one A4 page); live CI step
-  "Demo console reset on the live stack" (CI_M33).
+  "Demo console reset on the live stack" (run 50229422859: left case 77 PROPOSED, closed it as ops.b, PASS; oracle
+  PASS after it).
 - Limits: lab only. The complete file lists every posting the simulator has made, so earlier settled payments appear
-  again as REPEAT records (expected); other break types are reported, not closed.
+  again as REPEAT records (expected); other break types are reported, not closed. In CI no TIMING break existed when
+  the reset ran (earlier cases leave HELD files, which skip the missing-in-file pass), so the complete-file path is
+  verified by unit tests only, not yet on the live stack.
 
 ## M32 Demo console: four-eyes scenario (2026-12-18)
 
@@ -1244,4 +1247,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M30 First Dev deploy | `scripts/dev-deploy.sh` (by hand or from the job); dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127, 50023672408, 50032954193; nightly 50017664685 green; images green 49951487864) |
 | M31 Demo console | Lab-only UI for non-technical demos: six narrated scenarios, health, ops summary; unit tests + live self-test in CI | **Done 2026-12-17** (ci 50120913981: live demo self-test PASS, oracle PASS) |
 | M32 Demo four-eyes scenario | Settlement break on demand; presenter plays two officers; own approval refused, second approves | **Done 2026-12-18** (ci 50216493185: live four-eyes PASS, oracle PASS) |
-| M33 Demo reset + presenter script | Reset between audiences (four-eyes closure of leftovers, complete bank file for TIMING breaks); printable script | **Done 2026-12-18** (ci CI_M33) |
+| M33 Demo reset + presenter script | Reset between audiences (four-eyes closure of leftovers, complete bank file for TIMING breaks); printable script | **Done 2026-12-18** (ci 50229422859: live reset PASS, oracle PASS) |
