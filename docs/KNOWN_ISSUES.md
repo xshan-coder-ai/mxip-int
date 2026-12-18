@@ -261,6 +261,19 @@ demo console settlement-file name regex (ci 50213384317, M32).
     signer Dockerfiles now retry `apt-get update` 4 times and fail if all attempts fail.
   - Trivy failed the new `mx-ops` image on sqlite-libs CVE-2026-119586 (HIGH, fixed in 3.54.1-r1). The image now runs
     `apk upgrade` with retries, like the other images apply OS fixes. Images green in run 49951487864.
+- **Dry run with the rendered Dev releases (M37, 2026-12-18).** `DRY_RUN=1` used to print only the Helm command lines.
+  `scripts/dev-deploy.sh` now renders the three Dev releases with the exact deploy arguments (`helm template`, no
+  cluster) and runs `tests/ci/check_chart_render.py --show` on mxip-core before any upgrade, dry run included. CI run
+  50334645558 (PR #3, `deploy-lint`, placeholder digests, `SKIP=verify`) printed:
+  `ExternalSecret/mxtl-owner hook=pre-install,pre-upgrade weight=-5 delete=before-hook-creation creationPolicy=Orphan`,
+  `Job/mxtl-migrate-1 hook=pre-install,pre-upgrade weight=0 delete=before-hook-creation,hook-succeeded`,
+  `PodDisruptionBudget/mxtl minAvailable=1 (Deployment replicas 2)`, the three `helm upgrade --install ... --atomic`
+  lines with `values-dev.yaml` and the digests, then the API import, token, smoke and post-deploy commands, and
+  `DRY RUN done (nothing changed)`. So the first Dev install would create `mxtl-owner` before the migration Job (P-016)
+  and the Dev PDB allows a node drain. **Not shown yet:** the same dry run with `SHA=<main commit>` (digest lookup on
+  GHCR with `docker buildx`, cosign verification), which needs a machine logged in to GHCR; this workspace has neither
+  GHCR nor Dev access, and no machine that reaches Dev has run it. The render check needs `helm`, `python3` and PyYAML on
+  the deploy machine, also with `DRY_RUN=1` (it stops with a named error otherwise).
 - Preflight, Helm, the API import, the token, the smoke and the post-deploy checks are unchanged from M29 and still
   unconfirmed against Dev. Pull secret, ESO store, APIM env and egress CIDRs (`values-dev.yaml` still holds
   documentation ranges) can only be fixed after the first run reaches them.
