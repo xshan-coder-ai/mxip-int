@@ -56,7 +56,7 @@ services:
 
   mxtl:
     image: mxip/mxtl-ledger:dev
-    build: { context: ../../services/mxtl-ledger }
+    build: { context: ../../services/mxtl-ledger, args: { MAVEN_MIRROR: "${MAVEN_MIRROR:-}" } }
     depends_on:
       mxtl-migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }

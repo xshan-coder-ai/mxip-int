@@ -37,6 +37,7 @@ APIM = "https://localhost:9443"
 MXTL = "http://localhost:8080"
 OPS = "http://localhost:8081"
 ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+E2E = re.compile(r"^MXE[0-9A-HJKMNP-TV-Z]{26}$")
 FILE_NAME = re.compile(r"^NGB_MX_SETTLE_\d{8}_\d{4}\.csv$")
 NGB_ADMIN = "http://localhost:8089/__admin"
 
@@ -197,6 +198,14 @@ class Lab:
                         "USING (mx_txn_id) WHERE t.op_payment_ref LIKE 'DEMO-%' "
                         "AND b.status NOT IN ('CLOSED','TIMING') ORDER BY b.break_id")
         return [(int(a), t, st) for a, t, st in (line.split("\t") for line in out.splitlines() if line.count("\t") == 2)]
+
+    def unsettled(self):
+        """e2e ids of completed payments that no settlement file has confirmed yet. With the lab's missing tolerance
+        of 0 days, any of them left out of a file becomes an OPEN MISSING_IN_FILE break, so every demo file lists them."""
+        out = self._sql("SELECT t.e2e_id FROM mx_transaction t WHERE t.state = 'COMPLETED' AND t.flagged IS NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM mx_settlement_record r WHERE r.e2e_id = t.e2e_id "
+                        "AND r.rec_type = 'POST') ORDER BY t.completed_at")
+        return [e for e in out.split() if E2E.match(e)]
 
     def timing_count(self):
         return int(self._sql("SELECT count(*) FROM mx_recon_break WHERE status = 'TIMING'") or "0")
@@ -433,7 +442,10 @@ def sc_four_eyes(run, lab):
                     "In this demo the bank's file shows 1 IQD more than MXIP sent, as if the bank made a typing mistake.")
     time.sleep(2)                              # NGB's file time has second precision; the cut-off must follow the payment
     e2e, seq = "MXE" + pid, lab.next_file_seq()
-    st, txt = lab.http("POST", NGB_ADMIN + "/settlement-file", {"file_seq": seq, "only": [e2e],
+    # The file lists every completed payment no earlier file confirmed (else the lab, with 0 days' tolerance, would
+    # set each of them aside as missing), with this payment's amount 1.000 IQD higher.
+    listed = sorted(set(lab.unsettled()) | {e2e})
+    st, txt = lab.http("POST", NGB_ADMIN + "/settlement-file", {"file_seq": seq, "only": listed,
                                                                  "amount_delta": {e2e: "1.000"}},
                        {"Content-Type": "application/json"})
     if st != 201:
@@ -563,13 +575,16 @@ def sc_reset(run, lab):
     else:
         run.say("ok", "No leftover demo cases to close.")
 
-    waiting = lab.timing_count()
-    if waiting:
-        run.say("info", f"{waiting} payment{'s are' if waiting != 1 else ' is'} waiting for the bank's end-of-day "
-                        "file (not yet due, so nobody needs to act). Asking the bank simulator for a complete file.")
+    pending, timing = lab.unsettled(), lab.timing_count()
+    waiting = len(pending) + timing
+    if pending:
+        run.say("info", f"{len(pending)} completed payment{'s are' if len(pending) != 1 else ' is'} waiting for the "
+                        "bank's end-of-day file (nobody needs to act). Asking the bank simulator for a file that "
+                        "lists all of them.")
         time.sleep(2)                               # the file's cut-off must follow every completed payment
         seq = lab.next_file_seq()
-        st, txt = lab.http("POST", NGB_ADMIN + "/settlement-file", {"file_seq": seq}, {"Content-Type": "application/json"})
+        st, txt = lab.http("POST", NGB_ADMIN + "/settlement-file", {"file_seq": seq, "only": pending},
+                           {"Content-Type": "application/json"})
         if st != 201:
             run.say("fail", f"The bank simulator did not write its file (HTTP {st}).")
             return False
@@ -578,12 +593,13 @@ def sc_reset(run, lab):
         if status != "DONE":
             run.say("fail", f"The bank's file {name} was not reconciled within 4 minutes (status: {status or 'not seen'}).")
             return False
-        still = lab.timing_count()
-        matched = waiting - still if still <= waiting else 0
-        run.say("ok", f"The bank's complete file {name} matched {matched} of them.")
-        if still:
-            left.append(f"{still} payment{'s' if still != 1 else ''} still waiting for a bank file")
-    else:
+        still, still_t = len(lab.unsettled()), lab.timing_count()
+        run.say("ok", f"The bank's file {name} confirmed {len(pending) - still} of them: matched and settled.")
+        if still or still_t:
+            left.append(f"{still + still_t} payment{'s' if still + still_t != 1 else ''} still waiting for a bank file")
+    elif timing:
+        left.append(f"{timing} case{'s' if timing != 1 else ''} waiting for a bank file")
+    if not waiting:
         run.say("ok", "No payments are waiting for the bank's file.")
 
     if left:
@@ -778,6 +794,18 @@ class Handler(BaseHTTPRequestHandler):
 def selftest(lab, only=None):
     ok = True
     for sid in (only or list(SCENARIOS)):
+        if sid == "reset_waiting":
+            before = len(lab.unsettled())
+            print(f"== Payments waiting for a bank file before the reset: {before}")
+            ok = ok and before > 0
+            run = Run("reset")
+            execute(run, lab)
+            run.passed = run.passed and not lab.unsettled() and lab.timing_count() == 0
+            print(f"== Prepare for the next audience (payments waiting): {'PASS' if run.passed else 'FAIL'}")
+            for st in run.steps:
+                print(f"   [{st['kind']}] {st['text']}")
+            ok = ok and run.passed
+            continue
         if sid == "reset":
             # Leave a demo case behind on purpose (the presenter walks away after Sara's proposal), then reset.
             lead = Run("four_eyes", auto=["propose", "__stop__"])
@@ -788,7 +816,7 @@ def selftest(lab, only=None):
         run = Run(sid, auto=AUTO.get(sid, []))
         execute(run, lab)
         if sid == "reset" and run.passed:
-            run.passed = not lab.demo_breaks() and lab.timing_count() == 0
+            run.passed = not lab.demo_breaks() and lab.timing_count() == 0 and not lab.unsettled()
         print(f"== {SCENARIOS[sid][0] if sid in SCENARIOS else 'Prepare for the next audience'}: "
               f"{'PASS' if run.passed else 'FAIL'}")
         for s in run.steps:
@@ -808,7 +836,7 @@ def main(argv):
     LAB_INSTANCE = Lab()
     if "--selftest" in argv:
         only = [a for a in argv if a != "--selftest"]
-        unknown = [a for a in only if a not in SCENARIOS and a != "reset"]
+        unknown = [a for a in only if a not in SCENARIOS and a not in ("reset", "reset_waiting")]
         if unknown:
             print("unknown scenarios: " + " ".join(unknown), file=sys.stderr)
             return 2

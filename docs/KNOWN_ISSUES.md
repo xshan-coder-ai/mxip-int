@@ -38,6 +38,30 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M34 Demo reset on payments waiting for a bank file; Maven Central mirror in CI (2026-12-18)
+
+- **Correction of M32/M33.** The lab runs with `MXTL_RECON_MISSING_TOLERANCE_DAYS: "0"`, so TIMING breaks cannot
+  occur there: a completed payment left out of a settlement file becomes an OPEN MISSING_IN_FILE break at once and
+  the payment goes to RECON_EXCEPTION. The M32 four-eyes file (`only` = the demo payment) would therefore have set
+  aside every other unsettled payment in a fresh lab (CI did not show it: earlier cases leave HELD files, which skip
+  the missing pass). Fixed: every demo file lists all completed payments no file has confirmed (`only` = those plus
+  the demo payment; SQL: COMPLETED, unflagged, no POST record), so none is set aside.
+- The reset's bank-file step now settles those **waiting payments** (the state a lab can really be in) with one NGB
+  file at the next sequence, and still reports TIMING breaks if a lab ever has them. New live CI step right after the
+  first demo scenarios, `--selftest reset_waiting`: it requires payments waiting before (the k6 and demo payments)
+  and none after (CI_M34_RESET).
+- `saga-recon-cases.sh` and `reversal-cases.sh` compute the next file sequence (as `dr-cases.sh` and
+  `lost-window-cases.sh` already did) instead of fixed 1, 2, 3, because the demo console may have used earlier ones.
+- **Maven Central 429s.** New composite action `.github/actions/maven-mirror` points Maven Central at Google's public
+  mirror (`https://maven-central.storage-download.googleapis.com/maven2/`) for every Maven job in `ci.yml` and
+  `nightly-soak.yml` (`~/.m2/settings.xml`), and passes it to the ledger image build (`MAVEN_MIRROR` build arg via
+  compose and build-push-action; empty = Maven Central, so local builds are unchanged). Repository variable
+  `MAVEN_MIRROR_URL` switches it, `none` turns it off. The Dockerfile's retry stays as a second line of defence.
+  Verified by running main CI and the nightly at the same time (CI_M34_CONCURRENT).
+- Verified locally: 36 unit tests (waiting payments listed and settled, four-eyes file lists them, TIMING-only state
+  reported, `reset_waiting` needs waiting payments). The mirror URL is not reachable from the development sandbox
+  (agent proxy), so CI is its first real use.
+
 ## M33 Demo console: reset between audiences and presenter script (2026-12-18)
 
 - "Prepare for the next audience" closes leftover demo cases with the four-eyes flow from their current state and
@@ -1248,3 +1272,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M31 Demo console | Lab-only UI for non-technical demos: six narrated scenarios, health, ops summary; unit tests + live self-test in CI | **Done 2026-12-17** (ci 50120913981: live demo self-test PASS, oracle PASS) |
 | M32 Demo four-eyes scenario | Settlement break on demand; presenter plays two officers; own approval refused, second approves | **Done 2026-12-18** (ci 50216493185: live four-eyes PASS, oracle PASS) |
 | M33 Demo reset + presenter script | Reset between audiences (four-eyes closure of leftovers, complete bank file for TIMING breaks); printable script | **Done 2026-12-18** (ci 50229422859: live reset PASS, oracle PASS) |
+| M34 Live reset on waiting payments; Maven mirror | Demo files list all unsettled payments (fix); `reset_waiting` live step; computed file sequences in two case scripts; Maven Central mirror action | **Done 2026-12-18** (ci CI_M34) |

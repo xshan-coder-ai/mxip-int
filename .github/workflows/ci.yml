@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - run: mvn -B -ntp -U verify
         working-directory: services/mxtl-ledger
 
@@ -36,6 +38,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - name: Architecture conformance (T30-01)
         run: python3 tests/arch/check_mi_boundaries.py integration/mi/src/main/wso2mi/artifacts
       - name: Install MI 4.6.0 provided jars (from the runtime image)
@@ -122,6 +126,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - name: Build MI extension, CAR, JDBC driver
         run: |
           integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
@@ -142,6 +148,8 @@ jobs:
         run: scripts/e2e/run.sh
       - name: Demo console scenarios on the live stack (M31)
         run: python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token
+      - name: Demo console reset with payments waiting for a bank file (M34; settles the k6 and demo payments at the next file sequence)
+        run: python3 tools/demo-console/server.py --selftest reset_waiting
       - name: Fault cases A-D (Toxiproxy + mock modes)
         run: scripts/e2e/fault-cases.sh
       - name: Webhook cases W1-W4 (signed delivery, 503 retry, receiver down)
@@ -203,6 +211,8 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup && df -h /
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - name: Build MI extension, CAR, JDBC driver
         run: |
           integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
@@ -266,7 +276,13 @@ jobs:
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: ledger
         uses: docker/build-push-action@v6
-        with: { context: services/mxtl-ledger, push: true, tags: "ghcr.io/${{ github.repository }}/mxtl-ledger:${{ github.sha }}", provenance: mode=max, sbom: true }
+        with:
+          context: services/mxtl-ledger
+          push: true
+          tags: "ghcr.io/${{ github.repository }}/mxtl-ledger:${{ github.sha }}"
+          provenance: mode=max
+          sbom: true
+          build-args: MAVEN_MIRROR=${{ vars.MAVEN_MIRROR_URL != 'none' && (vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/') || '' }}
       - id: migrations
         uses: docker/build-push-action@v6
         with: { context: services/mxtl-ledger, file: services/mxtl-ledger/Dockerfile.migrations, push: true, tags: "ghcr.io/${{ github.repository }}/mxtl-migrations:${{ github.sha }}" }

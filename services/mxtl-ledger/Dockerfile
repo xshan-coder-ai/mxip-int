@@ -1,6 +1,11 @@
 # syntax=docker/dockerfile:1.7
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
+# Optional Maven Central mirror (CI passes one: KNOWN_ISSUES M34); empty = Maven Central directly.
+ARG MAVEN_MIRROR=""
+RUN if [ -n "$MAVEN_MIRROR" ]; then \
+      printf '<settings><mirrors><mirror><id>build-mirror</id><mirrorOf>central</mirrorOf><url>%s</url></mirror></mirrors></settings>\n' \
+        "$MAVEN_MIRROR" > /usr/share/maven/conf/settings.xml; fi
 COPY pom.xml .
 # Maven Central rate-limits shared CI egress (429): retry with backoff; -U re-requests after a cached failure (M30).
 RUN --mount=type=cache,target=/root/.m2 ok=0; for i in 1 2 3 4; do mvn -q -B -U dependency:go-offline && ok=1 && break; \

@@ -1,0 +1,29 @@
+name: Maven Central mirror
+description: >
+  Points Maven Central at a mirror for this job (M34): ~/.m2/settings.xml for host builds and MAVEN_MIRROR for the
+  ledger image build (compose build arg / build-push-action). repo.maven.apache.org rate-limits shared CI egress
+  (sustained 429s when CI and the nightly run together). Set the repository variable MAVEN_MIRROR_URL to another
+  mirror, or to "none" to use Maven Central directly.
+inputs:
+  url:
+    description: Mirror of Maven Central, or "none"
+    required: false
+    default: https://maven-central.storage-download.googleapis.com/maven2/
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env: { URL: "${{ inputs.url }}" }
+      run: |
+        if [[ -z "$URL" || "$URL" == none ]]; then echo "Maven Central directly"; exit 0; fi
+        [[ "$URL" =~ ^https://[A-Za-z0-9./_-]+$ ]] || { echo "::error::MAVEN_MIRROR_URL must be an https URL"; exit 1; }
+        mkdir -p ~/.m2
+        cat > ~/.m2/settings.xml <<XML
+        <settings>
+          <mirrors>
+            <mirror><id>ci-central-mirror</id><mirrorOf>central</mirrorOf><url>$URL</url></mirror>
+          </mirrors>
+        </settings>
+        XML
+        echo "MAVEN_MIRROR=$URL" >> "$GITHUB_ENV"
+        echo "Maven Central via $URL"

@@ -24,7 +24,10 @@ class FakeLab:
         self.by_key, self.payments, self.polls, self.broken = {}, {}, {}, broken
         self.n = 0
         self.files, self.breaks, self.states, self.tokens = {}, {}, {}, []
-        self.timing, self.file_bodies = 0, []
+        self.timing, self.file_bodies, self.pending = 0, [], []
+
+    def unsettled(self):
+        return list(self.pending)
 
     def demo_breaks(self):
         return [(b, t, st) for b, (p, t, st) in sorted(self.breaks.items()) if st not in ("CLOSED", "TIMING")]
@@ -88,8 +91,10 @@ class FakeLab:
             name = f"NGB_MX_SETTLE_20261218_{body['file_seq']:04d}.csv"   # as mocks/ngb/ngb_mock.py names it
             self.files[name] = "DONE"
             self.file_bodies.append(body)
-            if "only" not in body and body.get("posts", True):
-                self.timing = 0                        # a complete file lists every posting: TIMING breaks match
+            listed = set(body.get("only", self.pending)) if body.get("posts", True) else set()
+            self.pending = [e for e in self.pending if e not in listed]
+            if not self.pending:
+                self.timing = 0                        # TIMING breaks belong to payments the file now lists
             for e2e in body.get("amount_delta", {}):
                 pid = e2e[3:]
                 self.breaks[len(self.breaks) + 101] = (pid, "FIELD_MISMATCH", "OPEN")
@@ -238,16 +243,33 @@ class Reset(unittest.TestCase):
     def test_reset_closes_leftovers_with_four_eyes_and_matches_waiting_payments(self):
         lab = FakeLab()
         run("four_eyes", lab, auto=["propose", "__stop__"])
-        lab.timing = 5
+        lab.pending = [f"MXE01JWAIT{i:016d}" for i in range(5)]
         lab.tokens.clear()
         r = run("reset", lab)
         text = " ".join(x["text"] for x in r.steps)
         self.assertTrue(r.passed, text)
         self.assertIn("Closed 1 leftover demo case", text)
-        self.assertIn("matched 5 of them", text)
-        self.assertEqual((lab.demo_breaks(), lab.timing), ([], 0))
+        self.assertIn("confirmed 5 of them", text)
+        self.assertEqual((lab.demo_breaks(), lab.pending), ([], []))
         self.assertEqual(lab.tokens[-1][:3], ("ops.b", "approval", "break.approve"))   # never the proposer
-        self.assertNotIn("only", lab.file_bodies[-1])                                    # a complete file
+        self.assertEqual(len(lab.file_bodies[-1]["only"]), 5)                            # lists every waiting payment
+
+    def test_four_eyes_file_lists_waiting_payments_so_none_is_set_aside(self):
+        lab = FakeLab()
+        lab.pending = ["MXE01JWAIT0000000000000000001", "MXE01JWAIT0000000000000000002"]
+        r = run("four_eyes", lab)
+        self.assertTrue(r.passed)
+        body = lab.file_bodies[0]
+        self.assertEqual(set(lab.pending), set())
+        self.assertEqual(len(body["only"]), 3)
+        self.assertEqual(list(body["amount_delta"]), ["MXE" + r.payments[0]])
+
+    def test_timing_cases_without_waiting_payments_are_reported(self):
+        lab = FakeLab()
+        lab.timing = 2
+        r = run("reset", lab)
+        self.assertFalse(r.passed)
+        self.assertIn("2 cases waiting for a bank file", r.steps[-1]["text"])
 
     def test_reset_walks_every_open_state(self):
         lab = FakeLab()
@@ -278,9 +300,16 @@ class Reset(unittest.TestCase):
 
     def test_selftest_reset_leaves_then_tidies(self):
         lab = FakeLab()
-        lab.timing = 3
+        lab.pending = ["MXE01JWAIT0000000000000000003"]
         self.assertTrue(S.selftest(lab, ["reset"]))
-        self.assertEqual((lab.demo_breaks(), lab.timing), ([], 0))
+        self.assertEqual((lab.demo_breaks(), lab.pending), ([], []))
+
+    def test_selftest_reset_waiting_needs_waiting_payments_and_settles_them(self):
+        lab = FakeLab()
+        self.assertFalse(S.selftest(lab, ["reset_waiting"]))
+        lab.pending = [f"MXE01JWAIT{i:016d}" for i in range(7)]
+        self.assertTrue(S.selftest(lab, ["reset_waiting"]))
+        self.assertEqual(lab.pending, [])
 
 
 class Script(unittest.TestCase):

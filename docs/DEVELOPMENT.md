@@ -210,13 +210,22 @@ completed payments that no settlement file has listed; the open-break count leav
 - **Prepare for the next audience** (button; `POST /api/reset`; `--selftest reset`): closes leftover demo breaks
   (FIELD_MISMATCH on payments with `op_payment_ref` `DEMO-...`) through the four-eyes flow from wherever they stopped
   (OPEN/ESCALATED: ops.a acknowledges; BANK_QUERY: bank answer; INVESTIGATING: ops.a proposes SETTLED on NGB's letter;
-  PROPOSED: ops.b approves, never the proposer). If any TIMING breaks exist, it asks the NGB simulator for a complete
-  settlement file at the next sequence, which matches them (TIMING -> CLOSED, AUTO_MATCHED). It reports each step in
+  PROPOSED: ops.b approves, never the proposer). Completed payments no settlement file has confirmed yet are settled
+  with one NGB file at the next sequence that lists them all (the lab's missing tolerance is 0 days, so a payment left
+  out of a file would become an OPEN MISSING_IN_FILE break; every demo file lists them for the same reason). It reports each step in
   plain words and lists anything left for a person (other break types, cases it could not close).
 - **Presenter script** (`/script`, linked in the header): one printable A4 landscape page generated from the
   scenarios (what to press, what to say, what the audience should notice) plus the before-the-audience checklist.
-- CI runs `--selftest reset` after the four-eyes step: it leaves a demo case behind on purpose (the presenter walks
+- CI runs `--selftest reset_waiting` right after the first demo scenarios (payments waiting must exist before and none
+  after), and `--selftest reset` after the four-eyes step: it leaves a demo case behind on purpose (the presenter walks
   away after Sara's proposal), then resets and passes only if no demo break and no TIMING break is left.
+
+## Maven Central mirror in CI (M34)
+
+Every Maven job uses `.github/actions/maven-mirror` (Google's public mirror of Maven Central) because
+repo.maven.apache.org rate-limits shared CI egress. Change it with the repository variable `MAVEN_MIRROR_URL`
+(`none` = Maven Central directly). Locally nothing changes: `MAVEN_MIRROR` is empty unless you export one, e.g.
+`MAVEN_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/ make build`.
 
 ## Release checklist
 

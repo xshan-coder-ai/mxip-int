@@ -20,6 +20,9 @@ MXTL="http://localhost:8080"
 NGB="http://localhost:8089"
 log() { printf '\n== %s\n' "$*"; }
 sql() { (cd "$COMPOSE_DIR" && docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -c "$1"); }
+next_seq() {  # the next regular settlement-file sequence of this year (the demo console may have used earlier ones)
+  echo $(( $(sql "SELECT coalesce(max(file_seq),0) FROM mx_settlement_file WHERE replaces IS NULL AND status <> 'QUARANTINED' AND EXTRACT(YEAR FROM business_date) = EXTRACT(YEAR FROM current_date)") + 1 ))
+}
 fail() { echo "CASE FAILED: $*" >&2; dump; exit 1; }
 dump() {
   echo "rows: $(sql "SELECT string_agg(mx_txn_id || '=' || state, ' ') FROM mx_transaction WHERE mx_txn_id IN ('${A:-}','${B:-}','${C:-}','${D:-}','${E:-}')")"
@@ -88,9 +91,9 @@ S3=$(op "/v1/transactions/$E/reversal-request" '{"operator":"ops.a","approver":"
 [[ "$S3" == 409 && "$(jq -r .type /tmp/op.body)" == *refund-linked ]] || fail "reversal with a refund returned $S3: $(cat /tmp/op.body)"
 echo "  FAILED 409; refund linked 409 refund-linked"
 
-log "V4: NGB re-sends file 2 with REV records; MI pulls it over SFTP"
-REQ=$(jq -nc --arg a "MXE$A" --arg b "MXE$B" --arg c "MXE$C" --arg e "MXE$E" \
-  '{file_seq:2, posts:false, reversals:[{e2e_id:$a}, {e2e_id:$b}, {e2e_id:$c, orig_ngb_ref:"NGBOTHERPOST1"}, {e2e_id:$e}]}')
+log "V4: NGB sends the next file with REV records; MI pulls it over SFTP"
+REQ=$(jq -nc --argjson s "$(next_seq)" --arg a "MXE$A" --arg b "MXE$B" --arg c "MXE$C" --arg e "MXE$E" \
+  '{file_seq:$s, posts:false, reversals:[{e2e_id:$a}, {e2e_id:$b}, {e2e_id:$c, orig_ngb_ref:"NGBOTHERPOST1"}, {e2e_id:$e}]}')
 F2=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d "$REQ" | jq -r .name)
 echo "  NGB wrote $F2"
 wait_file "$F2" DONE 180
@@ -109,7 +112,7 @@ echo "  A REVERSED (partner REVERSED); B RECON_EXCEPTION + UNEXPECTED_REVERSAL; 
 
 log "V5: file 3 carries a second REV for A's posting -> P1 DUPLICATE_REVERSAL"
 A_REF=$(sql "SELECT ngb_ref FROM mx_transaction WHERE mx_txn_id = '$A'")
-REQ=$(jq -nc --arg a "MXE$A" --arg r "$A_REF" '{file_seq:3, posts:false, reversals:[{e2e_id:$a, ngb_ref:"NGBREVDUP0001", orig_ngb_ref:$r}]}')
+REQ=$(jq -nc --argjson s "$(next_seq)" --arg a "MXE$A" --arg r "$A_REF" '{file_seq:$s, posts:false, reversals:[{e2e_id:$a, ngb_ref:"NGBREVDUP0001", orig_ngb_ref:$r}]}')
 F3=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d "$REQ" | jq -r .name)
 wait_file "$F3" DONE 180
 [[ "$(breaks "$A" DUPLICATE_REVERSAL)" == 1 ]] || fail "no DUPLICATE_REVERSAL break for A"

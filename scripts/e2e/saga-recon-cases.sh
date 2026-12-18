@@ -25,6 +25,9 @@ CPR="http://localhost:8091"
 RUN="$(date +%s)"
 log() { printf '\n== %s\n' "$*"; }
 sql() { (cd "$COMPOSE_DIR" && docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -c "$1"); }
+next_seq() {  # the next regular settlement-file sequence of this year (the demo console may have used earlier ones)
+  echo $(( $(sql "SELECT coalesce(max(file_seq),0) FROM mx_settlement_file WHERE replaces IS NULL AND status <> 'QUARANTINED' AND EXTRACT(YEAR FROM business_date) = EXTRACT(YEAR FROM current_date)") + 1 ))
+}
 fail() { echo "CASE FAILED: $*" >&2; dump; exit 1; }
 dump() {
   [[ -n "${SAGA:-}" ]] && { echo "saga: $(curl -s -H "$(RH)" "$MXTL/v1/sagas/$SAGA")"; echo "journal: $(sql "SELECT string_agg(entry_type || ':' || coalesce(to_state,'-'), ',' ORDER BY id) FROM mx_saga_journal WHERE saga_id = '$SAGA'")"; } || true
@@ -171,8 +174,9 @@ case_recon() {
   for i in "$PM" "$PA" "$PX"; do wait_state "$i" COMPLETED 120; done
   sleep 2   # NGB's file header time has second precision; the cut-off must follow the payments
   UNKNOWN_E2E="MXE01$(tr -dc 'A-HJKMNP-TV-Z0-9' </dev/urandom | head -c 24)"
-  REQ=$(jq -nc --arg a "MXE$PA" --arg x "MXE$PX" --arg u "$UNKNOWN_E2E" \
-    '{file_seq:1, amount_delta:{($a):"1.000"}, omit:[$x], extra:[{e2e_id:$u, amount:"50.000"}]}')
+  SEQ=$(next_seq)
+  REQ=$(jq -nc --argjson s "$SEQ" --arg a "MXE$PA" --arg x "MXE$PX" --arg u "$UNKNOWN_E2E" \
+    '{file_seq:$s, amount_delta:{($a):"1.000"}, omit:[$x], extra:[{e2e_id:$u, amount:"50.000"}]}')
   FILE=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d "$REQ" | jq -r .name)
   echo "  NGB wrote $FILE"
 
@@ -194,7 +198,7 @@ case_recon() {
   echo "  states now: $(sql "SELECT string_agg(state || '=' || n, ' ') FROM (SELECT state, count(*) n FROM mx_transaction GROUP BY state) s")"
 
   log "R5: truncated file -> QUARANTINED, nothing staged"
-  BAD=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d '{"file_seq":2,"truncate":true}' | jq -r .name)
+  BAD=$(curl -sf -X POST "$NGB/__admin/settlement-file" -H 'Content-Type: application/json' -d "{\"file_seq\":$((SEQ+1)),\"truncate\":true}" | jq -r .name)
   t=0; until [[ "$(sql "SELECT status FROM mx_settlement_file WHERE name = '$BAD'")" == QUARANTINED ]]; do
     t=$((t+5)); (( t > 120 )) && fail "$BAD not quarantined within 120 s"; sleep 5; done
   [[ "$(sql "SELECT count(*) FROM mx_settlement_record r JOIN mx_settlement_file f USING (file_id) WHERE f.name = '$BAD'")" == 0 ]] \

@@ -50,6 +50,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - name: Build MI extension, CAR, JDBC driver
         run: |
           integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
@@ -115,6 +117,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - name: Build MI extension, CAR, JDBC driver
         run: |
           integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
