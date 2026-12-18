@@ -176,9 +176,15 @@ kubectl -n $Z3 create configmap pg-apim-init --from-file=01-apim.sh="$OUT/01-api
 printf 'load_definitions = /etc/rabbitmq/definitions.json\nloopback_users = none\ndefault_vhost = mx\nlisteners.tcp.default = 5671\n' > "$OUT/rabbitmq.conf"
 kubectl -n $Z3 create configmap rabbitmq-conf --from-file=rabbitmq.conf="$OUT/rabbitmq.conf" \
   --from-file=definitions.json="$ROOT/deploy/compose/rabbitmq/definitions.json" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+# Dev-only Erlang cookie, generated per run (M35: deterministic, in place before the broker and its probe start).
+kubectl -n $Z3 create secret generic rabbitmq-erlang-cookie --from-literal=value="$(openssl rand -hex 24)" \
+  --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl -n $ZP create configmap partner-mocks --from-file="$ROOT/mocks/ngb/ngb_mock.py" --from-file="$ROOT/mocks/orbitpay/orbitpay_mock.py" --from-file="$ROOT/mocks/cpr/cpr_mock.py" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
 kubectl apply -f "$K8S/manifests/data.yaml" -f "$K8S/manifests/partners.yaml"
 kubectl -n $Z3 rollout status deploy/pg-ledger deploy/pg-apim deploy/rabbitmq --timeout=300s
+COOKIE=$(kubectl -n $Z3 exec deploy/rabbitmq -c rabbitmq -- stat -c '%U %a' /var/lib/rabbitmq/.erlang.cookie)
+[[ "$COOKIE" == "rabbitmq 400" ]] || { echo "Erlang cookie is '$COOKIE', want 'rabbitmq 400'"; exit 1; }
+echo "RabbitMQ Erlang cookie: $COOKIE (from the per-run Secret)"
 kubectl -n $ZP rollout status deploy/ngb-mock deploy/orbitpay-mock deploy/cpr-mock --timeout=180s
 
 # Operations IdP stand-in (P-015, M26): dev-only issuer key per run; MXTL holds only the public key.
@@ -276,22 +282,9 @@ apictl add env k8s --apim "$APIM" >/dev/null 2>&1 || true
 apictl login k8s -u admin -p admin -k
 # Import with --update so a retry after a partial first attempt (API created, revision failed: APIM 400 900350
 # "Can not create API Revision" while its registry warms up) updates instead of hitting 409 "already exists".
-apim_import() {  # dir params
-  local i
-  for i in 1 2 3 4 5; do
-    apictl import api -f "$1" -e k8s --params "$2" --update --rotate-revision -k && return 0
-    echo "apictl import retry $i"; sleep 6
-  done
-  return 1
-}
-apim_import "$WORK" "$PARAMS_DIR"
-# The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
-for _ in $(seq 1 24); do
-  out=$(apictl change-status api -a Publish -n PaymentsAPI -v v1 -e k8s -k 2>&1) && break
-  grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
-  sleep 5
-done
-echo "$out" | tail -2
+source "$ROOT/scripts/ci/apictl-retry.sh"   # apim_import / apim_publish with retries (M35, shared with dev-deploy)
+apim_import "$WORK" k8s "$PARAMS_DIR"
+apim_publish PaymentsAPI v1 k8s
 apictl get apis -e k8s -k | tee "$OUT/apis.txt" | grep -q 'PaymentsAPI.*PUBLISHED'
 PUB_TOKEN=$(utoken admin admin "apim:api_view apim:client_certificates_view")
 PUB="$APIM/api/am/publisher/v4"
@@ -317,13 +310,8 @@ src, dst = sys.argv[1:3]
 d = yaml.safe_load(open(src))
 yaml.safe_dump({"environments": [e for e in d["environments"] if e["name"] == "k8s"]}, open(dst, "w"), sort_keys=False)
 PY
-apim_import "$FWORK" "$FPARAMS"
-for _ in $(seq 1 24); do
-  out=$(apictl change-status api -a Publish -n PermitFeesAPI -v v1 -e k8s -k 2>&1) && break
-  grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
-  sleep 5
-done
-echo "$out" | tail -2
+apim_import "$FWORK" k8s "$FPARAMS"
+apim_publish PermitFeesAPI v1 k8s
 FEES_PUB_ID=$(curl -sk -H "Authorization: Bearer $PUB_TOKEN" "$PUB/apis?query=name:PermitFeesAPI" | jq -r '.list[0].id')
 curl -sk -H "Authorization: Bearer $PUB_TOKEN" "$PUB/apis/$FEES_PUB_ID" > "$OUT/fees-published.json"
 jq -e '(.securityScheme | index("mutualssl_mandatory")) and ([.scopes[].scope.name] == ["permits:read"])

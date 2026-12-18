@@ -82,15 +82,15 @@ if ! skip api; then
   step "API import (apictl env dev)"
   if [[ "$DRY" == 1 ]]; then
     echo "  + apictl login dev -k --username \$APIM_USER --password-stdin"
-    echo "  + apictl import api -f apim/payments-api -e dev --params apim/payments-api/Params/api_params.yaml --update --rotate-revision -k"
+    echo "  + apictl import api -f apim/payments-api -e dev --params apim/payments-api/Params/api_params.yaml --update --rotate-revision -k  (5 tries)"
+    echo "  + apictl change-status api -a Publish -n PaymentsAPI -v v1 -e dev -k  (until published)"
   else
     : "${APIM_USER:?APIM_USER is required}" "${APIM_PASSWORD:?APIM_PASSWORD is required}"
     printf '%s' "$APIM_PASSWORD" | apictl login dev -k --username "$APIM_USER" --password-stdin
-    for i in 1 2 3; do   # --update: a retry after a partial import updates instead of 409 (see k8s-e2e, M30)
-      apictl import api -f apim/payments-api -e dev --params apim/payments-api/Params/api_params.yaml \
-        --update --rotate-revision -k && break
-      [[ $i == 3 ]] && die "API import failed"; sleep 6
-    done
+    # Same retries as k8s-e2e (M35): the revision race and the Publisher's asynchronous indexing.
+    source scripts/ci/apictl-retry.sh
+    apim_import apim/payments-api dev apim/payments-api/Params/api_params.yaml || die "API import failed"
+    apim_publish PaymentsAPI v1 dev || die "API publish failed"
   fi
 fi
 

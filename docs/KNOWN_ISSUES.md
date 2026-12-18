@@ -38,6 +38,38 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## CI health report (failures in main CI and the nightly since M26, updated 2026-12-18, M35)
+
+Every failed run or re-run attempt on main since M26 (ba43c24), from the GitHub API, sorted by cause. "Flake" means
+the failure came from outside the code under test; the defects found by CI in the same period are listed below it.
+
+| Flake | Seen in (run, job) | Fix | Status |
+|---|---|---|---|
+| Maven Central HTTP 429 / parent POM not resolvable | nightly 49800628082, 49833339691 soak image build; ci 50011548645 ledger + kind image build; nightly 50195018890 finality image build; ci 50213384317 ledger; ci 50233475330 e2e and nightly 50233484804 finality image builds (run together) | M30 retry with backoff and `-U` in the ledger Dockerfile; M34 `.github/actions/maven-mirror` (Google's mirror of Central for every Maven job and the ledger image build; `MAVEN_MIRROR_URL`, `none` = off) | **Fixed.** No 429 since: ci 50243861134 and nightly 50243877872 ran together, green |
+| Ubuntu apt mirror mid-sync (index hash mismatch) | ci 49845061517 kind job, `webhook-signer` image build | M30: ledger and signer Dockerfiles retry `apt-get update` 4 times; mx-ops `apk upgrade` retries | **Fixed.** Not seen since |
+| APIM revision race on import (400 900350 "Can not create API Revision", then 409 on retry) | ci 50004451189 kind job, Permit Fees API | M30: k8s-e2e imports with `--update --rotate-revision` and retries; M35: the same helper (`scripts/ci/apictl-retry.sh`, 5 tries with growing backoff, Publish until indexed) used by `scripts/dev-deploy.sh`, so `deploy-dev` has it too; unit test in the contracts job | **Fixed** in kind (not seen since); Dev path unexercised until a runner takes `deploy-dev` |
+| RabbitMQ `rabbitmq_prelaunch` `.erlang.cookie` permission error in kind | ci 49483761149 (M11; not in the M26–M34 failures) | M35: the readiness probe's CLI (root, `HOME=/var/lib/rabbitmq`) could write a root-owned 0400 cookie before the broker did. The cookie now comes from a per-run dev-only Secret, copied by an init container (owner rabbitmq, mode 0400) into the broker's data volume before broker and probe start; k8s-e2e asserts `rabbitmq 400` | **Fixed** (a race, so absence of recent failures did not prove it gone) |
+| `deploy-dev` queued with no runner | dispatch 49955916673, 49962594407, 49973867723, 49998746310, 50004451189, 50012442127, 50023672408; probes 49982321287, 49998729746 | Not a CI defect: no self-hosted runner with `self-hosted, mx-dev` takes jobs from this repository (M30). `scripts/dev-deploy.sh` deploys by hand | **Open** (infrastructure) |
+
+Defects CI found in the same period (real failures, fixed in code, not flakes): Trivy HIGH on the new `mx-ops` image
+(ci 49760234795, 49947027424; `apk upgrade`, sqlite-libs CVE-2026-119586); `soak.sh` arithmetic on a `sat0` label
+(nightly 49723442636); oracle O24 out-of-order outbox break (nightly 49764666870; fixed in M26, stress-tested in M27);
+demo console settlement-file name regex (ci 50213384317, M32).
+
+## M35 CI flake hardening (2026-12-18)
+
+- **kind RabbitMQ cookie:** `tests/k8s/manifests/data.yaml` gives the broker a deterministic Erlang cookie from the
+  per-run Secret `rabbitmq-erlang-cookie` (created by `scripts/k8s-e2e/run.sh` with `openssl rand`, dev-only), placed
+  by an init container with owner rabbitmq and mode 0400 in an `emptyDir` at `/var/lib/rabbitmq`. Cause and evidence
+  in the CI health report above. `run.sh` fails unless the cookie in the pod is `rabbitmq 400`.
+- **APIM import in `deploy-dev`:** new `scripts/ci/apictl-retry.sh` (`apim_import`, `apim_publish`) replaces the
+  separate loops in `scripts/k8s-e2e/run.sh` and `scripts/dev-deploy.sh`. Dev now gets 5 tries with growing backoff
+  (was 3 at a fixed 6 s) and also publishes the API after the import (a first import into Dev left it CREATED).
+  `tests/ci/test_apictl_retry.sh` (8 cases: first try, race then success, gives up, try count, publish ok, already
+  published, published after indexing, gives up) runs in the contracts job.
+- Production manifests, Helm chart and NetworkPolicies are unchanged; the compose lab's RabbitMQ is unchanged (its
+  health check first runs after 10 s, when the broker has written its cookie).
+
 ## M34 Demo reset on payments waiting for a bank file; Maven Central mirror in CI (2026-12-18)
 
 - **Correction of M32/M33.** The lab runs with `MXTL_RECON_MISSING_TOLERANCE_DAYS: "0"`, so TIMING breaks cannot
@@ -1273,3 +1305,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M32 Demo four-eyes scenario | Settlement break on demand; presenter plays two officers; own approval refused, second approves | **Done 2026-12-18** (ci 50216493185: live four-eyes PASS, oracle PASS) |
 | M33 Demo reset + presenter script | Reset between audiences (four-eyes closure of leftovers, complete bank file for TIMING breaks); printable script | **Done 2026-12-18** (ci 50229422859: live reset PASS, oracle PASS) |
 | M34 Live reset on waiting payments; Maven mirror | Demo files list all unsettled payments (fix); `reset_waiting` live step; computed file sequences in two case scripts; Maven Central mirror action | **Done 2026-12-18** (ci 50243861134, nightly 50243877872 concurrent, both green) |
+| M35 CI flake hardening | Deterministic Erlang cookie in kind; shared apictl import/publish retries for k8s-e2e and `deploy-dev`; CI health report | **Done 2026-12-18** (runs: pending) |

@@ -68,6 +68,18 @@ spec:
   template:
     metadata: { labels: { app: rabbitmq } }
     spec:
+      # Deterministic Erlang cookie (M35): the readiness probe's CLI runs as root with HOME=/var/lib/rabbitmq and, when
+      # it fired before the broker had written the cookie, created a root-owned 0400 cookie the broker could not read
+      # (rabbitmq_prelaunch eacces). The cookie now comes from a per-run dev-only Secret and is in place, owned by the
+      # rabbitmq user with mode 0400, before either the broker or the probe starts.
+      initContainers:
+        - name: erlang-cookie
+          image: rabbitmq:4-management-alpine
+          command: [sh, -c, 'cp /cookie/value /data/.erlang.cookie && chown -R rabbitmq:rabbitmq /data && chmod 0400 /data/.erlang.cookie && ls -ln /data/.erlang.cookie']
+          resources: { requests: { cpu: 10m, memory: 16Mi } }
+          volumeMounts:
+            - { name: cookie, mountPath: /cookie, readOnly: true }
+            - { name: data, mountPath: /data }
       containers:
         - name: rabbitmq
           image: rabbitmq:4-management-alpine
@@ -77,7 +89,11 @@ spec:
           volumeMounts:
             - { name: conf, mountPath: /etc/rabbitmq/rabbitmq.conf, subPath: rabbitmq.conf }
             - { name: conf, mountPath: /etc/rabbitmq/definitions.json, subPath: definitions.json }
-      volumes: [ { name: conf, configMap: { name: rabbitmq-conf } } ]
+            - { name: data, mountPath: /var/lib/rabbitmq }
+      volumes:
+        - { name: conf, configMap: { name: rabbitmq-conf } }
+        - { name: cookie, secret: { secretName: rabbitmq-erlang-cookie } }
+        - { name: data, emptyDir: {} }
 ---
 apiVersion: v1
 kind: Service
