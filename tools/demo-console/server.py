@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 COMPOSE_DIR = os.path.join(ROOT, "deploy", "compose")
 LAB = os.path.join(COMPOSE_DIR, ".e2e")
 PORT = int(os.environ.get("DEMO_PORT", "8095"))
+ORIGIN_FORM = re.compile(r"^https?://[a-z0-9.-]+(:\d{1,5})?$")
+
+
+def parse_origins(raw):
+    """Split DEMO_ALLOWED_ORIGINS (comma-separated, exact scheme://host[:port]) into (valid, invalid). No wildcards."""
+    valid, invalid = [], []
+    for o in (raw or "").split(","):
+        o = o.strip().rstrip("/").lower()
+        if o:
+            (valid if ORIGIN_FORM.match(o) else invalid).append(o)
+    return valid, invalid
+
+
+# Extra origins allowed to POST, for example a tunnel used for a remote demo
+# (DEMO_ALLOWED_ORIGINS=https://name.ngrok-free.dev). localhost on PORT is always allowed.
+EXTRA_ORIGINS = parse_origins(os.environ.get("DEMO_ALLOWED_ORIGINS"))[0]
+
+
+def allowed_origins():
+    return {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}", *EXTRA_ORIGINS}
 
 GW = "https://localhost:8243/payments/v1"
 APIM = "https://localhost:9443"
@@ -73,6 +94,11 @@ LINKS = [
     ("Message queue console", "http://localhost:15672"),
     ("Tracing (Jaeger)", "http://localhost:16686"),
 ]
+
+
+def is_local_url(url):
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1")
 
 
 class LabError(Exception):
@@ -754,7 +780,8 @@ class Handler(BaseHTTPRequestHandler):
             except (LabError, ValueError):
                 self._json(200, {"open_breaks": None, "site_mode": None})
         elif self.path == "/api/links":
-            self._json(200, [{"name": n, "url": u} for n, u in LINKS])
+            # local_only: the console URL works only on the presenter's machine; the page hides such links elsewhere.
+            self._json(200, [{"name": n, "url": u, "local_only": is_local_url(u)} for n, u in LINKS])
         elif self.path.startswith("/api/runs/"):
             with RUNS_LOCK:
                 r = RUNS.get(self.path.rsplit("/", 1)[-1])
@@ -763,9 +790,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        # Same-origin only: a page on another site cannot start runs or click choices in the lab.
+        # Same-origin only (plus DEMO_ALLOWED_ORIGINS): a page on another site cannot start runs or click choices.
         origin = self.headers.get("Origin")
-        if origin and origin not in (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
+        if origin and origin.rstrip("/").lower() not in allowed_origins():
             return self._json(403, {"error": "cross-origin request refused"})
         c = re.match(r"^/api/runs/([0-9a-f]{12})/choose/([a-z_]+)$", self.path)
         if c:
@@ -828,6 +855,11 @@ def selftest(lab, only=None):
 
 def main(argv):
     global LAB_INSTANCE
+    bad = parse_origins(os.environ.get("DEMO_ALLOWED_ORIGINS"))[1]
+    if bad:
+        print("DEMO_ALLOWED_ORIGINS: not an exact origin (scheme://host[:port], no paths or wildcards): "
+              + ", ".join(bad), file=sys.stderr)
+        return 2
     missing = Lab.lab_ready()
     if missing:
         print("The lab stack has not been started (missing " + ", ".join(os.path.relpath(p, ROOT) for p in missing)
@@ -843,6 +875,8 @@ def main(argv):
         return 0 if selftest(LAB_INSTANCE, only or None) else 1
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"MXIP demo console (lab only): http://localhost:{PORT}  (Ctrl+C to stop)")
+    if EXTRA_ORIGINS:
+        print("Also accepting actions from: " + ", ".join(EXTRA_ORIGINS))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
