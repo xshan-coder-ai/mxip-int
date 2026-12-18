@@ -239,11 +239,11 @@ nothing; a security fault from CPR after the attempt is ambiguous (CPR_UNKNOWN),
 | APIM Traffic Manager | Z2 | 2 | fixed | Active-active |
 | APIM Control Plane | Z3 | 2 | fixed | Active-active, shared APIM DBs |
 | MI | Z2 `mx-z2-int` | 2 | **fixed on purpose**: consumers × prefetch bounds concurrent NGB calls (limit L) | Competing consumers; coordination DB for the task |
-| MXTL | Z3 `mx-z3-core` | 3–8 | HPA on CPU | Stateless; PDB minAvailable 2; spread across AZs |
+| MXTL | Z3 `mx-z3-core` | 3–8 | HPA on CPU | Stateless; PDB allows one voluntary disruption (minAvailable = replica floor − 1, M37); spread across AZs |
 | PostgreSQL 18 | Z3 | 1 primary + sync standby | vertical | Synchronous replication (D-CH32-2) |
 | RabbitMQ 4 | Z3 | 3 | — | Quorum queues (Raft), one member per failure domain (D-023) |
 
-Rollouts are `maxUnavailable: 0`; migrations are expand-only and run as a pre-upgrade Job with the owner role, so old and new pods share one schema during the roll.
+Rollouts are `maxUnavailable: 0`; migrations are expand-only and run as a pre-install/pre-upgrade Job with the owner role, so old and new pods share one schema during the roll. The Job's `mxtl-owner` Secret comes from an ExternalSecret that is itself a hook with a lower weight, so it exists before the Job on a first install too (P-016).
 
 ## 6. Security
 

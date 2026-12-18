@@ -1,0 +1,99 @@
+# promtool test rules (M37): the four alerts that had no unit test. SettlementPullPoolBusy pages on 700110 (F22),
+# SettlementPullFailing tickets on consecutive pull faults, ParkedMessages tickets on anything in mx-parked,
+# LedgerErrorRate pages on MXTL 5xx above 1 %.
+# Labels: increase() and a plain selector keep the series' labels; sum()/max() keep only the rule's severity.
+rule_files: [ ../../deploy/observability/alerts.yml ]
+evaluation_interval: 1m
+tests:
+  - name: settlement pull faults (F22, F26)
+    interval: 1m
+    input_series:
+      # one 700110 at minute 6, nothing after: increase over 15 min > 0 from minute 6 to 20
+      - series: 'mx_settlement_pull_faults_total{job="mxtl", instance="mxtl-0:8080", code="700110", phase="list"}'
+        values: '0x5 1x40'
+      # a 700101 fault must never page as pool-busy
+      - series: 'mx_settlement_pull_faults_total{job="mxtl", instance="mxtl-0:8080", code="700101", phase="list"}'
+        values: '0+1x45'
+      # >= 3 from minute 3 to 18, then 0
+      - series: 'mx_settlement_pull_consecutive_faults{job="mxtl", instance="mxtl-0:8080"}'
+        values: '0 1 2 3x15 0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SettlementPullPoolBusy
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SettlementPullPoolBusy
+        exp_alerts:
+          - exp_labels: { severity: page, job: mxtl, instance: "mxtl-0:8080", code: "700110", phase: list }
+            exp_annotations:
+              summary: "File connector pool exhausted (700110 FILE:POOL_BUSY): NGB SFTP stalled after login"
+              runbook: "Check NGB's SFTP server; the pool stays exhausted until MI restarts (lab finding F22, CH-40 D-CH40-1)"
+      - eval_time: 40m
+        alertname: SettlementPullPoolBusy
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SettlementPullFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SettlementPullFailing
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations:
+              summary: "Settlement pull failing for 3+ runs (700101 transport, 700109 breaker open; CH-50 RC-01)"
+      - eval_time: 30m
+        alertname: SettlementPullFailing
+        exp_alerts: []
+
+  - name: parked messages
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq", instance="rabbitmq:15692", vhost="mx", queue="mx-parked"}'
+        values: '0 0 2 2 0 0'
+      # a backlog in another queue is not parking
+      - series: 'rabbitmq_queue_messages_ready{job="rabbitmq", instance="rabbitmq:15692", vhost="mx", queue="ngb-dispatch"}'
+        values: '5x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ParkedMessages
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ParkedMessages
+        exp_alerts:
+          - exp_labels: { severity: ticket, job: rabbitmq, instance: "rabbitmq:15692", vhost: mx, queue: mx-parked }
+            exp_annotations:
+              summary: "Messages parked after retries; investigate before re-drive"
+      - eval_time: 5m
+        alertname: ParkedMessages
+        exp_alerts: []
+
+  - name: ledger 5xx rate above 1 percent
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="mxtl", instance="mxtl-0:8080", uri="/v1/accept", status="202"}'
+        values: '0+100x40'
+      # no 5xx for 10 min, then 5 per minute: 5 / 105 = 4.8 %
+      - series: 'http_server_requests_seconds_count{job="mxtl", instance="mxtl-0:8080", uri="/v1/accept", status="503"}'
+        values: '0x9 0+5x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LedgerErrorRate
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: LedgerErrorRate
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations:
+              summary: "MXTL 5xx above 1%"
+
+  - name: ledger 5xx rate below 1 percent
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="mxtl", instance="mxtl-0:8080", uri="/v1/accept", status="202"}'
+        values: '0+100x40'
+      # 0.5 per minute: 0.5 / 100.5 = 0.5 %
+      - series: 'http_server_requests_seconds_count{job="mxtl", instance="mxtl-0:8080", uri="/v1/accept", status="503"}'
+        values: '0+0.5x40'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: LedgerErrorRate
+        exp_alerts: []

@@ -1,6 +1,6 @@
 # Known issues, unverified items and roadmap
 
-## Verification status (updated 2026-12-17, M30; M1 baseline below)
+## Verification status (updated 2026-12-18, M37; M1 baseline below)
 
 Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (run 49224164199 and later), not only by source reading.
 
@@ -11,7 +11,7 @@ Verified by **GitHub Actions on xshan-coder-ai/mxip-int** (formerly payx-int) (r
 | MI CAR build | Pass | `mi` job: vscode-car-plugin 5.4.21 |
 | Architecture lint | Pass | DB access, script mediators, payload logging, `<filter>` without `<then>`, unpackaged registry keys, context without `{version}` |
 | API contract | Pass | Spectral, custom money / idempotency rules |
-| Helm, manifests | Pass | `helm lint`, `kubeconform` |
+| Helm, manifests | Pass | `helm lint`, `kubeconform`; since M37 `tests/ci/check_chart_render.py` (P-016 hook ordering, PDB per environment) |
 | **End to end** | **Pass, 350/350 k6 checks** | `e2e` job: compose (APIM 4.7.0, MI 4.6.0, MXTL, PostgreSQL, RabbitMQ, NGB mock) → backend JWT on → gateway cert exported → API imported with apictl and published → DevPortal app, subscription, client-credentials token → k6: 202 PENDING, byte-identical replay, key reuse 422, missing key 400, payment reaches COMPLETED with `ngb_ref` |
 
 ## Defects found and fixed in M1
@@ -55,6 +55,43 @@ Defects CI found in the same period (real failures, fixed in code, not flakes): 
 (ci 49760234795, 49947027424; `apk upgrade`, sqlite-libs CVE-2026-119586); `soak.sh` arithmetic on a `sat0` label
 (nightly 49723442636); oracle O24 out-of-order outbox break (nightly 49764666870; fixed in M26, stress-tested in M27);
 demo console settlement-file name regex (ci 50213384317, M32).
+
+## M37 First-install migration trap, replica-following PDB, alert test coverage (2026-12-18)
+
+- **First Dev install would have failed (P-016).** The migration Job is a `pre-install,pre-upgrade` hook and reads
+  Secret `mxtl-owner`; with ExternalSecrets on, that Secret came from a normal-resource ExternalSecret, which Helm
+  creates only after the pre-install hooks. A first install therefore waited out `--timeout` (10 min in
+  `scripts/dev-deploy.sh`) and rolled back. Kind runs with `externalSecrets: false` and a hand-made Secret, so CI never
+  saw it. Found by reading (study plan, Appendix D W10.4). Fix: the `mxtl-owner` ExternalSecret is now a hook with
+  weight -5 (Job 0), `before-hook-creation`, and `target.creationPolicy: Orphan` so recreating it on upgrades keeps the
+  Secret. Decision P-016 (Proposed).
+- **PDB blocked node drains in Dev.** Dev runs MXTL at 2 replicas without HPA while the PDB was fixed at
+  `minAvailable: 2` (zero allowed disruptions). The PDB now follows the replica floor (HPA `minReplicas` when enabled,
+  else `replicas`): `minAvailable` = floor − 1, or `maxUnavailable: 1` for a single replica. Dev renders
+  `minAvailable: 1`; QA and production stay at 2; kind gets `maxUnavailable: 1`.
+- **Four alerts had no unit test** (`SettlementPullPoolBusy`, `SettlementPullFailing`, `ParkedMessages`,
+  `LedgerErrorRate`). `tests/alerts/settlement-and-errors.test.yml` covers them (firing, not firing, label sets,
+  a 700101 series that must not page as pool-busy, a sub-1 % error rate); every rule in `alerts.yml` now has a test.
+- **New checks:** `scripts/k8s-e2e/p016-first-install.sh` (kind e2e step 4b: ESO with the Fake provider, fresh
+  install in a throwaway namespace, then an upgrade) and `tests/ci/check_chart_render.py` (in `deploy-lint`: owner
+  ExternalSecret hook ordering, delete policy and `Orphan`; PDB per environment; no PDB with `minAvailable` >= replicas).
+- **Verified in this workspace:** the render checker against hand-written renders (the new shape passes; the old
+  chart's ExternalSecret, an `Owner` policy, `minAvailable` = replicas and a wrong expected PDB each fail with a named
+  cause); every expected annotation and severity in the new promtool tests equals the rule's; YAML and shell syntax.
+- **Not run in this workspace:** `helm lint`/`helm template` (Helm's download host is blocked here), promtool (refused
+  by the workspace's safety policy), kind and ESO. They run in CI: `deploy-lint` (Helm, render checks, kubeconform,
+  promtool) and `k8s-e2e` (step 4b). Results: see the CI run on the M37 pull request.
+
+### M37 limits
+- ESO's chart version is unpinned in the kind check (`ESO_CHART_VERSION` pins it); the check fails with a named cause if
+  the installed ESO does not serve `external-secrets.io/v1`.
+- Hook resources are not release-tracked: `helm uninstall mxip-core` leaves the `mxtl-owner` ExternalSecret and Secret.
+- A release installed before M37 (none is known: Dev was never deployed) would, on its first upgrade, see Helm delete
+  the old normal-resource `mxtl-owner` ExternalSecret at the end (it left the release manifest), which is the hook's
+  name; the Secret stays (Orphan) but stops refreshing until the next upgrade recreates the hook. Upgrade twice, or
+  delete that ExternalSecret before the first upgrade.
+- The Dev values still enable no `mi.egress` rules, so Dev MI cannot reach the SFTP and CPR simulators through
+  default-deny until CIDRs or peers are set (unchanged, see M30).
 
 ## M36 Demo console behind a tunnel (2026-12-18)
 

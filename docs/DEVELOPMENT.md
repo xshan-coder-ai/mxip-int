@@ -58,7 +58,15 @@ NetworkPolicies first, installs the official APIM Pattern 3 charts with `deploy/
 the `tests/k8s/values-*.kind.yaml` overlays, the mxip chart, and the Z1 edge, then imports the Payments API
 (params env `k8s`), creates the `orbitpay` partner (role `mx-partner`), and runs the probes, negative tests and
 k6. Needs docker, kind, kubectl, helm, apictl, jq, openssl, PyYAML, about 7 GB RAM, and the images from
-`docker compose build mxtl mi webhook-signer` plus `mxip/mxtl-migrations:dev`. Output and dev-only certs go to `.k8s-e2e/`.
+`docker compose build mxtl mi webhook-signer` plus `mxip/mxtl-migrations:dev` and `mxip/mx-ops:dev` (CI builds them
+with `docker build -t mxip/mxtl-migrations:dev -f services/mxtl-ledger/Dockerfile.migrations services/mxtl-ledger` and
+`docker build -t mxip/mx-ops:dev tools/mx-ops`). Output and dev-only certs go to `.k8s-e2e/`.
+
+Step 4b runs `scripts/k8s-e2e/p016-first-install.sh` (P-016, M37): it installs the External Secrets Operator with its
+Fake provider (chart from `https://charts.external-secrets.io`; `ESO_CHART_VERSION` pins it, empty means latest) and
+does a fresh install of the mxip chart with `global.externalSecrets=true` in a throwaway namespace `mx-p016` against a
+stub ledger database, with no `mxtl-owner` Secret made by hand; then an upgrade. It removes the namespace, the store
+and ESO when it is done, and can run alone against an existing kind cluster that has the images imported.
 
 ## Nightly soak (M17)
 
@@ -83,7 +91,9 @@ and each fault round's log. Locally: `scripts/e2e/run.sh && PAYMENTS=200 scripts
 
 MXTL exposes the dispatch path on `/actuator/prometheus` (`DispatchPathMetrics`; gauges re-read from the ledger
 every 10 s, `mxtl.metrics.dispatch-refresh-ms`). Rules are in `deploy/observability/alerts.yml` (group
-`mxip-dispatch`), unit-tested by `tests/alerts/dispatch-path.test.yml` in CI.
+`mxip-dispatch`), unit-tested by `tests/alerts/dispatch-path.test.yml` in CI. Since M37 every rule in
+`alerts.yml` has a promtool test (`tests/alerts/*.test.yml`; the settlement and error-rate alerts in
+`settlement-and-errors.test.yml`).
 
 | Alert (severity) | Fires on | First checks | Action |
 |---|---|---|---|
