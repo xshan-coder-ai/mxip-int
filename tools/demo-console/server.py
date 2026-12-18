@@ -37,7 +37,7 @@ APIM = "https://localhost:9443"
 MXTL = "http://localhost:8080"
 OPS = "http://localhost:8081"
 ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
-FILE_NAME = re.compile(r"^NGB_MX_SETTLE_\d{4}-\d{2}-\d{2}_\d{4}\.csv$")
+FILE_NAME = re.compile(r"^NGB_MX_SETTLE_\d{8}_\d{4}\.csv$")
 NGB_ADMIN = "http://localhost:8089/__admin"
 
 # Plain words for the ledger states (TxnState) and for the components.

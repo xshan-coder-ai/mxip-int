@@ -33,6 +33,8 @@ class FakeLab:
         return len(self.files) + 1
 
     def file_status(self, name):
+        if not S.FILE_NAME.match(name):           # the real Lab refuses other names before any SQL
+            raise S.LabError("not a settlement file name")
         return self.files.get(name)
 
     def open_break(self, pid):
@@ -76,7 +78,7 @@ class FakeLab:
                 s = self.broken or ("COMPLETED" if self.polls[pid] > 1 else "PENDING")
             return 200, json.dumps({"mx_txn_id": pid, "status": s})
         if url == S.NGB_ADMIN + "/settlement-file":
-            name = f"NGB_MX_SETTLE_2026-12-18_{body['file_seq']:04d}.csv"
+            name = f"NGB_MX_SETTLE_20261218_{body['file_seq']:04d}.csv"   # as mocks/ngb/ngb_mock.py names it
             self.files[name] = "DONE"
             for e2e in body.get("amount_delta", {}):
                 pid = e2e[3:]
@@ -220,6 +222,13 @@ class Words(unittest.TestCase):
         rows = [("ACCEPTED", "", "RECEIVED", "t1"), ("NOTE", "RECEIVED", "RECEIVED", "t2"), ("X", "RECEIVED", "", "t3"),
                 ("OUTCOME", "RECEIVED", "COMPLETED", "t4")]
         self.assertEqual([t["state"] for t in S.journal_to_timeline(rows)], ["RECEIVED", "COMPLETED"])
+
+    def test_file_names_follow_the_ngb_simulator(self):
+        # mocks/ngb/ngb_mock.py: NGB_MX_SETTLE_<business_date without dashes>_<seq:04d>.csv (live run M32)
+        with open(os.path.join(S.ROOT, "mocks", "ngb", "ngb_mock.py")) as f:
+            self.assertIn("NGB_MX_SETTLE_{bd.replace('-', '')}_{seq:04d}", f.read())
+        self.assertTrue(S.FILE_NAME.match("NGB_MX_SETTLE_20261218_0008.csv"))
+        self.assertFalse(S.FILE_NAME.match("NGB_MX_SETTLE_20261218_0008.csv'; --"))
 
     def test_journal_refuses_anything_but_a_payment_id(self):
         with self.assertRaises(S.LabError):
