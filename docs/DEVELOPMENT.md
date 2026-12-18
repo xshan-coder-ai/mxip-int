@@ -211,7 +211,7 @@ exact origin with `DEMO_ALLOWED_ORIGINS=https://name.ngrok-free.dev make demo` (
 no paths or wildcards; the console refuses to start on a malformed entry). Anyone who has the URL can then run the
 lab scenarios, so stop the tunnel after the demo. The console links (Grafana, Publisher, RabbitMQ, Jaeger) point at
 localhost, so the page hides them when it is not opened from localhost; a refused or failed action is shown on the
-page instead of leaving the story on "Starting…".
+page instead of leaving the story on "Starting…". Step-by-step: `tools/demo-console/REMOTE_DEMO.md`.
 
 ### Between audiences: reset and presenter script (M33)
 
