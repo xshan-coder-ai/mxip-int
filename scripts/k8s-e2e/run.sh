@@ -206,6 +206,9 @@ helm upgrade --install mxip-int "$ROOT/deploy/helm/mxip" -n $Z2 -f "$K8S/values-
 echo "--- MI rendered HTTPS listener (keystore/truststore/client auth)"
 kubectl -n $Z2 exec deploy/mi -- sh -c 'grep -n "transportReceiver name=\"https\"" -A30 "$WSO2_SERVER_HOME/conf/axis2/axis2.xml" | grep -E "Location|Type>|SSLVerifyClient|transportReceiver"' || true
 
+log "4b. P-016: first install with ExternalSecrets on creates mxtl-owner itself (throwaway namespace, ESO Fake provider)"
+"$ROOT/scripts/k8s-e2e/p016-first-install.sh"
+
 log "5. APIM Pattern 3 (official charts, $HELM_APIM_REF)"
 HAPIM="$OUT/helm-apim"
 for c in control-plane traffic-manager gateway; do

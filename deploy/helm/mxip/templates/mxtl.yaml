@@ -10,13 +10,24 @@ spec:
   target: { name: mxtl-app }
   dataFrom: [ { extract: { key: {{ $v.externalSecret.appPath }} } } ]
 ---
+# P-016: the migration Job below is a pre-install/pre-upgrade hook and reads this Secret, so the ExternalSecret must
+# exist before the Job: a hook with a lower weight. Helm creates hooks before any normal resource, so as a normal
+# resource it would appear only after the Job had waited out the timeout on a first install. The kubelet retries the
+# Job's pod until ESO has written the Secret. before-hook-creation recreates it on every upgrade; Orphan keeps the
+# Secret when that happens (an owned Secret would be garbage-collected with the old ExternalSecret). No
+# hook-succeeded: it must stay to keep refreshing the password. Like every hook it is not deleted by helm uninstall.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
-metadata: { name: mxtl-owner }
+metadata:
+  name: mxtl-owner
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
 spec:
   refreshInterval: 1h
   secretStoreRef: { kind: ClusterSecretStore, name: {{ $v.externalSecret.storeRef }} }
-  target: { name: mxtl-owner }
+  target: { name: mxtl-owner, creationPolicy: Orphan }
   dataFrom: [ { extract: { key: {{ $v.externalSecret.ownerPath }} } } ]
 {{- with $v.approvals }}{{- if and .externalSecret .externalSecret.path }}
 ---
@@ -39,6 +50,7 @@ metadata:
   name: mxtl-migrate-{{ .Release.Revision }}
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"        # after the mxtl-owner ExternalSecret (-5, P-016)
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 1
@@ -165,7 +177,16 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata: { name: mxtl }
 spec:
-  minAvailable: 2
+  # Follows the replica floor (HPA minReplicas when autoscaling, else replicas) and always allows one voluntary
+  # disruption, so a node drain can proceed: 3 -> minAvailable 2 (as before), 2 -> 1; a single replica gets
+  # maxUnavailable 1 (a drain takes the only pod; accepted for one-replica labs).
+  {{- $floor := int $v.replicas }}
+  {{- if $v.hpa.enabled }}{{- $floor = int $v.hpa.minReplicas }}{{- end }}
+  {{- if gt $floor 1 }}
+  minAvailable: {{ sub $floor 1 }}
+  {{- else }}
+  maxUnavailable: 1
+  {{- end }}
   selector: { matchLabels: { app: mxtl } }
 {{- if $v.hpa.enabled }}
 ---

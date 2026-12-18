@@ -87,8 +87,13 @@ jobs:
       - uses: azure/setup-helm@v4
       - run: |
           helm lint deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true
-          helm template t deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true > /tmp/rendered.yaml
-          helm template k deploy/helm/mxip -f tests/k8s/values-mxip.kind.yaml --set mxtl.enabled=true --set mi.enabled=true --set webhookSigner.enabled=true >> /tmp/rendered.yaml
+          helm template t deploy/helm/mxip --set mxtl.enabled=true --set mi.enabled=true > /tmp/t.yaml
+          helm template k deploy/helm/mxip -f tests/k8s/values-mxip.kind.yaml --set mxtl.enabled=true --set mi.enabled=true --set webhookSigner.enabled=true > /tmp/k.yaml
+          # M37: P-016 owner ExternalSecret hook ordering and the replica-following PDB
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 tests/ci/check_chart_render.py /tmp/t.yaml --pdb minAvailable=2     # defaults: HPA floor 3
+          python3 tests/ci/check_chart_render.py /tmp/k.yaml --pdb maxUnavailable=1 --no-external-secrets   # kind: 1 replica
+          cat /tmp/t.yaml /tmp/k.yaml > /tmp/rendered.yaml
           # P-015 dashboards: current with the generator, every one in the ConfigMap, Prometheus queries only
           python3 scripts/gen_dashboards.py --check
           helm template o deploy/helm/mxip -n mx-observability --set dashboards.enabled=true > /tmp/dashboards.yaml
@@ -109,6 +114,8 @@ jobs:
             grep -q 'name: mx-approvals' /tmp/env-$e.yaml                 # approvals key ExternalSecret rendered
             grep -q 'image: ghcr.io/xshan-coder-ai/mxip-int/mxtl-migrations' /tmp/env-$e.yaml
             ! grep -inE 'password: |BEGIN [A-Z ]*PRIVATE KEY|secret: [A-Za-z0-9+/]{20,}' $f
+            case $e in dev) pdb=minAvailable=1 ;; *) pdb=minAvailable=2 ;; esac    # dev: 2 replicas, no HPA; qa/prod: HPA floor 3
+            python3 tests/ci/check_chart_render.py /tmp/env-$e.yaml --pdb $pdb
             cat /tmp/env-$e.yaml >> /tmp/rendered.yaml
           done
       - name: kubeconform
@@ -118,7 +125,7 @@ jobs:
       - name: Prometheus alert rules (promtool check + unit tests)
         run: |
           docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest check rules deploy/observability/alerts.yml
-          docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest test rules tests/alerts/cpr-overrun.test.yml tests/alerts/dispatch-path.test.yml tests/alerts/ledger-ops.test.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD:/w" -w /w prom/prometheus:latest test rules tests/alerts/cpr-overrun.test.yml tests/alerts/dispatch-path.test.yml tests/alerts/ledger-ops.test.yml tests/alerts/settlement-and-errors.test.yml
 
   e2e:
     name: End-to-end (compose + APIM + apictl + k6 + fault, webhook, saga, recon, reversal, break, correction, lost-window, DR cases + oracle)

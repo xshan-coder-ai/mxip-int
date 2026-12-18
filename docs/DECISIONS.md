@@ -181,3 +181,39 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   `mxtl:8081` only; 8080 stays MI + observability. The read token goes in `X-MX-Operator` (`use=read`, role
   `ops-viewer`, ≤ 15 min, reusable, not recorded). It is required on the ops GETs on both ports; MI's reads (a payment's
   status, the live quote, the file register lookup) need none.
+
+### P-016 The migration Job's Secret comes from a hook ExternalSecret in the chart — Proposed (M37)
+- **Problem:** the `mxtl-migrate-<revision>` Job is a `pre-install,pre-upgrade` hook and reads Secret `mxtl-owner`.
+  With `global.externalSecrets: true` (Dev, QA, prod) that Secret comes from the `mxtl-owner` ExternalSecret, which was
+  a normal release resource. Helm creates every pre-install hook before any normal resource, so on a **first** install
+  the Job's pod waited for a Secret that Helm would create only after the hook succeeded: `CreateContainerConfigError`
+  until `--timeout` (10 min in `scripts/dev-deploy.sh`), then `--atomic` rolled back. Upgrades were unaffected (the
+  Secret already existed). Kind never took this path: it runs with `externalSecrets: false` and creates the Secret by
+  hand, so CI stayed green. Found by reading (study plan, Appendix D W10.4); M30's first Dev install would have met it.
+- **Options:** (a) make the `mxtl-owner` ExternalSecret a `pre-install,pre-upgrade` hook with a lower weight than the
+  Job; (b) a bootstrap in `scripts/ci/dev-preflight.sh` that applies the ExternalSecret before Helm and waits for the
+  Secret; (c) run migrations as an init container.
+- **Choice: (a).** `helm.sh/hook-weight: "-5"` (the Job is now explicitly `"0"`),
+  `helm.sh/hook-delete-policy: before-hook-creation`, and `target.creationPolicy: Orphan`. Helm creates the
+  ExternalSecret first and does not wait for it (only hook Jobs and Pods are waited for); ESO writes the Secret within
+  seconds and the kubelet retries the Job's pod until it can start.
+- **Why not (b):** it fixes only the `dev-deploy.sh` path, while QA, production and anyone following
+  `deploy/environments/README.md` run Helm directly; and Helm refuses to adopt a pre-created ExternalSecret unless the
+  bootstrap copies Helm's ownership labels and annotations, so its spec would be duplicated outside the chart.
+- **Why not (c):** migrations would run once per pod during a rolling update, instead of once before it.
+- **Costs and rules that come with (a):**
+  - `before-hook-creation` recreates the ExternalSecret on every upgrade. With ESO's default `creationPolicy: Owner` the
+    old ExternalSecret's Secret would be garbage-collected right then; `Orphan` keeps the Secret (ESO still updates it).
+  - No `hook-succeeded`: the ExternalSecret must stay to keep refreshing the password (`refreshInterval: 1h`).
+  - Hook resources are not release-tracked: `helm uninstall` leaves the ExternalSecret and its Secret behind; delete
+    them with the namespace or by hand. `helm diff`/`helm get manifest` do not show them.
+  - Only `mxtl-owner` is a hook. `mxtl-app`, the approvals key and the MI and signer ExternalSecrets stay normal
+    resources: the pods that read them are not hooks and simply start once ESO has synced.
+- **Proof:** `scripts/k8s-e2e/p016-first-install.sh` (kind e2e step 4b) installs ESO with its Fake provider and does a
+  fresh install in a throwaway namespace with no `mxtl-owner` beforehand: the Job migrates a stub ledger database with
+  the password ESO wrote, and the Secret has no owner. It then upgrades: the ExternalSecret is recreated and the Secret
+  keeps its uid. `tests/ci/check_chart_render.py` (in `deploy-lint`) fails any render where the owner ExternalSecret is
+  not a lower-weight hook, keeps `hook-succeeded`, or is not `Orphan`.
+- **Revisit trigger:** a move from ESO to a CSI or agent-injected secret mechanism (see P-005), or Helm gaining ordered
+  creation of normal resources before hooks.
+
