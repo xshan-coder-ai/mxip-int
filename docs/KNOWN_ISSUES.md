@@ -64,7 +64,7 @@ demo console settlement-file name regex (ci 50213384317, M32).
   `scripts/dev-deploy.sh`) and rolled back. Kind runs with `externalSecrets: false` and a hand-made Secret, so CI never
   saw it. Found by reading (study plan, Appendix D W10.4). Fix: the `mxtl-owner` ExternalSecret is now a hook with
   weight -5 (Job 0), `before-hook-creation`, and `target.creationPolicy: Orphan` so recreating it on upgrades keeps the
-  Secret. Decision P-016 (Proposed).
+  Secret. Decision P-016 (Final, approved 2026-12-18; merged to main in PR #2).
 - **PDB blocked node drains in Dev.** Dev runs MXTL at 2 replicas without HPA while the PDB was fixed at
   `minAvailable: 2` (zero allowed disruptions). The PDB now follows the replica floor (HPA `minReplicas` when enabled,
   else `replicas`): `minAvailable` = floor − 1, or `maxUnavailable: 1` for a single replica. Dev renders
