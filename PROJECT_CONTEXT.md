@@ -12,7 +12,7 @@
 | Decisions | `docs/DECISIONS.md` (P-005 amends D-CH29-1 and needs approval) |
 | Build / run | `docs/DEVELOPMENT.md` |
 | Known issues / roadmap | `docs/KNOWN_ISSUES.md` |
-| Current milestone | M5 CPR saga + reconciliation (M1–M4 done; M2 soak pending) |
+| Current milestone | M36 demo console behind a tunnel done (2026-12-18); M30 first Dev deploy blocked: no runner matching `self-hosted, mx-dev` takes the job (`docs/KNOWN_ISSUES.md` roadmap) |
 
 ## Demo console
 
