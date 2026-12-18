@@ -66,15 +66,26 @@ if ! skip preflight; then step "preflight"; run env APIM_URL="${APIM_URL:-}" scr
 # --- 3. Helm: Z3 then Z2, then mx-ops, images by digest ------------------------------------------------------------
 if ! skip helm; then
   step "helm ($VALUES)"
-  run helm upgrade --install mxip-core deploy/helm/mxip -n mx-z3-core -f "$VALUES" \
-    --set mxtl.enabled=true --set webhookSigner.enabled=true \
-    --set "mxtl.image.digest=${D[mxtl-ledger]}" --set "mxtl.migrationsImage.digest=${D[mxtl-migrations]}" \
-    --set "webhookSigner.image.digest=${D[webhook-signer]}" --atomic --timeout 10m
-  run helm upgrade --install mxip-int deploy/helm/mxip -n mx-z2-int -f "$VALUES" \
-    --set mi.enabled=true --set "mi.image.digest=${D[mi]}" --atomic --timeout 10m
-  run helm upgrade --install mxip-ops deploy/helm/mxip -n mx-ops -f "$VALUES" \
-    --set opsTools.enabled=true --set opsTools.cronJob.enabled=true \
-    --set "opsTools.image.digest=${D[mx-ops]}" --atomic --timeout 5m
+  # One argument list per release, used for the render check AND the upgrade, so what is checked is what is deployed.
+  CORE=(mxip-core deploy/helm/mxip -n mx-z3-core -f "$VALUES"
+        --set mxtl.enabled=true --set webhookSigner.enabled=true
+        --set "mxtl.image.digest=${D[mxtl-ledger]}" --set "mxtl.migrationsImage.digest=${D[mxtl-migrations]}"
+        --set "webhookSigner.image.digest=${D[webhook-signer]}")
+  INT=(mxip-int deploy/helm/mxip -n mx-z2-int -f "$VALUES" --set mi.enabled=true --set "mi.image.digest=${D[mi]}")
+  OPS=(mxip-ops deploy/helm/mxip -n mx-ops -f "$VALUES"
+       --set opsTools.enabled=true --set opsTools.cronJob.enabled=true --set "opsTools.image.digest=${D[mx-ops]}")
+  # Render check (M37), dry run included: the same releases rendered offline (no cluster needed), then the chart rules
+  # P-016 (mxtl-owner ExternalSecret is a lower-weight hook than the migration Job, Orphan) and the PDB allowing a drain.
+  command -v helm >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null \
+    || die "the render check needs helm, python3 and PyYAML on this machine (also with DRY_RUN=1)"
+  R="$(mktemp -d)"; trap 'rm -rf "$R"' EXIT
+  helm template "${CORE[@]}" > "$R/core.yaml" || die "chart does not render for mxip-core with $VALUES"
+  helm template "${INT[@]}" > "$R/int.yaml" || die "chart does not render for mxip-int with $VALUES"
+  helm template "${OPS[@]}" > "$R/ops.yaml" || die "chart does not render for mxip-ops with $VALUES"
+  python3 tests/ci/check_chart_render.py "$R/core.yaml" --show || die "render check failed for mxip-core (see above)"
+  run helm upgrade --install "${CORE[@]}" --atomic --timeout 10m
+  run helm upgrade --install "${INT[@]}" --atomic --timeout 10m
+  run helm upgrade --install "${OPS[@]}" --atomic --timeout 5m
 fi
 
 # --- 4. API import ------------------------------------------------------------------------------------------------
