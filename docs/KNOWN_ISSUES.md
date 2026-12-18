@@ -67,7 +67,10 @@ demo console settlement-file name regex (ci 50213384317, M32).
 - Verified: 42 unit tests (36 before + tunnel origin refused by default and accepted when configured, look-alike
   origin refused, localhost default, `local_only`, origin parsing, start refused on a bad entry, page checks); page
   driven in headless Chrome against the fake lab (refused from an unlisted host with the message shown and no
-  `undefined` polls; accepted when listed; links hidden off localhost, shown on localhost). Live-stack CI run pending.
+  `undefined` polls; accepted when listed; links hidden off localhost, shown on localhost). CI 50275784080 green on
+  the branch (live demo self-test included). Live lab through the ngrok URL with `DEMO_ALLOWED_ORIGINS` set: all 7
+  scenarios "The platform behaved exactly as designed" (four-eyes: Sara proposes, Sara's own approval, Omar
+  approves), reset "Ready for the next audience" (0 open breaks), links card hidden.
 - Limits: with a tunnel origin allowed, anyone holding the URL can run lab scenarios and reset; stop the tunnel after
   the demo. The console links stay localhost-only (one free ngrok endpoint).
 
@@ -1325,4 +1328,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M33 Demo reset + presenter script | Reset between audiences (four-eyes closure of leftovers, complete bank file for TIMING breaks); printable script | **Done 2026-12-18** (ci 50229422859: live reset PASS, oracle PASS) |
 | M34 Live reset on waiting payments; Maven mirror | Demo files list all unsettled payments (fix); `reset_waiting` live step; computed file sequences in two case scripts; Maven Central mirror action | **Done 2026-12-18** (ci 50243861134, nightly 50243877872 concurrent, both green) |
 | M35 CI flake hardening | Deterministic Erlang cookie in kind; shared apictl import/publish retries for k8s-e2e and `deploy-dev`; CI health report | **Done 2026-12-18** (ci 50257050085, nightly 50257057712 concurrent, both green first attempt) |
-| M36 Demo console behind a tunnel | `DEMO_ALLOWED_ORIGINS`; console links hidden off localhost; failed actions shown instead of endless polling | **Done 2026-12-18; CI run pending** |
+| M36 Demo console behind a tunnel | `DEMO_ALLOWED_ORIGINS`; console links hidden off localhost; failed actions shown instead of endless polling | **Done 2026-12-18** (ci 50275784080 on `fix/demo-console-tunnel`; live through ngrok: 7/7 + reset) |
