@@ -23,6 +23,26 @@ class FakeLab:
     def __init__(self, broken=None):
         self.by_key, self.payments, self.polls, self.broken = {}, {}, {}, broken
         self.n = 0
+        self.files, self.breaks, self.states, self.tokens = {}, {}, {}, []
+
+    def action_token(self, sub, use, act, tgt):
+        self.tokens.append((sub, use, act, tgt))
+        return f"{use}:{sub}:{act}:{tgt}"
+
+    def next_file_seq(self):
+        return len(self.files) + 1
+
+    def file_status(self, name):
+        return self.files.get(name)
+
+    def open_break(self, pid):
+        for bid, (p, t, st) in self.breaks.items():
+            if p == pid and st not in ("CLOSED", "TIMING"):
+                return bid, t
+        return None
+
+    def ledger_state(self, pid):
+        return self.states.get(pid, "COMPLETED")
 
     def partner_token(self):
         return "partner-token"
@@ -55,6 +75,32 @@ class FakeLab:
             else:
                 s = self.broken or ("COMPLETED" if self.polls[pid] > 1 else "PENDING")
             return 200, json.dumps({"mx_txn_id": pid, "status": s})
+        if url == S.NGB_ADMIN + "/settlement-file":
+            name = f"NGB_MX_SETTLE_2026-12-18_{body['file_seq']:04d}.csv"
+            self.files[name] = "DONE"
+            for e2e in body.get("amount_delta", {}):
+                pid = e2e[3:]
+                self.breaks[len(self.breaks) + 101] = (pid, "FIELD_MISMATCH", "OPEN")
+                self.states[pid] = "RECON_EXCEPTION"
+            return 201, json.dumps({"name": name, "records": 1})
+        if url.startswith(S.OPS + "/v1/recon/breaks/") and method == "POST":
+            bid, action = int(url.split("/")[-2]), url.split("/")[-1]
+            pid, t, st = self.breaks[bid]
+            expected = {"acknowledge": "operator:ops.a:break.acknowledge", "propose": "operator:ops.a:break.propose"}
+            if action in expected:
+                if headers.get("X-MX-Operator") != f"{expected[action]}:{bid}":
+                    return 401, ""
+                self.breaks[bid] = (pid, t, "PROPOSED" if action == "propose" else "ACKNOWLEDGED")
+                return 200, "{}"
+            if action == "approve":
+                who = body["approver"]
+                if headers.get("X-MX-Approval") != f"approval:{who}:break.approve:{bid}":
+                    return 401, ""
+                if who == "ops.a":
+                    return 422, ""
+                self.breaks[bid] = (pid, t, "CLOSED")
+                self.states[pid] = "SETTLED"
+                return 200, "{}"
         if url == S.OPS + "/v1/recon/breaks":
             return 200, json.dumps([{"break_id": 1, "status": "OPEN"}, {"break_id": 2, "status": "CLOSED"}])
         if url == S.OPS + "/v1/dr/site":
@@ -74,8 +120,8 @@ class FakeLab:
         return rows
 
 
-def run(sid, lab):
-    r = S.Run(sid)
+def run(sid, lab, auto=None):
+    r = S.Run(sid, auto=S.AUTO.get(sid, []) if auto is None else auto)
     S.execute(r, lab)
     return r
 
@@ -117,6 +163,53 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(S.ops_summary(FakeLab()), {"open_breaks": 1, "site_mode": "NORMAL"})
 
 
+class FourEyes(unittest.TestCase):
+    def test_selftest_path_shows_the_refusal_then_settles(self):
+        lab = FakeLab()
+        r = run("four_eyes", lab)
+        self.assertTrue(r.passed, [s["text"] for s in r.steps])
+        text = " ".join(s["text"] for s in r.steps)
+        self.assertIn("Refused (HTTP 422)", text)
+        self.assertIn("Approved by a second person", text)
+        pid = r.payments[0]
+        self.assertEqual(lab.states[pid], "SETTLED")
+        self.assertEqual([t[:3] for t in lab.tokens], [("ops.a", "operator", "break.acknowledge"),
+                         ("ops.a", "operator", "break.propose"), ("ops.a", "approval", "break.approve"),
+                         ("ops.b", "approval", "break.approve")])
+
+    def test_selftest_without_the_refusal_does_not_pass(self):
+        r = run("four_eyes", FakeLab(), auto=["propose", "second"])
+        self.assertFalse(r.passed)
+
+    def test_presenter_clicks_drive_the_story(self):
+        lab, r = FakeLab(), S.Run("four_eyes")
+        t = threading.Thread(target=S.execute, args=(r, lab)); t.start()
+        clicks = ["propose", "second"]
+        for _ in range(2000):
+            if r.done:
+                break
+            w = r.view()["waiting"]
+            if w and clicks:
+                self.assertFalse(r.answer("nonsense"))
+                self.assertTrue(r.answer(clicks.pop(0)))
+            S.time.sleep(0)
+            t.join(0.005)
+        t.join(2)
+        self.assertTrue(r.done and r.passed, [s["text"] for s in r.steps])
+        self.assertIn("Tip: run it again", " ".join(s["text"] for s in r.steps))
+
+    def test_answer_when_not_waiting_is_refused(self):
+        self.assertFalse(S.Run("four_eyes").answer("propose"))
+
+    def test_open_break_count_ignores_timing(self):
+        class L(FakeLab):
+            def http(self, method, url, body=None, headers=None, timeout=20):
+                if url == S.OPS + "/v1/recon/breaks":
+                    return 200, json.dumps([{"status": "OPEN"}, {"status": "TIMING"}, {"status": "PROPOSED"}])
+                return super().http(method, url, body, headers, timeout)
+        self.assertEqual(S.ops_summary(L())["open_breaks"], 2)
+
+
 class Words(unittest.TestCase):
     def test_every_ledger_state_has_plain_words(self):
         for st in ("RECEIVED", "REJECTED", "SUBMITTING", "UNKNOWN", "COMPLETED", "FAILED",
@@ -139,6 +232,14 @@ class Words(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("openssl"), "openssl not installed")
 class ReadToken(unittest.TestCase):
+    def test_action_token_carries_action_and_target(self):
+        tok = S.lab_jwt("unused", "ops.a", "ops-operator", "operator", ttl=300, now=1000, sign=lambda k, d: b"sig",
+                        act="break.propose", tgt=42)
+        b = tok.split(".")[1]
+        c = json.loads(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)))
+        self.assertEqual((c["use"], c["act"], c["tgt"], c["roles"], c["exp"]),
+                         ("operator", "break.propose", "42", ["ops-operator"], 1300))
+
     def test_read_token_is_rs256_and_verifies_with_the_lab_key(self):
         d = tempfile.mkdtemp()
         key, pub = os.path.join(d, "k.pem"), os.path.join(d, "p.pem")
@@ -206,6 +307,13 @@ class Web(unittest.TestCase):
     def test_cross_origin_start_is_refused(self):
         st, _, _ = self.req("/api/scenarios/normal/run", "POST", {"Origin": "https://evil.example"})
         self.assertEqual(st, 403)
+
+    def test_choices_need_a_waiting_run_and_the_same_origin(self):
+        st, _, body = self.req("/api/scenarios/no_token/run", "POST")
+        rid = json.loads(body)["id"]
+        self.assertEqual(self.req(f"/api/runs/{rid}/choose/propose", "POST", {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.req(f"/api/runs/{rid}/choose/propose", "POST")[0], 409)
+        self.assertEqual(self.req("/api/runs/000000000000/choose/propose", "POST")[0], 404)
 
     def test_unknown_scenario_is_404(self):
         self.assertEqual(self.req("/api/scenarios/nope/run", "POST")[0], 404)

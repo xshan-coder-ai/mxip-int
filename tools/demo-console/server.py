@@ -37,6 +37,8 @@ APIM = "https://localhost:9443"
 MXTL = "http://localhost:8080"
 OPS = "http://localhost:8081"
 ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+FILE_NAME = re.compile(r"^NGB_MX_SETTLE_\d{4}-\d{2}-\d{2}_\d{4}\.csv$")
+NGB_ADMIN = "http://localhost:8089/__admin"
 
 # Plain words for the ledger states (TxnState) and for the components.
 STATE_WORDS = {
@@ -94,12 +96,13 @@ def b64url(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
-def lab_jwt(key_file, sub, role, use, ttl=600, now=None, sign=None):
-    """A lab read token (P-015: use=read, role ops-viewer), signed with the per-run dev key via openssl."""
+def lab_jwt(key_file, sub, role, use, ttl=600, now=None, sign=None, act="", tgt=""):
+    """A lab token signed with the per-run dev key via openssl, like scripts/e2e/approval.sh: use=read (P-015, role
+    ops-viewer), use=operator (an operator's own action token) or use=approval (an approver's), bound to act + tgt."""
     now = int(now if now is not None else time.time())
     head = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    body = b64url(json.dumps({"iss": "mx-ops-idp", "aud": "mxtl-approvals", "sub": sub, "roles": [role], "act": "",
-                              "tgt": "", "jti": uuid.uuid4().hex, "use": use, "iat": now, "exp": now + ttl},
+    body = b64url(json.dumps({"iss": "mx-ops-idp", "aud": "mxtl-approvals", "sub": sub, "roles": [role], "act": act,
+                              "tgt": str(tgt), "jti": uuid.uuid4().hex, "use": use, "iat": now, "exp": now + ttl},
                              separators=(",", ":")).encode())
     signing = f"{head}.{body}".encode()
     sig = (sign or _openssl_sign)(key_file, signing)
@@ -158,6 +161,41 @@ class Lab:
     def read_token(self):
         return lab_jwt(os.path.join(LAB, "approvals", "issuer.key.pem"), "demo.viewer", "ops-viewer", "read")
 
+    def action_token(self, sub, use, act, tgt):
+        role = "ops-operator" if use == "operator" else "ops-approver"
+        return lab_jwt(os.path.join(LAB, "approvals", "issuer.key.pem"), sub, role, use, ttl=300, act=act, tgt=tgt)
+
+    def _sql(self, q):
+        r = subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "mxtl_owner", "-d", "mxtl",
+                            "-At", "-F", "\t", "-c", q], cwd=COMPOSE_DIR, capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            raise LabError("could not read the ledger")
+        return r.stdout.strip()
+
+    def next_file_seq(self):
+        """The next regular settlement-file sequence of this year, as the e2e cases compute it (else the file is HELD)."""
+        return int(self._sql("SELECT coalesce(max(file_seq),0) + 1 FROM mx_settlement_file WHERE replaces IS NULL "
+                             "AND status <> 'QUARANTINED' AND EXTRACT(YEAR FROM business_date) = "
+                             "EXTRACT(YEAR FROM current_date)") or "1")
+
+    def file_status(self, name):
+        if not FILE_NAME.match(name or ""):
+            raise LabError("not a settlement file name")
+        return self._sql(f"SELECT status FROM mx_settlement_file WHERE name = '{name}'")
+
+    def open_break(self, mx_txn_id):
+        """(break_id, break_type) of the newest open break of a payment, or None."""
+        if not ULID.match(mx_txn_id or ""):
+            raise LabError("not a payment id")
+        row = self._sql(f"SELECT break_id, break_type FROM mx_recon_break WHERE mx_txn_id = '{mx_txn_id}' "
+                        "AND status NOT IN ('CLOSED','TIMING') ORDER BY break_id DESC LIMIT 1")
+        return (int(row.split("\t")[0]), row.split("\t")[1]) if row else None
+
+    def ledger_state(self, mx_txn_id):
+        if not ULID.match(mx_txn_id or ""):
+            raise LabError("not a payment id")
+        return self._sql(f"SELECT state FROM mx_transaction WHERE mx_txn_id = '{mx_txn_id}'")
+
     def journal(self, mx_txn_id):
         if not ULID.match(mx_txn_id or ""):
             raise LabError("not a payment id")
@@ -177,12 +215,42 @@ def payment_body(ref, amount):
 
 
 class Run:
-    def __init__(self, scenario):
+    def __init__(self, scenario, auto=None):
         self.id = uuid.uuid4().hex[:12]
         self.scenario = scenario
         self.steps, self.payments = [], []
         self.done, self.passed = False, None
         self.lock = threading.Lock()
+        self.waiting = None                  # {"prompt", "choices": [{"id", "label"}]} while the presenter decides
+        self._answer, self._event = None, threading.Event()
+        self._auto = list(auto) if auto is not None else None   # selftest: the presenter's choices, in order
+
+    def ask(self, prompt, choices, timeout=900):
+        """Pause until the presenter picks one of `choices` [(id, label)] in the page (or the selftest's next pick)."""
+        if self._auto is not None:
+            pick = self._auto.pop(0)
+            self.say("choice", f"{prompt} {dict(choices)[pick]}.")
+            return pick
+        with self.lock:
+            self.waiting = {"prompt": prompt, "choices": [{"id": i, "label": l} for i, l in choices]}
+            self._answer = None
+            self._event.clear()
+        if not self._event.wait(timeout):
+            with self.lock:
+                self.waiting = None
+            raise LabError("nobody chose within 15 minutes; the scenario stopped")
+        with self.lock:
+            pick, self.waiting = self._answer, None
+        self.say("choice", f"{prompt} {dict(choices)[pick]}.")
+        return pick
+
+    def answer(self, pick):
+        with self.lock:
+            if not self.waiting or pick not in {c["id"] for c in self.waiting["choices"]}:
+                return False
+            self._answer = pick
+        self._event.set()
+        return True
 
     def say(self, kind, text):
         with self.lock:
@@ -191,7 +259,7 @@ class Run:
     def view(self):
         with self.lock:
             return {"id": self.id, "scenario": self.scenario, "steps": list(self.steps), "payments": list(self.payments),
-                    "done": self.done, "passed": self.passed}
+                    "done": self.done, "passed": self.passed, "waiting": self.waiting}
 
 
 def _headers(lab, key=None, token=True):
@@ -334,6 +402,104 @@ def sc_no_token(run, lab):
     return False
 
 
+def _ops_post(lab, path, body, operator=None, approver=None):
+    h = {"Content-Type": "application/json"}
+    if operator:
+        h["X-MX-Operator"] = operator
+    if approver:
+        h["X-MX-Approval"] = approver
+    return lab.http("POST", OPS + path, body, h)
+
+
+def sc_four_eyes(run, lab):
+    """A settlement difference becomes a break; one officer proposes the fix; only a second officer may approve it."""
+    pid, _, _ = _send(run, lab, "300000", "the bank will later report it differently")
+    if not pid or _wait(run, lab, pid, {"COMPLETED", "FAILED"}, 40) != "COMPLETED":
+        run.say("fail", "The payment did not complete, so there is nothing to reconcile.")
+        return False
+    run.say("info", "At the end of the day the bank sends its settlement file: its own list of every transfer it booked. "
+                    "In this demo the bank's file shows 1 IQD more than MXIP sent, as if the bank made a typing mistake.")
+    time.sleep(2)                              # NGB's file time has second precision; the cut-off must follow the payment
+    e2e, seq = "MXE" + pid, lab.next_file_seq()
+    st, txt = lab.http("POST", NGB_ADMIN + "/settlement-file", {"file_seq": seq, "only": [e2e],
+                                                                 "amount_delta": {e2e: "1.000"}},
+                       {"Content-Type": "application/json"})
+    if st != 201:
+        run.say("fail", f"The bank simulator did not write its file (HTTP {st}).")
+        return False
+    name = json.loads(txt)["name"]
+    run.say("info", f"The bank published {name}. MXIP collects it over secure file transfer and compares it, line by "
+                    "line, with its own ledger.")
+    end, status = time.time() + 180, ""
+    while time.time() < end:
+        status = lab.file_status(name)
+        if status in ("DONE", "QUARANTINED"):
+            break
+        time.sleep(3)
+    if status != "DONE":
+        run.say("fail", f"The file was not reconciled within 3 minutes (status: {status or 'not seen yet'}).")
+        return False
+    brk = lab.open_break(pid)
+    if not brk or brk[1] != "FIELD_MISMATCH":
+        run.say("fail", f"Expected a FIELD_MISMATCH break for this payment, found {brk}.")
+        return False
+    b = brk[0]
+    run.say("ok", f"MXIP found the difference and opened case {b} (\"amounts do not match\"). It set the payment aside "
+                  "for a person to check. The partner still sees \"completed\": the money did move.")
+
+    run.ask("Sara, an operations officer, picks up the case.",
+            [("propose", "Sara takes the case and proposes a fix")])
+    st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/acknowledge", {"actor": "ops.a"},
+                      operator=lab.action_token("ops.a", "operator", "break.acknowledge", b))
+    if st != 200:
+        run.say("fail", f"Sara could not take the case (HTTP {st}).")
+        return False
+    st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/propose",
+                      {"operator": "ops.a", "target": "SETTLED", "ngb_letter": "NGB letter: posted amount corrected (demo)"},
+                      operator=lab.action_token("ops.a", "operator", "break.propose", b))
+    if st != 200:
+        run.say("fail", f"Sara's proposal was not recorded (HTTP {st}).")
+        return False
+    run.say("info", "Sara records the bank's letter confirming the correct amount, and proposes closing the case as "
+                    "settled. Her signed token is valid for 5 minutes, for this one action on this one case.")
+
+    refused = False
+    for _ in range(4):
+        who = run.ask("Who approves Sara's fix?", [("self", "Sara approves it herself"),
+                                                   ("second", "Omar, a second officer, approves it")])
+        if who == "self":
+            st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/approve", {"approver": "ops.a"},
+                              approver=lab.action_token("ops.a", "approval", "break.approve", b))
+            if st != 422:
+                run.say("fail", f"Sara's own approval should be refused, but MXIP answered HTTP {st}.")
+                return False
+            refused = True
+            still = lab.ledger_state(pid)
+            run.say("ok", "Refused (HTTP 422). The four-eyes rule: the person who proposes a fix can never approve it. "
+                          f"Nothing changed; the payment is still set aside ({plain_state(still).lower()}).")
+            continue
+        st, _ = _ops_post(lab, f"/v1/recon/breaks/{b}/approve", {"approver": "ops.b"},
+                          approver=lab.action_token("ops.b", "approval", "break.approve", b))
+        if st != 200:
+            run.say("fail", f"Omar's approval was not accepted (HTTP {st}).")
+            return False
+        state = lab.ledger_state(pid)
+        _, txt = lab.http("GET", f"{GW}/{pid}", headers=_headers(lab))
+        partner = json.loads(txt).get("status") if txt else None
+        _story(run, lab, pid)
+        if state == "SETTLED" and partner == "COMPLETED":
+            run.say("ok", "Approved by a second person, so the case is closed: the payment is matched to the bank's "
+                          "records and the partner still sees \"completed\". The ledger keeps who proposed, who approved, "
+                          "and the bank's letter.")
+            if not refused:
+                run.say("info", "Tip: run it again and let Sara approve her own fix first, to show the refusal.")
+            return True if (refused or run._auto is None) else False
+        run.say("fail", f"Expected the payment settled and the partner completed, found {state} / {partner}.")
+        return False
+    run.say("fail", "Nobody else approved, so the case stays open.")
+    return False
+
+
 SCENARIOS = {  # id: (title, what the audience will see, function, seconds)
     "normal": ("Send a normal payment", "A transfer goes in, reaches the bank, and completes.", sc_normal, 10),
     "insufficient": ("Customer has too little money", "The bank refuses it; no money moves; the partner is told.",
@@ -344,7 +510,10 @@ SCENARIOS = {  # id: (title, what the audience will see, function, seconds)
                   sc_duplicate, 10),
     "conflict": ("Same request key, different amount", "A mistaken reuse is refused, not processed.", sc_conflict, 5),
     "no_token": ("Request without credentials", "An unauthorised request is stopped at the gateway.", sc_no_token, 3),
+    "four_eyes": ("Two people must agree", "The bank reports a different amount; you play two officers fixing it.",
+                  sc_four_eyes, 60),
 }
+AUTO = {"four_eyes": ["propose", "self", "second"]}   # selftest: the presenter's clicks
 
 
 def execute(run, lab):
@@ -376,7 +545,7 @@ def ops_summary(lab):
     if st == 200:
         j = json.loads(txt)
         items = j if isinstance(j, list) else j.get("breaks", j.get("items", []))
-        breaks = sum(1 for b in items if str(b.get("status", "")).upper() != "CLOSED")
+        breaks = sum(1 for b in items if str(b.get("status", "")).upper() not in ("CLOSED", "TIMING"))
     st2, txt2 = lab.http("GET", OPS + "/v1/dr/site", headers=h, timeout=6)
     mode = json.loads(txt2).get("mode") if st2 == 200 else None
     return {"open_breaks": breaks, "site_mode": mode}
@@ -429,13 +598,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        m = re.match(r"^/api/scenarios/([a-z_]+)/run$", self.path)
-        if not m or m.group(1) not in SCENARIOS:
-            return self._json(404, {"error": "no such scenario"})
-        # Same-origin only: a page on another site cannot start runs in the lab.
+        # Same-origin only: a page on another site cannot start runs or click choices in the lab.
         origin = self.headers.get("Origin")
         if origin and origin not in (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"):
             return self._json(403, {"error": "cross-origin request refused"})
+        c = re.match(r"^/api/runs/([0-9a-f]{12})/choose/([a-z_]+)$", self.path)
+        if c:
+            with RUNS_LOCK:
+                r = RUNS.get(c.group(1))
+            if not r:
+                return self._json(404, {"error": "no such run"})
+            return self._json(200, {"ok": True}) if r.answer(c.group(2)) else self._json(409, {"error": "not waiting for that"})
+        m = re.match(r"^/api/scenarios/([a-z_]+)/run$", self.path)
+        if not m or m.group(1) not in SCENARIOS:
+            return self._json(404, {"error": "no such scenario"})
         run = Run(m.group(1))
         with RUNS_LOCK:
             RUNS[run.id] = run
@@ -446,10 +622,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def selftest(lab):
+def selftest(lab, only=None):
     ok = True
-    for sid in SCENARIOS:
-        run = Run(sid)
+    for sid in (only or list(SCENARIOS)):
+        run = Run(sid, auto=AUTO.get(sid, []))
         execute(run, lab)
         print(f"== {SCENARIOS[sid][0]}: {'PASS' if run.passed else 'FAIL'}")
         for s in run.steps:
@@ -468,7 +644,12 @@ def main(argv):
         return 2
     LAB_INSTANCE = Lab()
     if "--selftest" in argv:
-        return 0 if selftest(LAB_INSTANCE) else 1
+        only = [a for a in argv if a != "--selftest"]
+        unknown = [a for a in only if a not in SCENARIOS]
+        if unknown:
+            print("unknown scenarios: " + " ".join(unknown), file=sys.stderr)
+            return 2
+        return 0 if selftest(LAB_INSTANCE, only or None) else 1
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"MXIP demo console (lab only): http://localhost:{PORT}  (Ctrl+C to stop)")
     try:

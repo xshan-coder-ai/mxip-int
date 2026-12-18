@@ -191,13 +191,19 @@ every step in plain words, ending with what the ledger journal recorded:
 | Partner sends it twice | Same request and key twice: one payment, one tracking number |
 | Same request key, different amount | 202, then 422 |
 | Request without credentials | 401 at the gateway |
+| Two people must agree (M32) | A payment completes; the NGB simulator writes a settlement file (next file sequence, only that payment, +1.000 IQD); MXIP opens a FIELD_MISMATCH break. The presenter plays Sara (operator: acknowledges and proposes SETTLED on NGB's letter) and chooses who approves: Sara herself is refused (422, four-eyes), Omar approves (200), payment SETTLED, partner still COMPLETED |
 
 It also shows whether each component answers, open breaks and the DR site mode (read token), and links to Grafana,
 the Publisher, RabbitMQ and Jaeger. Standard library only (`tools/demo-console/server.py`, `index.html`); it uses the
 per-run dev-only credentials in `deploy/compose/.e2e`, talks only to localhost, listens only on 127.0.0.1, refuses
 cross-origin starts, and refuses to start without the lab files. Never point it at Dev, QA or production.
-`python3 tools/demo-console/server.py --selftest` runs every scenario headless; CI runs it right after
-`scripts/e2e/run.sh`, and the unit tests in the contracts job.
+`python3 tools/demo-console/server.py --selftest [scenario ...]` runs scenarios headless (the four-eyes one clicks
+Sara, Sara, then Omar, and passes only if Sara's own approval was refused). CI runs the six quick ones right after
+`scripts/e2e/run.sh`, `four_eyes` just before the oracle (it takes the next settlement-file sequence, so it runs
+after the cases that use fixed ones), and the unit tests in the contracts job. Tokens in the four-eyes scenario are
+lab action tokens from the per-run dev key (operator ops.a, approvers ops.a and ops.b), bound to one action on one
+break, valid 5 minutes. Running it in a lab also opens TIMING (not yet due) MISSING_IN_FILE breaks for other
+completed payments that no settlement file has listed; the open-break count leaves those out.
 
 ## Release checklist
 

@@ -38,6 +38,20 @@ CI and e2e (pass 2):
 
 No payment rule changed (D-011, D-015, D-016, D-021 untouched; the e2e asserts them).
 
+## M32 Demo console: four-eyes scenario (2026-12-18)
+
+- New scenario "Two people must agree": a fresh payment, an NGB settlement file with only that payment at +1.000 IQD
+  (next regular file sequence of the year, so it is STAGED, not HELD), a FIELD_MISMATCH break; the presenter plays
+  Sara (acknowledge, propose SETTLED on NGB's letter) and picks the approver in the page. Sara approving her own fix is
+  refused (422); Omar approves (200); payment SETTLED, partner COMPLETED. The page pauses with choice buttons
+  (`POST /api/runs/<id>/choose/<choice>`, same origin only).
+- Verified: 24 unit tests (the fake lab enforces token action and target and the 422 rule; the selftest fails if the
+  refusal was skipped; presenter clicks drive the story); headless Chrome against the fake lab; live run in CI step
+  "Demo console four-eyes scenario on the live stack" (CI_M32).
+- Limits: lab only. Each run consumes one settlement-file sequence number and leaves TIMING breaks for other
+  unlisted completed payments (left out of the open-break count). In CI it must run after the cases that use fixed
+  file sequences.
+
 ## M31 Demo console (2026-12-17)
 
 - `tools/demo-console`: a lab-only web UI for non-technical demos (DEVELOPMENT.md "Demo console"): six scenarios
@@ -1217,3 +1231,4 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 | M29 Dev deploy checks | Preflight and post-deploy checks (ExternalSecrets incl. approvals key, mx-ops-probe), apictl env + password-stdin fixes | **Done 2026-12-16; first Dev run pending the runner** (ci 49832250329, nightly 49833339691 — soak rerun after Maven 429) |
 | M30 First Dev deploy | `scripts/dev-deploy.sh` (by hand or from the job); dispatch input `deploy_dev`; apt/apk retries; mx-ops sqlite CVE fix; repository-variable scope documented | **Blocked 2026-12-17: no runner matching `self-hosted, mx-dev` takes the job** (dispatch 49955916673, 49962594407, 49973867723; probe 49982321287, 49998729746; dispatch 49998746310, 50004451189, 50012442127, 50023672408, 50032954193; nightly 50017664685 green; images green 49951487864) |
 | M31 Demo console | Lab-only UI for non-technical demos: six narrated scenarios, health, ops summary; unit tests + live self-test in CI | **Done 2026-12-17** (ci 50120913981: live demo self-test PASS, oracle PASS) |
+| M32 Demo four-eyes scenario | Settlement break on demand; presenter plays two officers; own approval refused, second approves | **Done 2026-12-18** (ci CI_M32) |

@@ -32,7 +32,11 @@
   .step:last-child { border-bottom:0; }
   .dot { width:10px; height:10px; border-radius:50%; margin-top:8px; flex:none; }
   .k-info .dot { background:var(--info); } .k-ok .dot { background:var(--ok); } .k-fail .dot { background:var(--bad); }
-  .k-warn .dot { background:var(--warn); } .k-step .dot { background:#9a98a0; }
+  .k-warn .dot { background:var(--warn); } .k-step .dot { background:#9a98a0; } .k-choice .dot { background:#6b4fbb; }
+  .k-choice .txt { color:#4b3592; font-weight:600; }
+  .ask { margin-top:14px; padding:14px 16px; border-radius:10px; background:#efeafb; border:1px solid #d6cdf3; }
+  .ask p { margin:0 0 10px; font-weight:600; color:#3d2a7d; }
+  .ask button { margin:0 8px 8px 0; background:#4b3592; border-color:#4b3592; }
   .k-step { padding-left:20px; color:var(--quiet); font-size:14px; }
   .k-ok .txt { color:var(--ok); font-weight:600; } .k-fail .txt { color:var(--bad); font-weight:600; }
   .time { color:var(--quiet); font-size:12px; width:62px; flex:none; margin-top:3px; }
@@ -69,6 +73,7 @@
     <div class="card story">
       <h2 id="storyTitle">What is happening</h2>
       <div id="story"><p class="muted">Pick a situation on the left and press Show me.</p></div>
+      <div id="ask"></div>
       <div id="verdict"></div>
     </div>
     <div class="card">
@@ -127,7 +132,7 @@ async function loadScenarios() {
 function setButtons(disabled) { document.querySelectorAll('button[data-run]').forEach(b => b.disabled = disabled); }
 
 async function start(s) {
-  setButtons(true); $('storyTitle').textContent = s.title; $('verdict').replaceChildren();
+  setButtons(true); $('storyTitle').textContent = s.title; $('verdict').replaceChildren(); $('ask').replaceChildren();
   $('story').replaceChildren(el('p', 'muted', 'Starting…'));
   const r = await getJSON('/api/scenarios/' + s.id + '/run', { method: 'POST' });
   clearInterval(polling);
@@ -138,11 +143,26 @@ async function poll(id) {
   const r = await getJSON('/api/runs/' + id);
   $('story').replaceChildren(...r.steps.map(s => { const d = el('div', 'step k-' + s.kind);
     d.append(el('span', 'time', s.kind === 'step' ? '' : s.at), el('span', 'dot'), el('span', 'txt', s.text)); return d; }));
+  showChoices(r);
   if (!r.done) return;
   clearInterval(polling); setButtons(false);
   $('verdict').replaceChildren(el('div', 'verdict ' + (r.passed ? 'ok' : 'bad'),
     r.passed ? 'The platform behaved exactly as designed.' : 'This did not go as expected. Check that everything is running, then try again.'));
   loadOps();
+}
+
+let askedFor = null;
+function showChoices(r) {
+  const key = r.waiting ? r.id + '|' + r.waiting.prompt + '|' + r.steps.length : null;
+  if (key === askedFor) return;
+  askedFor = key;
+  if (!r.waiting) { $('ask').replaceChildren(); return; }
+  const box = el('div', 'ask'); box.append(el('p', null, r.waiting.prompt + ' You decide:'));
+  r.waiting.choices.forEach(c => { const b = el('button', null, c.label);
+    b.onclick = async () => { box.querySelectorAll('button').forEach(x => x.disabled = true);
+      await fetch('/api/runs/' + r.id + '/choose/' + c.id, { method: 'POST' }); };
+    box.append(b); });
+  $('ask').replaceChildren(box);
 }
 
 $('refresh').onclick = () => { loadHealth(); loadOps(); };

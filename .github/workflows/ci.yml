@@ -141,7 +141,7 @@ jobs:
         id: e2e
         run: scripts/e2e/run.sh
       - name: Demo console scenarios on the live stack (M31)
-        run: python3 tools/demo-console/server.py --selftest
+        run: python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token
       - name: Fault cases A-D (Toxiproxy + mock modes)
         run: scripts/e2e/fault-cases.sh
       - name: Webhook cases W1-W4 (signed delivery, 503 retry, receiver down)
@@ -172,6 +172,8 @@ jobs:
         run: scripts/e2e/dr-cases.sh
       - name: Operator access cases P1-P5 (read token on ops GETs, operations listener 8081, ledger gauges, Grafana dashboards)
         run: scripts/e2e/ops-access-cases.sh
+      - name: Demo console four-eyes scenario on the live stack (M32; after the settlement cases, which use fixed file sequences)
+        run: python3 tools/demo-console/server.py --selftest four_eyes
       - name: Payment-invariant oracle (O1, O2, O4, O5, O9, O10, O11 saga, O12 recon, O13 reversals, O14 breaks, O15 mx_resolve, O16 corrections, O17 operators + approvers, O18 lost windows + holidays, O19 DR register, O20-O22, O23 profiles, O24 outbox)
         if: always() && steps.e2e.outcome != 'skipped'
         run: python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays "$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8
