@@ -79,8 +79,13 @@ demo console settlement-file name regex (ci 50213384317, M32).
   chart's ExternalSecret, an `Owner` policy, `minAvailable` = replicas and a wrong expected PDB each fail with a named
   cause); every expected annotation and severity in the new promtool tests equals the rule's; YAML and shell syntax.
 - **Not run in this workspace:** `helm lint`/`helm template` (Helm's download host is blocked here), promtool (refused
-  by the workspace's safety policy), kind and ESO. They run in CI: `deploy-lint` (Helm, render checks, kubeconform,
-  promtool) and `k8s-e2e` (step 4b). Results: see the CI run on the M37 pull request.
+  by the workspace's safety policy), kind and ESO locally. **Verified in CI 50326154062 (PR #2):** `deploy-lint`
+  green: `helm lint` clean; `check_chart_render` OK on the default (PDB minAvailable 2), kind (maxUnavailable 1, no
+  owner ExternalSecret), dev (minAvailable 1), qa and prod (minAvailable 2) renders, owner ExternalSecret a hook in all
+  ExternalSecret renders; kubeconform 107 valid, 0 invalid; promtool `SUCCESS: 20 rules found` and 4/4 test files
+  `SUCCESS`. `k8s-e2e` green: step 4b "fresh install deployed; mxtl-owner written by ESO (no owner); 14/14
+  migrations applied as mxtl_owner", "upgrade deployed; ExternalSecret recreated, Secret <uid> kept", then the full
+  run (all NEG/CTRL probes as before) `k8s-e2e PASSED`; MXTL ledger, MI and contract jobs green.
 
 ### M37 limits
 - ESO's chart version is unpinned in the kind check (`ESO_CHART_VERSION` pins it); the check fails with a named cause if
