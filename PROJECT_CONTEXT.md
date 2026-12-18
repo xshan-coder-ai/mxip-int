@@ -13,3 +13,13 @@
 | Build / run | `docs/DEVELOPMENT.md` |
 | Known issues / roadmap | `docs/KNOWN_ISSUES.md` |
 | Current milestone | M5 CPR saga + reconciliation (M1–M4 done; M2 soak pending) |
+
+## Demo console
+
+| Item | Value |
+|---|---|
+| Console | `tools/demo-console` (lab only), `make demo`, http://localhost:8095; 7 scenarios + "Prepare for the next audience" |
+| Remote demo | ngrok to 8095 with `DEMO_ALLOWED_ORIGINS=<ngrok URL>` (M36, PR #1); checklist `tools/demo-console/REMOTE_DEMO.md` |
+| Invitation | Final email and WhatsApp wording: `docs/demo/INVITATION.md` (2026-12-18; ngrok URL changes on restart) |
+| Screenshots | `docs/demo/invitation/`: Step 1 Visit Site (ngrok notice), Step 2 payment flow, Step 3 transaction status (late bank); Steps 2–3 captured through ngrok on the live lab |
+| Verified | Live through ngrok 2026-12-18: 7/7 scenarios "behaved exactly as designed", reset ready; CI 50286185086 on main |
