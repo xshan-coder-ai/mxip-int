@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""GitHub annotations for one harness run: the verdict and each trace source's status (events or read error).
+
+Annotations are readable from the public check-runs API without a token, unlike artifacts and logs, so a run's
+outcome and whether its trace could read every source can be checked from outside. Generic core; reads only the
+run's manifest.json. Usage: harness/core/ci_annotate.py <report dir of one run>
+"""
+import json
+import pathlib
+import sys
+
+
+def lines(manifest):
+    """[(level, title, message)] for a run manifest."""
+    out = []
+    verdict = manifest.get("verdict") or ("PLAN" if manifest.get("state") != "finished" else "?")
+    sel = len(manifest.get("selected", []))
+    msg = f"{verdict}: {sel} scenarios, run {manifest.get('run_id')}, config {manifest.get('config_hash')}"
+    if manifest.get("empty"):
+        msg += f"; {manifest['empty']}"
+    if manifest.get("void"):
+        msg += f"; VOID: {manifest['void']}"
+    out.append(("error" if verdict in ("FAIL", "VOID") else "notice", "Harness verdict", msg))
+    tr = manifest.get("trace") or {}
+    srcs = tr.get("sources") or {}
+    if srcs:
+        ok = [f"{k} {v.get('events', 0)}" for k, v in sorted(srcs.items()) if v.get("events")]
+        bad = [f"{k}: {(v.get('errors') or ['no events'])[0][:140]}" for k, v in sorted(srcs.items()) if not v.get("events")]
+        out.append(("notice", "Trace sources",
+                    f"events by source: {', '.join(ok) or 'none'}; trace {tr.get('events', 0)} events, lint {tr.get('lint')}"))
+        if bad:
+            out.append(("warning", "Trace sources without events", "; ".join(bad)))
+    return out
+
+
+def esc(s):
+    return str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def main(argv):
+    if len(argv) != 1:
+        print(__doc__)
+        return 2
+    mf = pathlib.Path(argv[0]) / "manifest.json"
+    if not mf.exists():
+        print(f"::warning title=Harness verdict::no manifest at {mf} (the run did not start)")
+        return 0
+    for level, title, msg in lines(json.loads(mf.read_text())):
+        print(f"::{level} title={esc(title).replace(',', '%2C').replace(':', '%3A')}::{esc(msg)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

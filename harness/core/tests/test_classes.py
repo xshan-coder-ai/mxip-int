@@ -155,5 +155,18 @@ class SelectionTest(unittest.TestCase):
         self.assertTrue(json.dumps({"include": inc}))
 
 
+class AnnotateTest(unittest.TestCase):
+    def test_lines(self):
+        import ci_annotate
+        m = {"run_id": "r", "verdict": "PASS", "selected": ["A"], "config_hash": "sha256:x",
+             "trace": {"events": 9, "lint": "PASS", "sources": {"journal": {"events": 4, "errors": []},
+                                                              "queues": {"events": 0, "errors": ["exit 1: not running"]}}}}
+        out = ci_annotate.lines(m)
+        self.assertEqual([x[0] for x in out], ["notice", "notice", "warning"])
+        self.assertIn("journal 4", out[1][2])
+        self.assertIn("queues: exit 1", out[2][2])
+        self.assertEqual(ci_annotate.lines({"verdict": "FAIL", "state": "finished"})[0][0], "error")
+
+
 if __name__ == "__main__":
     unittest.main()

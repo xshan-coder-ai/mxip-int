@@ -175,6 +175,9 @@ jobs:
         run: |
           if [ -f "harness-report/$RUN_ID/summary.md" ]; then cat "harness-report/$RUN_ID/summary.md" >> "$GITHUB_STEP_SUMMARY"
           else echo "No harness summary for $RUN_ID (the run did not start)." >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Annotations (verdict and trace sources; readable without a token)
+        if: always()
+        run: python3 harness/core/ci_annotate.py "harness-report/$RUN_ID"
       - name: Stack logs on failure
         if: failure() && matrix.env == 'compose'
         run: |
@@ -209,6 +212,9 @@ jobs:
       - name: Drill (harness refuses the drill profile unless HARNESS_RUNNER=mx-dev)
         env: { HARNESS_RUNNER: mx-dev }
         run: ./harness/run.sh --target mxip --profile drill --reports harness-report --run-id "drill-${{ github.run_id }}"
+      - name: Annotations (verdict and trace sources)
+        if: always()
+        run: for d in harness-report/drill-*; do python3 harness/core/ci_annotate.py "$d"; done
       - name: Job summary
         if: always()
         run: cat harness-report/drill-*/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "No drill summary." >> "$GITHUB_STEP_SUMMARY"

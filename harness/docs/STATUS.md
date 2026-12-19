@@ -151,3 +151,6 @@
   - A source that could not be read looked like "nothing happened" (for example "No fault events captured" when the
     fault proxy was down). The Overview now has a Trace sources table (read mode, events, error), and the faults panel
     says when the fault source could not be read. A source error still never fails the run (H-003).
+- **Readable from outside:** each `run` and `drill` job now writes GitHub annotations (`core/ci_annotate.py`): the
+  verdict, events per trace source with the trace lint, and a warning naming every source that produced no events
+  with its read error. The public check-runs API serves annotations without a token, unlike artifacts and logs.
