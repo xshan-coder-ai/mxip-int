@@ -1,7 +1,7 @@
 # Test and stress harness
 
 One catalogue of every sunny-day, rainy-day, stress, chaos and DR scenario for a system under test (SUT), judged by
-the SUT's own oracle. Built in milestones (H1 catalogue and H2 runner done; H3 trace capture, H4 presets, H5 CI by
+the SUT's own oracle. Built in milestones (H1 catalogue, H2 runner and H3 trace capture done; H4 presets, H5 CI by
 change class and H6 console next): see `docs/STATUS.md` and `docs/DECISIONS.md`.
 
 ## Separation from the system under test
@@ -54,9 +54,31 @@ keeps it) and the oracle groups.
 in the output failed, earlier ones passed, later ones did not run; a printed range such as `R1-R4` names each case in
 it), `selftest` (`== <title>: PASS|FAIL` lines) and `whole` (the group passes or fails as one).
 
-**Reports** in `harness/reports/<run-id>/`: `manifest.json` (target, SUT, commit, config hash, seed, filters, plan),
-`junit.xml`, `oracle.json`, `results.json`, `summary.md` (verdict, suites, oracle, failures with a repro command,
+**Reports** in `harness/reports/<run-id>/`: `manifest.json` (target, SUT, commit, config hash, seed, filters, plan,
+trace stats), `trace.jsonl`, `junit.xml`, `oracle.json`, `results.json`, `summary.md` (verdict, suites, oracle, failures with a repro command,
 groups), `coverage-matrix.md`, `baseline-diff.md` and `logs/`.
+
+## Trace (`trace.jsonl`)
+
+One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `iteration`, `stack`, `source`,
+`component`, `kind` (state, call, fault, oracle, step, sample, meta), `event`, and where known `scenario`, `group`,
+`case`, `txn`, `e2e`, `state`, `from`, `to`, `level`, `detail`.
+
+- **Sources** come from the target (`trace:` in `target.yaml`): a command that prints JSON (run in the SUT root) or a
+  lab-only URL. `when: checkpoint` sources are read before every oracle run and at the end of each stack (so data
+  from a site that a later step stops is captured first) and de-duplicated by `key`; `when: poll` sources are read
+  while groups run, either as samples or, with `diff: true`, as change events (a fault added or removed).
+- **Runner events:** stack and group start and finish, `case_started` (from the driver's output, timed per line),
+  `case_failed`/`case_flaky`, and each oracle break and verdict.
+- **Attribution:** an event inside a case's time window gets that case's scenario; inside a group, its group.
+- **Safety:** only the fields a map names are kept (bodies never copied, only values a regex pulls out of them);
+  secret-like keys and values (tokens, JWTs, PEM blocks, long base64, signatures, passwords, `Bearer` values) are
+  redacted; strings are cut to 200 characters. `core/tracer.py lint` checks the schema and scans for secrets after
+  every run; a failing trace fails the run.
+- **Sampling and size:** `--trace-sample N` (or `trace.sample`) keeps payment events for 1 in N transactions (stable
+  hash); faults, oracle results, steps and meta events are always kept. Over `max_events` or `max_bytes` the trace is
+  thinned (samples first, then payment events) and ends with a `trace_truncated` event. `--no-trace` keeps runner
+  events only. The summary reports events, bytes, sampling, thinning and per-source counts and errors.
 
 ## Layout
 
@@ -65,8 +87,9 @@ groups), `coverage-matrix.md`, `baseline-diff.md` and `logs/`.
 | `run.sh` | Entry point (`core/runner.py`) |
 | `core/lint.py` | Target loading, catalogue lint, coverage gate, core seam |
 | `core/runner.py` | Runner, verdict, reports |
+| `core/tracer.py` | Trace collector, redaction, sampling, size bound, trace lint |
 | `core/seam_check.py` | SUT-independence check |
-| `core/schema/` | JSON Schemas: scenario; target, groups, classes, coverage |
+| `core/schema/` | JSON Schemas: scenario, trace event; target (incl. trace sources), groups, classes, coverage |
 | `core/tests/` | Core self-tests on fake targets and SUTs (no SUT names) |
 | `targets/mxip/` | The MXIP adapter: `target.yaml`, `scenarios/<suite>/<ID>.yaml`, `groups.yaml`, `classes.yaml`, `coverage.yaml`, `tests/` |
 | `docs/` | Status, limits and decisions of the harness |

@@ -19,3 +19,119 @@ lab_hosts: [postgres, postgres-dc2, mxtl, mxtl-dc2, mi, apim, ngb-mock, cpr-mock
             otel-collector, jaeger, prometheus, grafana, webhook-signer]
 owned_files: [.github/workflows/harness.yml]   # SUT-repo files that belong to the harness (removed with it)
 sut_terms: [mxip, mxtl, ngb, cpr, orbitpay, wso2, apim]   # words the core must never contain (seam check)
+trace:                                  # sources the harness reads for trace.jsonl (core/trace.py); lab hosts only
+  sample: 1                             # payments kept: 1 in N (stress runs pass --trace-sample 20)
+  max_events: 200000
+  max_bytes: 52428800
+  sources:
+    - name: journal                     # ledger state transitions (DC1); read at every oracle checkpoint
+      type: command
+      key: id
+      command: >-
+        cd deploy/compose && docker compose exec -T postgres psql -U mxtl_owner -d mxtl -At -v ON_ERROR_STOP=1 -c
+        "SELECT coalesce(json_agg(j ORDER BY j.id), '[]') FROM (SELECT id, mx_txn_id, entry_type, from_state, to_state,
+        claim_version, (extract(epoch FROM recorded_at) * 1000)::bigint AS ms FROM mx_journal) j"
+      map:
+        ts: {field: ms, format: epoch_ms}
+        txn: {field: mx_txn_id}
+        e2e: {template: "MXE{mx_txn_id}"}
+        component: {const: mxtl}
+        kind: {const: state}
+        event: {field: entry_type}
+        state: {field: to_state}
+        detail: [from_state, claim_version]
+    - name: journal-dc2                 # the same on DC2 after the DR drill (absent otherwise)
+      type: command
+      key: id
+      optional: true
+      command: >-
+        cd deploy/compose && docker compose -f docker-compose.yml -f .e2e/docker-compose.e2e.yml --profile dr exec -T
+        postgres-dc2 psql -U mxtl_owner -d mxtl -At -v ON_ERROR_STOP=1 -c
+        "SELECT coalesce(json_agg(j ORDER BY j.id), '[]') FROM (SELECT id, mx_txn_id, entry_type, from_state, to_state,
+        claim_version, (extract(epoch FROM recorded_at) * 1000)::bigint AS ms FROM mx_journal) j"
+      map:
+        ts: {field: ms, format: epoch_ms}
+        txn: {field: mx_txn_id}
+        e2e: {template: "MXE{mx_txn_id}"}
+        component: {const: mxtl-dc2}
+        kind: {const: state}
+        event: {field: entry_type}
+        state: {field: to_state}
+        detail: [from_state, claim_version]
+    - name: ngb-calls                   # every call the bank mock received (bodies never copied)
+      type: http
+      url: http://localhost:8089/__admin/requests
+      select: requests
+      map:
+        ts: {field: request.loggedDate, format: epoch_ms}
+        e2e: {field: request.body, regex: "EndToEndId>\\s*([^<\\s]+)"}
+        txn: {field: request.body, regex: "EndToEndId>\\s*MXE([^<\\s]+)"}
+        component: {const: ngb-mock}
+        kind: {const: call}
+        from: {const: mi}
+        to: {const: ngb-mock}
+        event: {field: request.body, rules: [{regex: SubmitTransferRequest, value: SubmitTransfer}], default: Inquiry}
+        detail: [response.status]
+    - name: cpr-calls
+      type: http
+      url: http://localhost:8091/__admin/calls
+      select: calls
+      map:
+        ts: {field: received_ms, format: epoch_ms}
+        component: {const: cpr-mock}
+        kind: {const: call}
+        from: {const: mi}
+        to: {const: cpr-mock}
+        event: {field: op}
+        detail: [status, signature_valid, permit_id, business_ref, lab_direct]
+    - name: webhooks                    # deliveries the partner receiver saw
+      type: http
+      url: http://localhost:8090/__admin/webhooks
+      select: attempts
+      map:
+        ts: {field: received_ms, format: epoch_ms}
+        txn: {field: mx_txn_id}
+        e2e: {template: "MXE{mx_txn_id}"}
+        component: {const: orbitpay-mock}
+        kind: {const: call}
+        from: {const: mi}
+        to: {const: orbitpay-mock}
+        event: {const: webhook_attempt}
+        state: {field: payment_status}
+        detail: [status, signature_ok, reason, sequence, event_id]
+    - name: faults                      # toxics added, changed or removed on the fault proxy while groups run
+      type: http
+      url: http://localhost:8474/proxies
+      when: poll
+      interval_s: 1
+      diff: true
+      kind: fault
+      map:
+        component: {const: toxiproxy}
+        kind: {const: fault}
+        level: {const: tcp}
+        to: {field: name}
+        detail: [name, enabled, toxics]
+    - name: ngb-in-flight               # bank mock concurrency (O32 evidence), sampled
+      type: http
+      url: http://localhost:8089/__admin/stats
+      when: poll
+      interval_s: 2
+      samples: true
+      single: true
+      map:
+        component: {const: ngb-mock}
+        kind: {const: sample}
+        event: {const: in_flight}
+        detail: [in_flight, max_in_flight, submits]
+    - name: queues                      # broker queue depth, sampled
+      type: command
+      when: poll
+      interval_s: 5
+      samples: true
+      command: cd deploy/compose && docker compose exec -T rabbitmq rabbitmqctl list_queues name messages --formatter json -q
+      map:
+        component: {const: rabbitmq}
+        kind: {const: sample}
+        event: {const: queue_depth}
+        detail: [name, messages]

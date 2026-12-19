@@ -12,7 +12,24 @@
         "config_files": {"type": "array", "items": {"type": "string"}},
         "lab_hosts": {"type": "array", "items": {"type": "string"}},
         "owned_files": {"type": "array", "items": {"type": "string"}},
-        "sut_terms": {"type": "array", "items": {"type": "string"}}
+        "sut_terms": {"type": "array", "items": {"type": "string"}},
+        "trace": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "sample": {"type": "integer", "minimum": 0}, "max_events": {"type": "integer", "minimum": 100},
+            "max_bytes": {"type": "integer", "minimum": 10000},
+            "sources": {"type": "array", "items": {
+              "type": "object", "additionalProperties": false, "required": ["name", "type", "map"],
+              "properties": {
+                "name": {"type": "string", "pattern": "^[a-z0-9-]+$"}, "type": {"type": "string", "enum": ["command", "http"]},
+                "command": {"type": "string"}, "url": {"type": "string"}, "select": {"type": "string"}, "key": {"type": "string"},
+                "when": {"type": "string", "enum": ["checkpoint", "poll"]}, "interval_s": {"type": "number", "minimum": 0.2},
+                "diff": {"type": "boolean"}, "samples": {"type": "boolean"}, "single": {"type": "boolean"}, "optional": {"type": "boolean"},
+                "emit_initial": {"type": "boolean"}, "kind": {"type": "string", "enum": ["state", "call", "fault", "oracle", "step", "sample", "meta"]},
+                "map": {"type": "object"}
+              }}}
+          }
+        }
       }
     },
     "groups": {

@@ -20,3 +20,14 @@
   SUT), and the harness workflow running the harness from a copy outside the repository.
 - **Consequence:** harness CI steps never go into MXIP's `ci.yml`; CI by change class (H5) and harness-driven runs live
   in `harness.yml`.
+
+### H-003 Trace from checkpoints and polling over the SUT's own records, not new instrumentation — Final (2026-12-19)
+- **Problem:** a per-run event stream needs every hop of every payment, without changing the SUT (H-002).
+- **Choice:** read what the SUT already records (ledger journal, mock journals and counters, fault proxy, broker) at
+  checkpoints (before each oracle run, at stack end) and by polling, map records to one event schema in the target,
+  and time cases from the drivers' streamed output.
+- **Why not instrument the SUT** (an OpenTelemetry exporter or log shipper added for the harness): it would put harness
+  code into MXIP and break the seam; the SUT's records are also the oracle's evidence, so the trace shows what the
+  verdict rests on.
+- **Costs:** journal rows appear at checkpoints, not live; a fault proxy change shorter than the poll interval (1 s) can
+  be missed (the driver output and the oracle still judge it).

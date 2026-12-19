@@ -25,12 +25,14 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 import time
 from xml.sax.saxutils import escape
 
 HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent))
 import lint  # noqa: E402  (target, catalogue loading, case labels, coverage matrix)
+import tracer as tracing  # noqa: E402
 
 BREAK_RE = re.compile(r"^BREAK (O\d+)\b(.*)$")
 STATUSES = ("passed", "failed", "flaky", "not-run", "planned")
@@ -159,15 +161,27 @@ def parse_oracle(output):
 
 
 # ------------------------------------------------------------------ execution
-def default_exec(command, cwd, env, timeout, log_path):
-    """Run one shell command, tee its output to log_path, return (rc, output, seconds)."""
+def default_exec(command, cwd, env, timeout, log_path, on_line=None):
+    """Run one shell command, stream its output (on_line(ms, line) per line, for case timing), tee it to log_path,
+    return (rc, output, seconds)."""
     t0 = time.monotonic()
+    lines = []
+    p = subprocess.Popen(["bash", "-o", "pipefail", "-c", command], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, bufsize=1)
+    timer = threading.Timer(timeout, p.kill)
+    timer.start()
     try:
-        p = subprocess.run(["bash", "-o", "pipefail", "-c", command], cwd=cwd, env=env, timeout=timeout,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        rc, out = p.returncode, p.stdout
-    except subprocess.TimeoutExpired as e:
-        rc, out = 124, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        for line in p.stdout:
+            lines.append(line)
+            if on_line:
+                on_line(int(time.time() * 1000), line.rstrip("\n"))
+        rc = p.wait()
+    finally:
+        timed_out = not timer.is_alive() and p.returncode not in (0, None) and time.monotonic() - t0 >= timeout
+        timer.cancel()
+    out = "".join(lines)
+    if timed_out:
+        rc = 124
         out += f"\nTIMEOUT after {timeout} s"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(out)
@@ -229,6 +243,29 @@ def run(args, target, executor=default_exec, now=None):
     results = {}           # scenario id -> {status, reason, group, case, iterations: [...]}
     group_runs = []        # [{iteration, stack, group, rc, seconds, rerun}]
     oracle_runs = []       # [{iteration, stack, group, breaks, rc, judges: [scenario ids]}]
+    col = tracing.Collector(catalogue["target"].get("trace"), root, target.lab_hosts, run_id,
+                            enabled=not args.no_trace, sample=args.trace_sample)
+    windows = []           # (start_ms, end_ms, stack, iteration, scenario, group, case) for trace attribution
+
+    def case_watcher(ctx, g, members):
+        """on_line callback for a headers group: the first line naming a case starts it (case_started event)."""
+        labels = {}
+        for sc in members:
+            for lab in lint.case_labels(sc["driver"]["case"]):
+                labels.setdefault(lab, []).append(sc["id"])
+        marks = []
+
+        def on_line(ms, line):
+            if groups[g].get("report", "headers") != "headers" or not labels:
+                return
+            x = expand_ranges(line)
+            for lab, sids in labels.items():
+                if lab not in {m[1] for m in marks} and label_seen(lab, x):
+                    marks.append((ms, lab, sids))
+                    col.emit(ctx, "step", "case_started", group=g, case=lab, scenario=sids[0],
+                             detail={"scenarios": sids})
+        return on_line, marks
+
     by_group = {}
     for s in catalogue["scenarios"].values():
         if isinstance(s, dict) and s["implemented"]:
@@ -239,10 +276,13 @@ def run(args, target, executor=default_exec, now=None):
             setup = st.get("setup")
             pending = []          # scenarios waiting for the next oracle on this stack
             stack_ok = True
+            ctx = {"run": run_id, "iteration": it, "stack": stack}
+            col.emit(ctx, "meta", "stack_started", detail={"env": st.get("env"), "groups": gs})
             if setup and not any(groups[g]["command"] == setup for g in gs):
                 rc, out, secs = executor(setup, root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-setup.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(setup)", "rc": rc, "seconds": secs, "rerun": False})
                 stack_ok = rc == 0
+            col.start_polling(ctx)
             for g in gs:
                 d = groups[g]
                 cwd = root / d["workdir"] if d.get("workdir") else root
@@ -250,10 +290,16 @@ def run(args, target, executor=default_exec, now=None):
                 if d.get("kind") == "oracle":
                     if not stack_ok:
                         continue
+                    col.checkpoint(ctx)           # read the sources while this site's data is still reachable
                     rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log")
                     brk = parse_oracle(out)
                     if rc != 0 and not brk:
                         brk = [{"check": "ORACLE", "text": "oracle did not complete: " + last_lines(out)}]
+                    for b in brk:
+                        col.emit(ctx, "oracle", "break", component="oracle", group=g,
+                                 detail={"check": b["check"], "text": b["text"][:200]})
+                    col.emit(ctx, "oracle", "oracle_failed" if brk else "oracle_clean", component="oracle", group=g,
+                             detail={"breaks": len(brk), "judges": len(pending)})
                     oracle_runs.append({"iteration": it, "stack": stack, "group": g, "rc": rc, "seconds": secs,
                                         "breaks": brk, "judges": [s["id"] for s in pending]})
                     for s in pending:
@@ -271,18 +317,30 @@ def run(args, target, executor=default_exec, now=None):
                                                                case=s["driver"]["case"])
                     continue
                 cases = sorted({s["driver"]["case"] for s in members}) or ["(group)"]
-                rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log")
+                on_line, marks = case_watcher(ctx, g, members)
+                g_start = tracing.now_ms()
+                col.emit(ctx, "meta", "group_started", group=g)
+                rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log",
+                                         on_line=on_line)
                 res, why = attribute(d, rc, out, cases)
                 rerun = False
                 if rc != 0 and members and not any(s["no_rerun"] for s in members):
                     rerun = True
-                    rc2, out2, secs2 = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}-rerun.log")
+                    rc2, out2, secs2 = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}-rerun.log",
+                                                on_line=on_line)
                     res2, why2 = attribute(d, rc2, out2, cases)
                     res = {c: ("flaky" if res[c] != "passed" and res2[c] == "passed" else res2[c] if res[c] != "passed" else "passed")
                            for c in cases}
                     why = why2 or why
                     secs += secs2
                 group_runs.append({"iteration": it, "stack": stack, "group": g, "rc": rc, "seconds": secs, "rerun": rerun})
+                g_end = tracing.now_ms()
+                marks.sort()
+                for i, (ms, lab, sids) in enumerate(marks):
+                    end = marks[i + 1][0] - 1 if i + 1 < len(marks) else g_end
+                    windows.append((ms, end, stack, it, sids[0], g, lab))
+                windows.append((g_start, g_end, stack, it, members[0]["id"] if len(members) == 1 else None, g, None))
+                col.emit(ctx, "meta", "group_finished", group=g, detail={"rc": rc, "seconds": secs, "rerun": rerun})
                 if rc != 0 and d.get("order", 0) == 0 and setup and d["command"] == setup:
                     stack_ok = False      # the baseline is the stack setup: nothing after it can run
                 for s in members:
@@ -292,7 +350,14 @@ def run(args, target, executor=default_exec, now=None):
                         status = "failed"   # --repeat: a failure in any iteration stays
                     results[s["id"]] = {"status": status, "reason": why if status == "failed" else "",
                                         "group": g, "case": s["driver"]["case"], "selected": s["id"] in manifest["selected"]}
+                    if status in ("failed", "flaky"):
+                        col.emit(ctx, "step", f"case_{status}", group=g, case=s["driver"]["case"], scenario=s["id"],
+                                 detail={"reason": why[:200]})
                     pending.append(s)
+            if stack_ok:
+                col.checkpoint(ctx)
+            col.stop_polling()
+            col.emit(ctx, "meta", "stack_finished", detail={"ok": stack_ok})
             if st.get("teardown") and not args.keep_stack:
                 rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})
@@ -310,8 +375,15 @@ def run(args, target, executor=default_exec, now=None):
     verdict = "PASS" if (executed and setup_ok and oracle_clean
                          and not any(r["status"] in ("failed", "not-run") for r in sel_results if r["status"] != "planned")
                          and not any(r["status"] == "failed" for r in results.values())) else "FAIL"
+    col.attribute(windows)
+    tstats = col.finish(out_dir / "trace.jsonl")
+    problems = tracing.lint_trace(out_dir / "trace.jsonl")
+    tstats["lint"] = "PASS" if not problems else problems[:10]
+    if problems:
+        verdict = "FAIL"           # a trace that breaks its schema or leaks a secret is a harness defect
+    manifest["trace"] = tstats
     manifest["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
-    verdict_doc = {"verdict": verdict, "results": results, "groups": group_runs, "oracle": oracle_runs}
+    verdict_doc = {"verdict": verdict, "results": results, "groups": group_runs, "oracle": oracle_runs, "trace": tstats}
     write_reports(out_dir, manifest, verdict_doc, catalogue, selected, target, args)
     return manifest, verdict_doc, out_dir
 
@@ -405,6 +477,18 @@ def summary(manifest, v, catalogue, selected, args):
     flaky = [s["id"] for s in selected if rs[s["id"]]["status"] == "flaky"]
     if flaky:
         lines += ["", f"Flaky (passed on the one allowed re-run): {', '.join(flaky)}"]
+    t = v.get("trace") or {}
+    if t:
+        lines += ["", "## Trace", "",
+                  f"`trace.jsonl`: {t['events']} events, {t['bytes']:,} bytes; payments sampled 1 in {t['sample']}"
+                  + (f" ({t['sampled_out']} events sampled out)" if t.get("sampled_out") else "")
+                  + (f"; thinned to the size bound: {t['dropped']}" if t.get("dropped") else "")
+                  + f"; trace lint {'PASS' if t.get('lint') == 'PASS' else 'FAIL'}"]
+        for name, st in sorted(t.get("sources", {}).items()):
+            err = f" — errors: {'; '.join(st['errors'][:2])}" if st["errors"] else ""
+            lines.append(f"- source `{name}`: {st['events']} events{err}")
+        if t.get("lint") not in (None, "PASS"):
+            lines += [f"  - trace lint: {x}" for x in t["lint"][:5]]
     lines += ["", "## Groups", "", "| Stack | Group | Exit | Seconds | Re-run |", "|---|---|---|---|---|"]
     for g in v["groups"]:
         lines.append(f"| {g['stack']} | {g['group']} | {g['rc']} | {g['seconds']} | {'yes' if g['rerun'] else ''} |")
@@ -457,6 +541,8 @@ def parse(argv):
     ap.add_argument("--target", help="target name or directory (default: HARNESS_TARGET or the only target)")
     ap.add_argument("--sut", help="SUT root (default: HARNESS_SUT_ROOT or the target's sut_root)")
     ap.add_argument("--run-id")
+    ap.add_argument("--trace-sample", type=int, help="keep payment events for 1 in N transactions (default: target's)")
+    ap.add_argument("--no-trace", action="store_true", help="write no trace sources (runner events only)")
     ap.add_argument("--preset")
     ap.add_argument("--set", action="append", dest="overrides")
     ap.add_argument("--watch", action="store_true")

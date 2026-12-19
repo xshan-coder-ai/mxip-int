@@ -32,11 +32,28 @@
 - Tests: 42 core self-tests (lint 19 incl. SUT root override and core seam, runner 18 incl. SUT untouched, seam 5) and 3
   MXIP target tests (CI plan in e2e order, MXIP independent of the harness, catalogue clean).
 
+## H3 Trace capture (2026-12-19)
+
+- `core/tracer.py` (generic) and the MXIP sources in `targets/mxip/target.yaml`: ledger journal (DC1, and DC2 after the
+  drill), NGB calls and in-flight samples, CPR calls, webhook attempts, fault-proxy changes (polled, diffed), broker
+  queue depth (polled); runner events (stacks, groups, case starts from timed driver output, case failures, oracle
+  breaks and verdicts). Events carry scenario, group and case by time window.
+- Safety: whitelisted fields, redaction, 200-character cut, trace lint after every run (a failing trace fails the run);
+  1-in-N payment sampling by stable hash; event and byte bounds with priority thinning and a `trace_truncated` event.
+- Tests: 10 tracer self-tests (mapping, redaction, stable sampling, size bound, checkpoint de-duplication, source errors,
+  polling diffs against a live HTTP endpoint, trace lint, runner end to end with attribution and `--no-trace`) and 5
+  MXIP adapter tests that start MXIP's real NGB, CPR and Orbit Pay mocks (no Docker), send them real requests and read
+  them through the adapter (bank call with e2e and transaction id and no body copied, inquiry, in-flight sample, CPR
+  call, signed webhook), plus journal and proxy record shapes.
+
 ## Limits
 
 - The runner executes whole driver groups; a single case cannot run alone, and a later case needs its prerequisites.
-- `then` is declarative: driver scripts assert outcomes; the runner judges their exit and output plus the oracle.
-  Reading `then` against the journal and mock counters directly comes with trace capture (H3).
+- `then` is declarative: driver scripts assert outcomes; the runner judges their exit and output plus the oracle. The
+  trace now holds the journal and mock evidence, so checking `then` against it is possible; it is not done yet.
+- Trace sources are read at checkpoints and by polling, not streamed: a journal row appears at the next oracle run or
+  at stack end; live streaming to the console (SSE) comes with H6. The journal, queue and DC2 sources need Docker and
+  were exercised here only through their record shapes; the HTTP sources ran against the real mocks.
 - `--seed` is recorded and exported as `HARNESS_SEED`, but MXIP's drivers still generate random keys and references,
   so a seed does not yet reproduce the same data set.
 - No Docker in the build workspace: the runner has not executed MXIP's real stack yet. MXIP's own `ci.yml` keeps
