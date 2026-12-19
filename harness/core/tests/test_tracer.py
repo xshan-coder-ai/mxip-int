@@ -214,7 +214,7 @@ class RunnerTraceTest(unittest.TestCase):
         self.assertEqual((row["scenario"], row["case"], row["group"]), ("RN-B", "B", "g1"))
         self.assertEqual(row["detail"]["auth"], "[redacted]")
         steps = [(e["event"], e.get("case")) for e in lines if e["kind"] == "step"]
-        self.assertEqual(steps, [("case_started", "A"), ("case_started", "B")])
+        self.assertEqual(steps, [("case_started", "A"), ("case_started", "B"), ("case_passed", "A"), ("case_passed", "B")])
         self.assertTrue(any(e["event"] == "oracle_clean" for e in lines))
         self.assertEqual(m["trace"]["lint"], "PASS")
         self.assertEqual(v["verdict"], "PASS")

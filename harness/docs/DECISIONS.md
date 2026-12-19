@@ -54,3 +54,13 @@
   and an author could lower the class.
 - **Costs:** the class map must keep up with new top-level paths (an unknown path costs a full ci run, not a missed
   test); the harness's run jobs duplicate MXIP's builds while both CIs run.
+
+### H-006 The console is a stdlib server with one static page, fed by the trace and a live event file — Final (2026-12-19)
+- **Problem:** the six console screens need replay of any run and a live view while `run.sh` runs, without adding
+  dependencies to the harness or code to the SUT.
+- **Choice:** `core/console.py` (Python standard library) serves a static page (`harness/console`, plain JavaScript)
+  and a JSON API over the report directories; the tracer appends each kept event to `live.jsonl`, which the server
+  streams as Server-Sent Events. Target labels, topology and metrics come from `target.yaml`.
+- **Why not a JavaScript framework and a bundler, or WebSockets:** a build step and a package tree for one local tool,
+  and a two-way channel the console does not need; SSE reconnects by itself and works with the stdlib server.
+- **Costs:** the page is hand-written DOM code; charts are simple SVG; one run at a time from the console.

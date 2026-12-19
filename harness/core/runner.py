@@ -340,6 +340,12 @@ def run(args, target, executor=default_exec, now=None):
     oracle_runs = []       # [{iteration, stack, group, breaks, rc, judges: [scenario ids]}]
     col = tracing.Collector(catalogue["target"].get("trace"), root, target.lab_hosts, run_id,
                             enabled=not args.no_trace, sample=args.trace_sample)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "manifest.json").write_text(json.dumps(manifest | {"state": "running"}, indent=2))
+    col.open_live(out_dir / "live.jsonl")              # the console tails this over SSE (run.sh --watch)
+    col.emit({"iteration": 0, "stack": "-"}, "meta", "run_started",
+             detail={"selected": len(selected), "implemented": sum(1 for s in selected if s["implemented"]),
+                     "stacks": [st for st, _ in steps], "profile": args.profile, "preset": args.preset})
     windows = []           # (start_ms, end_ms, stack, iteration, scenario, group, case) for trace attribution
 
     def case_watcher(ctx, g, members):
@@ -445,9 +451,9 @@ def run(args, target, executor=default_exec, now=None):
                         status = "failed"   # --repeat: a failure in any iteration stays
                     results[s["id"]] = {"status": status, "reason": why if status == "failed" else "",
                                         "group": g, "case": s["driver"]["case"], "selected": s["id"] in manifest["selected"]}
-                    if status in ("failed", "flaky"):
+                    if status in ("passed", "failed", "flaky"):   # case_passed too: the console counts live
                         col.emit(ctx, "step", f"case_{status}", group=g, case=s["driver"]["case"], scenario=s["id"],
-                                 detail={"reason": why[:200]})
+                                 detail={"reason": why[:200]} if status != "passed" else None)
                     pending.append(s)
             if stack_ok:
                 col.checkpoint(ctx)
@@ -470,6 +476,10 @@ def run(args, target, executor=default_exec, now=None):
     verdict = "PASS" if (executed and setup_ok and oracle_clean
                          and not any(r["status"] in ("failed", "not-run") for r in sel_results if r["status"] != "planned")
                          and not any(r["status"] == "failed" for r in results.values())) else "FAIL"
+    col.emit({"iteration": 0, "stack": "-"}, "meta", "run_finished",
+             detail={"verdict": "VOID" if void else verdict,
+                     "counts": {k: sum(1 for r in sel_results if r["status"] == k)
+                                for k in ("passed", "failed", "flaky", "not-run", "planned")}})
     col.attribute(windows)
     tstats = col.finish(out_dir / "trace.jsonl")
     problems = tracing.lint_trace(out_dir / "trace.jsonl")
@@ -489,6 +499,7 @@ def run(args, target, executor=default_exec, now=None):
 def write_reports(out_dir, manifest, v, catalogue, selected, target, args):
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest["verdict"] = v["verdict"]
+    manifest["state"] = "finished"
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     checks = {}
     for o in v["oracle"]:
@@ -645,21 +656,48 @@ def parse(argv):
     ap.add_argument("--changed-from", metavar="REF", help="select by the change classes of git diff REF...HEAD (D-CH57-1)")
     ap.add_argument("--files", nargs="*", help="select by the change classes of these paths (instead of --changed-from)")
     ap.add_argument("--stack", help="run only the selected scenarios on this stack (one CI job per stack)")
-    ap.add_argument("--watch", action="store_true")
+    ap.add_argument("--watch", action="store_true", help="serve the console (core/console.py); with a selection, also run it live")
+    ap.add_argument("--port", type=int, default=8765, help="console port for --watch (loopback only)")
     a = ap.parse_args(argv)
     for k in ("suite", "tag", "scenario"):
         v = getattr(a, k)
         if v:
             setattr(a, k, [x for item in v for x in item.split(",") if x])
-    if a.watch:
-        ap.error("--watch arrives with the console (H6)")
     if a.repeat < 1:
         ap.error("--repeat must be at least 1")
     if (a.changed_from is not None or a.files is not None) and not a.profile:
         a.profile = "ci"
-    if not (a.profile or a.suite or a.tag or a.scenario or a.preset):
+    if not (a.profile or a.suite or a.tag or a.scenario or a.preset or a.watch):
         ap.error("choose what to run: --profile, --suite, --tag, --scenario or --preset")
     return a
+
+
+def watch(args, target):
+    """--watch: serve the console; with a selection, run it now (live in the console) and keep serving afterwards."""
+    import console
+    reports = pathlib.Path(args.reports or target.harness / "reports")
+    srv, con = console.serve(target, args.port, reports, background=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    selected = args.profile or args.suite or args.tag or args.scenario or args.preset
+    if selected:
+        args.run_id = args.run_id or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H%M%S")
+        url += f"#/main?run={args.run_id}"
+    print(f"console: {url}  (Ctrl-C to stop)", flush=True)
+    rc = 0
+    try:
+        if selected:
+            manifest, v, out_dir = run(args, target)
+            if not args.dry_run:
+                print((out_dir / "summary.md").read_text())
+                rc = 0 if v["verdict"] == "PASS" else (3 if v["verdict"] == "VOID" else 1)
+            print(f"run {manifest['run_id']} finished; the console keeps serving at {url}", flush=True)
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+    return rc
 
 
 def main(argv=None):
@@ -669,6 +707,8 @@ def main(argv=None):
     if errs:
         print("catalogue lint failed; fix it first (harness/core/lint.py):", *errs[:10], sep="\n  ")
         return 2
+    if args.watch:
+        return watch(args, target)
     manifest, v, out_dir = run(args, target)
     if args.dry_run:
         if manifest.get("change"):

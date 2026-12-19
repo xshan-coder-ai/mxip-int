@@ -56,6 +56,8 @@ jobs:
         run: |
           python3 -m unittest discover -s harness/core/tests -p 'test_*.py' -v
           python3 -m unittest discover -s harness/targets/mxip/tests -p 'test_*.py' -v
+      - name: Console script parses (harness/console, no build step)
+        run: node --check harness/console/app.js
       - name: Catalogue lint + coverage gate (always item "lint")
         run: python3 harness/core/lint.py --target mxip --markdown harness-report/coverage-matrix.md
       - name: Always items of every change class (oracle self-test, T57-01)

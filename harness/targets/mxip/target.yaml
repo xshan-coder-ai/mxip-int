@@ -199,3 +199,48 @@ env:                                    # how resolved parameters reach MXIP's e
   FAULT_ROUNDS: "{fault_rounds}"
   NGB_LATENCY: {choose: lat, templates: {lognormal: "lognormal:{med}:0.6", fixed: "fixed:{med}", none: none}}
   HARNESS_SEED: "{seed}"
+# ---------------------------------------------------------------- console (core/console.py, harness/console)
+# What the generic console shows for this target: its name, the topology the Lifecycle and Overview screens draw (an
+# event lights the shortest path between its `from` and `to`, or its component's node), sample metrics for the stress
+# monitor (a `limit` draws the platform limit as a line), and the fault levels of the chaos screen.
+console:
+  title: MXIP Harness
+  subtitle: Test and stress console
+  suites: {sunny: Sunny, rainy-edge: Rainy edge, rainy-partner: Rainy partner, stress: Stress, chaos: Chaos and DR}
+  topology:
+    nodes:
+      - {id: partner,       label: Orbit Pay · k6,    role: client, x: 0, y: 1}
+      - {id: apim,          label: APIM gateway,      role: system, x: 1, y: 1}
+      - {id: mi,            label: MI,                role: system, x: 2, y: 1}
+      - {id: mxtl,          label: MXTL ledger,       role: system, x: 3, y: 0}
+      - {id: postgres,      label: Postgres,          role: store,  x: 4, y: 0}
+      - {id: rabbitmq,      label: RabbitMQ,          role: store,  x: 3, y: 1}
+      - {id: toxiproxy,     label: Fault proxy,       role: fault,  x: 3, y: 2}
+      - {id: ngb-mock,      label: NGB mock,          role: mock,   x: 4, y: 2}
+      - {id: cpr-mock,      label: CPR mock,          role: mock,   x: 4, y: 3}
+      - {id: orbitpay-mock, label: Webhook receiver,  role: mock,   x: 1, y: 3}
+      - {id: mxtl-dc2,      label: MXTL DC2,          role: system, x: 4, y: 1}
+      - {id: oracle,        label: Oracle,            role: oracle, x: 0, y: 3}
+    edges:
+      - {from: partner, to: apim}
+      - {from: apim, to: mi}
+      - {from: mi, to: mxtl}
+      - {from: mxtl, to: postgres}
+      - {from: mxtl, to: rabbitmq}
+      - {from: rabbitmq, to: mi}
+      - {from: mi, to: toxiproxy}
+      - {from: toxiproxy, to: ngb-mock}
+      - {from: mi, to: cpr-mock}
+      - {from: mi, to: orbitpay-mock}
+      - {from: postgres, to: mxtl-dc2, label: replication}
+  components: {mxtl: mxtl, mxtl-dc2: mxtl-dc2, ngb-mock: ngb-mock, cpr-mock: cpr-mock, orbitpay-mock: orbitpay-mock,
+               toxiproxy: toxiproxy, rabbitmq: rabbitmq, oracle: oracle, harness: oracle}
+  metrics:
+    - {id: in_flight, title: NGB calls in flight, event: in_flight, field: in_flight, limit: L, unit: calls}
+    - {id: queues, title: Queue depth, event: queue_depth, field: messages, series: name, unit: messages}
+    - {id: submits, title: NGB submissions (cumulative), event: in_flight, field: submits, unit: calls}
+  fault_levels:
+    app: Mock modes (NGB, CPR, Orbit Pay)
+    http: Mock responses (WireMock stubs)
+    tcp: Fault proxy toxics
+    platform: Container and node faults

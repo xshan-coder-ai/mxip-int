@@ -15,6 +15,23 @@
         "sut_terms": {"type": "array", "items": {"type": "string"}},
         "trace_sample_param": {"type": "string"},
         "duration_params": {"type": "array", "items": {"type": "string"}},
+        "console": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "title": {"type": "string"}, "subtitle": {"type": "string"},
+            "suites": {"type": "object", "additionalProperties": {"type": "string"}},
+            "topology": {"type": "object", "additionalProperties": false, "required": ["nodes", "edges"], "properties": {
+              "nodes": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id", "label", "x", "y"],
+                "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "role": {"type": "string", "enum": ["client", "system", "store", "mock", "fault", "oracle"]},
+                               "x": {"type": "number"}, "y": {"type": "number"}}}},
+              "edges": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["from", "to"],
+                "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "label": {"type": "string"}}}}}},
+            "components": {"type": "object", "additionalProperties": {"type": "string"}},
+            "metrics": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id", "title", "event", "field"],
+              "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "event": {"type": "string"}, "field": {"type": "string"},
+                             "series": {"type": "string"}, "limit": {"type": "string"}, "unit": {"type": "string"}}}},
+            "fault_levels": {"type": "object", "additionalProperties": {"type": "string"}}
+          }},
         "parameters": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["type", "default"],
           "properties": {"group": {"type": "string"}, "type": {"type": "string", "enum": ["int", "float", "str", "bool"]},

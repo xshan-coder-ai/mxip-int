@@ -217,6 +217,17 @@ class Collector:
         self._poll_stop = None
         self._poll_threads = []
         self._poll_state = {}
+        self.live = None           # open live file (events as they arrive, for the console); removed by finish
+        self.live_path = None
+        self.live_count = 0
+        self.live_max = int(self.cfg.get("max_events", DEFAULTS["max_events"]))
+
+    def open_live(self, path):
+        """Append every kept event to `path` as it arrives (same scrubbing and sampling as the trace). The console tails
+        it over SSE while the run is going; finish() deletes it, so only the linted trace.jsonl stays."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.live_path = path
+        self.live = open(path, "w", buffering=1)
 
     def sources(self, when):
         return [s for s in self.cfg.get("sources", []) if s.get("when", "checkpoint") == when]
@@ -224,6 +235,15 @@ class Collector:
     def add(self, ev):
         with self.lock:
             self.events.append(ev)
+            if self.live and self.keep(ev):
+                if self.live_count < self.live_max:
+                    self.live.write(json.dumps({k: v for k, v in ev.items() if k != "ts_ms"},
+                                               separators=(",", ":"), default=str) + "\n")
+                elif self.live_count == self.live_max:
+                    self.live.write(json.dumps({"ts": ev["ts"], "run": self.run_id, "iteration": 0, "stack": "-",
+                                                "source": "runner", "component": "harness", "kind": "meta",
+                                                "event": "live_truncated"}) + "\n")
+                self.live_count += 1
 
     def emit(self, ctx, kind, event, component="harness", **fields):
         ts = fields.pop("ts_ms", None) or now_ms()
@@ -356,6 +376,13 @@ class Collector:
             lines.append(json.dumps(meta, separators=(",", ":")))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(lines) + ("\n" if lines else ""))
+        if self.live:
+            self.live.close()
+            self.live = None
+            try:
+                self.live_path.unlink()
+            except OSError:
+                pass
         return {"events": len(lines), "bytes": path.stat().st_size, "sample": self.sample, "sampled_out": sampled_out,
                 "dropped": dropped, "sources": self.stats, "enabled": self.enabled}
 

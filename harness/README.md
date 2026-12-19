@@ -114,6 +114,38 @@ python3 harness/core/ci_plan.py nightly --suite sunny,rainy-edge,rainy-partner -
   drill job sets after checking it is on a self-hosted runner from a manual dispatch. The DR drill and MXTL restart,
   also in the ci profile, stay in PR CI.
 
+## Console
+
+```bash
+./harness/run.sh --watch                         # console only: browse and replay every run under harness/reports
+./harness/run.sh --watch --profile ci            # run now and follow it live; the console keeps serving afterwards
+python3 harness/core/console.py --port 8765      # the same server on its own
+```
+
+A dependency-free browser console (`harness/console`: one HTML page, one script, one stylesheet) served by
+`core/console.py` (Python standard library) on loopback only. Six screens:
+
+| Screen | What it shows |
+|---|---|
+| Overview | run state and progress, suites, pass count, trace events, the first metric with a limit, oracle; live topology (hops of the last 10 s while running, every hop of a finished run); event stream; faults; run list |
+| Live monitor | the run's preset with each value's origin and the driver environment; traffic seen by the mocks and the ledger; every target metric over time with its platform limit and breaches; calls by hop; pass criteria |
+| Stress setup | built-in (read-only) and saved presets; every parameter with its origin, range and help, checked live through the preset engine; platform limits (read-only); save as preset; the scenario catalogue with filters (suite, profile, env, change class, implemented, text) and run selected (dry run by default) |
+| Failure injection | fault-carrying scenarios by level, with their oracle checks and runner pins; queue and run them; the faults of the selected run and what followed each one (60 s propagation on the topology) |
+| Lifecycle | every transaction in the trace; one transaction's steps, events, final state and the checks of its scenario; replay of the whole run on the topology (play, speed, scrubber) |
+| Results | verdict, outcome ring, suites, failures to fix with the re-run command, scenario results (filters, search), JUnit, oracle runs, baseline diff, coverage matrix, report files |
+
+- **Replay and live:** a finished run is read from `trace.jsonl`. While `run.sh` runs, the runner appends every kept
+  event (same scrubbing and sampling as the trace) to `reports/<run-id>/live.jsonl` and writes the manifest with
+  `state: running`; the console follows that file over Server-Sent Events and reloads the run when it finishes. The
+  live file is deleted at the end, so only the linted `trace.jsonl` stays.
+- **Generic:** title, suite labels, topology (nodes, edges, which event component lights which node), metrics and
+  fault levels come from the target's `console:` section in `target.yaml`; the lint checks it, and the core seam check
+  covers `harness/console` too. An event with `from` and `to` lights the shortest path between them.
+- **Safety:** loopback addresses only; requests with a non-loopback `Host` header are refused (DNS rebinding); every
+  POST needs the per-start token from `/api/meta`; runs are started only with validated options (known profile,
+  suites, scenario ids, a preset that resolves, no limit) and one at a time; the drill profile still needs its runner.
+  Presets are saved through `core/presets.py`, which refuses built-in names and limits.
+
 ## Trace (`trace.jsonl`)
 
 One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `iteration`, `stack`, `source`,
@@ -147,6 +179,8 @@ One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `i
 | `core/presets.py` | Preset engine: resolution, checks, env, save, built-in lock |
 | `core/classes.py` | Change classes from paths, scenario selection, always items |
 | `core/ci_plan.py` | CI job matrix (PR by class, nightly suites and presets) |
+| `core/console.py` | Console server: API, SSE live follow, preset save, run start |
+| `console/` | The browser console (`index.html`, `app.js`, `app.css`), generic |
 | `core/seam_check.py` | SUT-independence check |
 | `core/schema/` | JSON Schemas: scenario, trace event; target (incl. trace sources), groups, classes, coverage |
 | `core/tests/` | Core self-tests on fake targets and SUTs (no SUT names) |

@@ -238,6 +238,8 @@ def lint(target: Target):
     errs += [f"targets/{target.name}/{e}" for e in presets.lint_presets(target)]
     import classes as change_classes   # lazy: classes imports lint
     errs += [f"targets/{target.name}/{e}" for e in change_classes.lint_classes(c.get("classes") or {})]
+    import console as console_srv   # lazy, like presets and classes
+    errs += [f"targets/{target.name}/target.yaml {e}" for e in console_srv.lint_console(c.get("target") or {})]
     cov = {"items": items, "implemented": implemented_by_item, "planned": planned_by_item}
     return errs, c, cov
 
@@ -290,14 +292,15 @@ def lint_hosts(target: Target):
 def core_seam(target: Target):
     """The generic core must not name the SUT: no target sut_terms in core code, schemas or tests."""
     errs = []
-    for p in sorted(CORE.rglob("*")):
+    console = CORE.parent / "console"          # the console UI is generic too: labels come from the target
+    for p in sorted(list(CORE.rglob("*")) + (sorted(console.rglob("*")) if console.is_dir() else [])):
         if not p.is_file() or p.suffix not in TEXT_EXT:
             continue
         for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
             low = line.lower()
             for t in target.sut_terms:
                 if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", low):
-                    errs.append(f"core/{p.relative_to(CORE).as_posix()}:{n}: names the SUT ({t!r}); keep SUT knowledge in the target")
+                    errs.append(f"{p.relative_to(CORE.parent).as_posix()}:{n}: names the SUT ({t!r}); keep SUT knowledge in the target")
     return errs
 
 

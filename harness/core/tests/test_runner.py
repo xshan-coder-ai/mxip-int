@@ -208,7 +208,8 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             runner.parse([])
         with self.assertRaises(SystemExit):
-            runner.parse(["--profile", "ci", "--watch"])           # the console arrives in H6
+            runner.parse(["--profile", "ci", "--repeat", "0"])
+        self.assertTrue(runner.parse(["--watch"]).watch)           # console only: no selection needed
 
     def test_config_hash_changes_with_config(self):
         self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A")])

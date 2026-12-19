@@ -1,0 +1,217 @@
+"""Self-test for the console server (core/console.py) and the live event file, on a fake target and SUT: API, loopback
+and token guards, run documents, trace replay, SSE replay and live follow, preset save refusals, starting runs."""
+import http.client
+import json
+import os
+import pathlib
+import sys
+import threading
+import time
+import unittest
+
+import yaml
+
+CORE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CORE))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import console  # noqa: E402
+import runner  # noqa: E402
+import test_runner  # noqa: E402  (module import: its TestCase is not collected twice)
+import tracer  # noqa: E402
+
+sc = test_runner.sc
+CONSOLE = {"title": "Demo Harness", "subtitle": "fake", "suites": {"rainy-partner": "Rainy partner"},
+           "topology": {"nodes": [{"id": "gw", "label": "Gateway", "role": "system", "x": 0, "y": 0},
+                                  {"id": "bank", "label": "Bank mock", "role": "mock", "x": 1, "y": 0}],
+                        "edges": [{"from": "gw", "to": "bank"}]},
+           "components": {"bank-mock": "bank"}, "metrics": [{"id": "f", "title": "In flight", "event": "in_flight", "field": "n", "limit": "L"}],
+           "fault_levels": {"tcp": "proxy"}}
+
+
+class ConsoleTest(unittest.TestCase):
+    make = test_runner.RunnerTest.make
+    go = test_runner.RunnerTest.go
+
+    def setUp(self):
+        self.make({"g1": "echo '== Case A'; echo '== Case B'; exit 0\n", "g2": "exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B")])
+        h = self.target.dir
+        t = yaml.safe_load((h / "target.yaml").read_text())
+        t.update(console=CONSOLE, parameters={"rate": {"type": "int", "min": 1, "max": 50, "default": 5, "group": "load"}},
+                 limits={"L": {"value": 8, "env": "BANK_L", "source": "fixture"}})
+        (h / "target.yaml").write_text(yaml.safe_dump(t))
+        (h / "presets/builtin").mkdir(parents=True)
+        (h / "presets/builtin/B1.yaml").write_text(yaml.safe_dump({"name": "B1", "builtin": True, "title": "Base", "values": {"rate": 10}}))
+        self.target = runner.lint.Target(h)
+        console.presets.write_lock(self.target)
+        self.assertEqual(runner.lint.lint(self.target)[0], [])
+        self.reports = self.root.parent / "reports"
+        self.srv, self.con = console.serve(self.target, 0, self.reports, background=True)
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        if self.con.proc and self.con.proc.poll() is None:
+            self.con.proc.kill()
+
+    def req(self, method, path, body=None, host=None, token=True):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Host": host or f"127.0.0.1:{self.port}"}
+        data = None
+        if body is not None:
+            data = json.dumps(body)
+            headers["Content-Type"] = "application/json"
+            if token:
+                headers["X-Harness-Token"] = self.con.token
+        c.request(method, path, data, headers)
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        try:
+            return r.status, json.loads(raw)
+        except ValueError:
+            return r.status, raw
+
+    def sse(self, path, until_end=True, timeout=10):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        c.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        events, cur = [], {}
+        while True:
+            line = r.fp.readline().decode()
+            if not line:
+                break
+            line = line.rstrip("\n")
+            if line.startswith("event: "):
+                cur["event"] = line[7:]
+            elif line.startswith("data: "):
+                cur["data"] = json.loads(line[6:])
+            elif line == "" and cur:
+                events.append(cur)
+                if cur.get("event") == "end" and until_end:
+                    break
+                cur = {}
+        c.close()
+        return events
+
+    # ------------------------------------------------------------------ tests
+    def test_lint_console(self):
+        self.assertEqual(console.lint_console(yaml.safe_load((self.target.dir / "target.yaml").read_text())), [])
+        bad = {"limits": {}, "console": {"topology": {"nodes": [{"id": "a"}, {"id": "a"}], "edges": [{"from": "a", "to": "z"}]},
+                                         "components": {"x": "nope"}, "metrics": [{"id": "m", "limit": "L"}]}}
+        self.assertEqual(len(console.lint_console(bad)), 4)
+
+    def test_static_and_meta(self):
+        st, page = self.req("GET", "/")
+        self.assertEqual(st, 200)
+        self.assertIn(b"app.js", page)
+        st, m = self.req("GET", "/api/meta")
+        self.assertEqual(m["title"], "Demo Harness")
+        self.assertEqual(m["limits"]["L"]["value"], 8)
+        self.assertEqual(m["topology"]["edges"], [{"from": "gw", "to": "bank"}])
+        st, cat = self.req("GET", "/api/catalogue")
+        self.assertEqual([s["id"] for s in cat["scenarios"]], ["RN-A", "RN-B"])
+        self.assertEqual(cat["scenarios"][0]["stack"], "main")
+        st, ps = self.req("GET", "/api/presets")
+        self.assertEqual(ps[0]["name"], "B1")
+
+    def test_guards(self):
+        self.assertEqual(self.req("GET", "/api/meta", host="evil.example:80")[0], 403)      # DNS rebinding
+        self.assertEqual(self.req("POST", "/api/runs", {"profile": "ci"}, token=False)[0], 403)
+        self.assertEqual(self.req("GET", "/api/runs/..%2F..%2Fetc")[0], 404)
+        with self.assertRaises(SystemExit):
+            console.serve(self.target, 0, self.reports, host="0.0.0.0")
+
+    def test_resolve_and_save(self):
+        st, r = self.req("GET", "/api/resolve?preset=B1&set=rate=20")
+        self.assertEqual((r["values"]["rate"], r["origins"]["rate"]), (20, "set"))
+        st, r = self.req("GET", "/api/resolve?preset=B1&set=BANK_L=9")
+        self.assertIn("limit", r["error"])                                                      # limits refused
+        self.assertEqual(self.req("POST", "/api/presets", {"name": "B1", "base": "B1"})[0], 400)  # built-in kept
+        st, out = self.req("POST", "/api/presets", {"name": "Fast one", "base": "B1", "sets": {"rate": 30}})
+        self.assertEqual(st, 200, out)
+        saved = yaml.safe_load((self.target.harness / out["saved"]).read_text())
+        self.assertEqual((saved["overrides"], saved["base"]), ({"rate": 30}, "B1"))
+        self.assertTrue(saved["config_hash"].startswith("sha256:"))
+        self.assertEqual(self.req("POST", "/api/presets", {"name": "Bad", "base": "B1", "sets": {"L": 9}})[0], 400)
+
+    def test_run_documents_trace_and_replay(self):
+        m, v, out = self.go("--profile", "ci", "--run-id", "r1")
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertFalse((out / "live.jsonl").exists())                    # removed at finish; trace.jsonl stays
+        st, runs = self.req("GET", "/api/runs")
+        self.assertEqual([(r["id"], r["verdict"], r["state"]) for r in runs], [("r1", "PASS", "finished")])
+        st, doc = self.req("GET", "/api/runs/r1")
+        self.assertEqual({r["id"]: r["status"] for r in doc["results"]}, {"RN-A": "passed", "RN-B": "passed"})
+        self.assertEqual(doc["junit"]["counts"], {"passed": 2})
+        self.assertIn("junit.xml", doc["files"])
+        st, tr = self.req("GET", "/api/runs/r1/trace")
+        names = [e["event"] for e in tr["events"]]
+        self.assertIn("run_started", names)
+        self.assertIn("case_passed", names)
+        self.assertIn("run_finished", names)
+        evs = self.sse("/api/runs/r1/events")
+        self.assertEqual(evs[-1]["event"], "end")
+        self.assertEqual(evs[-1]["data"]["verdict"], "PASS")
+        self.assertEqual(len([e for e in evs if e["event"] == "trace"]), len(tr["events"]))
+        st, raw = self.req("GET", "/api/runs/r1/file/junit.xml")
+        self.assertEqual(st, 200)
+        self.assertEqual(self.req("GET", "/api/runs/r1/file/logs")[0], 404)
+        self.assertEqual(self.req("GET", "/api/runs/nope")[0], 404)
+
+    def test_live_follow(self):
+        d = self.reports / "live1"
+        d.mkdir(parents=True)
+        (d / "manifest.json").write_text(json.dumps({"run_id": "live1", "state": "running", "selected": []}))
+        ev = lambda n: json.dumps({"ts": "2026-12-19T00:00:0%d.000Z" % n, "run": "live1", "iteration": 0, "stack": "main",  # noqa: E731
+                                   "source": "runner", "component": "harness", "kind": "meta", "event": f"e{n}"})
+        (d / "live.jsonl").write_text(ev(1) + "\n" + ev(2) + "\n")
+        got = []
+        th = threading.Thread(target=lambda: got.extend(self.sse("/api/runs/live1/events")))
+        th.start()
+        time.sleep(1.0)
+        with open(d / "live.jsonl", "a") as f:
+            f.write(ev(3) + "\n")
+        time.sleep(1.0)
+        (d / "live.jsonl").unlink()
+        (d / "manifest.json").write_text(json.dumps({"run_id": "live1", "state": "finished", "verdict": "FAIL"}))
+        th.join(timeout=10)
+        self.assertEqual([e["data"]["event"] for e in got if e["event"] == "trace"], ["e1", "e2", "e3"])
+        self.assertEqual(got[-1], {"event": "end", "data": {"verdict": "FAIL", "state": "finished"}})
+
+    def test_start_run(self):
+        self.assertEqual(self.req("POST", "/api/runs", {"profile": "prod"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/runs", {"scenarios": ["NOPE"]})[0], 400)
+        self.assertEqual(self.req("POST", "/api/runs", {"preset": "B1", "sets": {"BANK_L": 12}})[0], 400)
+        self.assertEqual(self.req("POST", "/api/runs", {})[0], 400)
+        st, r = self.req("POST", "/api/runs", {"scenarios": ["RN-A"], "dry_run": True})
+        self.assertEqual(st, 200, r)
+        self.con.proc.wait(timeout=60)
+        self.assertEqual(self.con.proc.returncode, 0, (self.reports / r["run"] / "console.log").read_text())
+        m = json.loads((self.reports / r["run"] / "manifest.json").read_text())
+        self.assertEqual(m["selected"], ["RN-A"])
+        self.assertEqual(self.req("POST", f"/api/runs/{r['run']}/stop", {})[0], 404)       # finished: nothing to stop
+
+
+class LiveFileTest(unittest.TestCase):
+    def test_live_file_follows_and_is_removed(self):
+        base = pathlib.Path(__import__("tempfile").mkdtemp())
+        col = tracer.Collector({"sample": 2}, base, [], "r")
+        col.open_live(base / "live.jsonl")
+        ctx = {"iteration": 0, "stack": "s"}
+        col.emit(ctx, "meta", "hello")
+        col.add({"ts": tracer.iso(1), "ts_ms": 1, "run": "r", "iteration": 0, "stack": "s", "source": "x", "component": "c",
+                 "kind": "state", "event": "e", "txn": "keep-me-or-not"})
+        lines = (base / "live.jsonl").read_text().splitlines()
+        self.assertEqual(json.loads(lines[0])["event"], "hello")
+        self.assertTrue(all("ts_ms" not in json.loads(x) for x in lines))
+        kept = col.keep(col.events[1])
+        self.assertEqual(len(lines), 2 if kept else 1)                 # sampled the same way as the trace
+        col.finish(base / "trace.jsonl")
+        self.assertFalse((base / "live.jsonl").exists())
+        self.assertEqual(tracer.lint_trace(base / "trace.jsonl"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

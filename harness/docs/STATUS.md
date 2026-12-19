@@ -105,3 +105,26 @@
     scenario in the harness job (MXIP's own `ci.yml` still runs them all).
   - Drill: every drill-only scenario is planned, so the drill job passes with nothing run until one is built; mx-dev's
     tools (Docker, Java) are not set up by the job.
+
+## H6 Console (2026-12-19)
+
+- `core/console.py` (stdlib server, loopback only) and `console/` (one page, no dependencies, no build): the six
+  screens of the "MXIP test harness console" canvas (Overview, Live monitor, Stress setup, Failure injection,
+  Lifecycle, Results). `run.sh --watch` serves it, alone or while running a selection.
+- Live: `live.jsonl` written by the tracer as events arrive (scrubbed and sampled like the trace, bounded, removed at
+  the end); early manifest with `state: running`; `run_started`, `run_finished` and `case_passed` runner events.
+  Replay: any `reports/<run-id>/trace.jsonl`.
+- MXIP: `console:` section in `target.yaml` (title, suite labels, 11-node topology, components, three metrics with
+  `L` as the in-flight limit, four fault levels); linted.
+- Tests: 8 console self-tests (static and meta, loopback and token guards, preset resolve and save refusals, run
+  documents with JUnit and trace, SSE replay of a finished run, SSE live follow of a growing live file, starting a run
+  and its validation) and a live-file test. Checked here in headless Chrome on reports made by the real runner with a
+  fake executor plus synthetic payment events: all six screens draw with no script errors, transaction and fault
+  drill-downs work, and a running run streams live and switches to its final report when it ends.
+- **Limits:**
+  - No live stack here: real MXIP events (journal, mocks, fault proxy, broker) have not been seen in the console;
+    journal rows arrive at oracle checkpoints, so the Lifecycle of a live run fills in at each checkpoint.
+  - The canvas's resource panel (CPU, memory, pools) and gateway latency percentiles are not shown: no trace source
+    captures them yet. Live pass counts appear as each driver group finishes (the drivers report cases at the end of
+    a group).
+  - Failure injection runs the scenarios that own a fault; it has no free-form "inject now" control by design.
