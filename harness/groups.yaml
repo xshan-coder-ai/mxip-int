@@ -2,16 +2,24 @@
 # selftest call) that runs several cases in a fixed order on a shared stack. Scenarios point at a group and a case
 # label; M2's runner executes whole groups in `order` within a stack. Order and stacks follow .github/workflows/ci.yml
 # (job e2e), nightly-soak.yml (jobs soak, finality) and ci.yml (job k8s-e2e).
+# report: how the runner attributes a group's result to its cases. headers (default): the script stops at the first
+# failing case, so the last case label printed before the failure failed, earlier ones passed, later ones did not run;
+# selftest: demo-console lines "== <title>: PASS|FAIL" (titles in `cases`); whole: the group passes or fails as one.
+# kind: oracle groups run tests/oracle/check_invariants.py; each break (O<n> ...) fails the scenarios it judges that
+# list that check, and the run.
+config_files: [deploy/compose/docker-compose.yml, deploy/compose/dr-site.yml, "deploy/compose/mxtl/**", "deploy/compose/mi/**",
+               "deploy/compose/toxiproxy/**", "deploy/compose/rabbitmq/**", "deploy/compose/postgres/**"]
 stacks:
-  e2e-main:   { env: compose,    setup: scripts/e2e/run.sh, note: "one compose stack; state carries from group to group" }
-  soak:       { env: compose,    setup: scripts/e2e/run.sh, note: "fresh stack for the nightly soak" }
-  finality:   { env: compose,    setup: scripts/e2e/run.sh, note: "fresh stack with a 90 s finality window (MXTL_INQUIRY_FINALITYWINDOW=90s)" }
-  kind:       { env: kind,       setup: scripts/k8s-e2e/run.sh, note: "kind cluster, APIM Pattern 3 charts" }
-  ledger-it:  { env: testcontainers, setup: "none (Testcontainers starts PostgreSQL 18 and RabbitMQ 4)", note: "CI job ledger" }
+  e2e-main:   { env: compose,    setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml --profile dr down -v", note: "one compose stack; state carries from group to group" }
+  soak:       { env: compose,    setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack for the nightly soak" }
+  finality:   { env: compose,    setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack with a 90 s finality window (MXTL_INQUIRY_FINALITYWINDOW=90s)" }
+  kind:       { env: kind,       setup: scripts/k8s-e2e/run.sh, teardown: "kind delete cluster --name mxip", note: "kind cluster, APIM Pattern 3 charts" }
+  ledger-it:  { env: testcontainers, note: "CI job ledger; Testcontainers starts PostgreSQL 18 and RabbitMQ 4" }
 groups:
-  baseline:        { stack: e2e-main, order: 0,  command: scripts/e2e/run.sh }
-  demo-basic:      { stack: e2e-main, order: 1,  command: "python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token" }
-  demo-reset-wait: { stack: e2e-main, order: 2,  command: "python3 tools/demo-console/server.py --selftest reset_waiting" }
+  baseline:        { stack: e2e-main, order: 0,  command: scripts/e2e/run.sh, report: whole }
+  demo-basic:      { stack: e2e-main, order: 1,  command: "python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token", report: selftest,
+                     cases: { normal: Send a normal payment, insufficient: Customer has too little money, late: The bank answers too late, duplicate: Partner sends it twice, conflict: "Same request key, different amount", no_token: Request without credentials } }
+  demo-reset-wait: { stack: e2e-main, order: 2,  command: "python3 tools/demo-console/server.py --selftest reset_waiting", report: whole }
   fault:           { stack: e2e-main, order: 3,  command: scripts/e2e/fault-cases.sh }
   webhook:         { stack: e2e-main, order: 4,  command: scripts/e2e/webhook-cases.sh }
   profile:         { stack: e2e-main, order: 5,  command: scripts/e2e/profile-cases.sh }
@@ -27,11 +35,15 @@ groups:
   lost-window:     { stack: e2e-main, order: 15, command: scripts/e2e/lost-window-cases.sh }
   dr-register:     { stack: e2e-main, order: 16, command: scripts/e2e/dr-cases.sh }
   ops-access:      { stack: e2e-main, order: 17, command: scripts/e2e/ops-access-cases.sh }
-  demo-four-eyes:  { stack: e2e-main, order: 18, command: "python3 tools/demo-console/server.py --selftest four_eyes" }
-  demo-reset:      { stack: e2e-main, order: 19, command: "python3 tools/demo-console/server.py --selftest reset" }
+  demo-four-eyes:  { stack: e2e-main, order: 18, command: "python3 tools/demo-console/server.py --selftest four_eyes", report: whole }
+  demo-reset:      { stack: e2e-main, order: 19, command: "python3 tools/demo-console/server.py --selftest reset", report: whole }
+  oracle-dc1:      { stack: e2e-main, order: 20, kind: oracle, command: "python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays \"$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)\" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8" }
   dr-drill:        { stack: e2e-main, order: 21, command: scripts/e2e/dr-drill.sh, note: "after the DC1 oracle; the oracle then runs on DC2" }
-  soak:            { stack: soak,     order: 1,  command: scripts/e2e/soak.sh }
-  order-stress:    { stack: soak,     order: 2,  command: scripts/e2e/order-stress.sh }
+  oracle-dc2:      { stack: e2e-main, order: 22, kind: oracle, command: "python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays \"$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)\" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8 --pg-service postgres-dc2 --pg-compose='-f docker-compose.yml -f .e2e/docker-compose.e2e.yml --profile dr'" }
+  soak:            { stack: soak,     order: 1,  command: scripts/e2e/soak.sh, report: whole }
+  order-stress:    { stack: soak,     order: 2,  command: scripts/e2e/order-stress.sh, report: whole }
+  oracle-soak:     { stack: soak,     order: 3,  kind: oracle, command: "python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays \"$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)\" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8" }
   finality:        { stack: finality, order: 1,  command: scripts/e2e/finality-cases.sh }
-  k8s:             { stack: kind,     order: 0,  command: scripts/k8s-e2e/run.sh }
-  ledger-it:       { stack: ledger-it, order: 0, command: "mvn -B -ntp verify", workdir: services/mxtl-ledger, source: services/mxtl-ledger/src/test }
+  oracle-finality: { stack: finality, order: 2,  kind: oracle, command: "python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays \"$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)\" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8 --finality-s 90" }
+  k8s:             { stack: kind,     order: 0,  command: scripts/k8s-e2e/run.sh, report: whole }
+  ledger-it:       { stack: ledger-it, order: 0, command: "mvn -B -ntp verify", workdir: services/mxtl-ledger, source: services/mxtl-ledger/src/test, report: whole }

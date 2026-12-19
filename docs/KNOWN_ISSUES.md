@@ -56,7 +56,7 @@ Defects CI found in the same period (real failures, fixed in code, not flakes): 
 (nightly 49723442636); oracle O24 out-of-order outbox break (nightly 49764666870; fixed in M26, stress-tested in M27);
 demo console settlement-file name regex (ci 50213384317, M32).
 
-## M38 Test harness H1: scenario catalogue, coverage map, lint (2026-12-19)
+## M38 Test harness H1-H2: scenario catalogue, coverage map, lint, runner (2026-12-19)
 
 - **Catalogue.** `harness/scenarios/`: 119 scenarios in five suites (sunny 16, rainy-edge 19, rainy-partner 59,
   stress 11, chaos 14). 102 wrap the existing drivers: every case of the 20 `scripts/e2e` case scripts, the demo
@@ -69,11 +69,23 @@ demo console settlement-file name regex (ci 50213384317, M32).
   aliases, driver group and case label present in the driver, oracle checks read from the oracle's own docstring,
   classes, handbook refs registered, an item with no implemented scenario needs a `gap:`, and lab-only hosts under
   `harness/`. 17 self-tests, each check proven to fire.
+- **Runner (H2)** (`harness/run.sh`): selection by profile, suite, tag, scenario id or alias and env; the plan runs
+  each stack's setup, driver groups in CI order (earlier groups as prerequisites), oracle groups and teardown; per-case
+  attribution (headers, selftest, whole); verdict from driver results plus oracle breaks mapped to each scenario's
+  checks; the D-CH57-1 re-run rule; `--repeat`, `--dry-run`; reports (manifest, JUnit, oracle, results, summary,
+  coverage matrix, baseline diff, logs). 17 self-tests on a fake catalogue (pass, failure attribution, printed ranges,
+  oracle breaks listed and unlisted, oracle crash, flaky and no-rerun, selftest, prerequisites, aliases, setup failure,
+  repeat, planned, baseline diff, config hash) and the repository's CI plan in e2e order. CI job `contracts` runs them
+  and uploads the CI plan (`--dry-run`).
 
 ### M38 limits
-- Scenarios still run as their driver groups, in CI order on one stack: a single scenario cannot run alone yet (H2).
-- `then` is declarative: today the driver scripts assert the outcome; the runner checks `then` against the journal
-  and mock counters from H2.
+- The runner executes whole driver groups; a single case cannot run alone, and a later case needs its prerequisites.
+- `then` is declarative: the driver scripts assert the outcome; the runner judges by their exit and output plus the
+  oracle. Reading `then` against the journal and mock counters directly comes with trace capture (H3).
+- `--seed` is recorded and exported as `HARNESS_SEED`, but the existing drivers still generate random keys and
+  references, so a seed does not yet reproduce the same data set.
+- Not run against a live stack in this workspace (no Docker here): the CI e2e job still runs the scripts directly
+  until H5 switches it to `harness/run.sh`.
 - The DR drill runs in PR CI on GitHub-hosted runners. The build prompt puts chaos and DR on `mx-dev` only, but no
   runner takes `mx-dev` jobs yet (M30); moving it now would drop that coverage. Proposal P-017 asks for the decision.
 

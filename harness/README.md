@@ -2,8 +2,36 @@
 
 One catalogue of every sunny-day, rainy-day, stress, chaos and DR scenario, judged by the payment-invariant oracle
 (`tests/oracle/check_invariants.py`) and D-CH52-1. Built in milestones from `HARNESS_BUILD_PROMPT.md` (WS08 Prep
-project): **H1 catalogue (done)**, H2 runner and reports, H3 trace capture, H4 presets, H5 CI by change class,
-H6 console.
+project): **H1 catalogue (done)**, **H2 runner and reports (done)**, H3 trace capture, H4 presets, H5 CI by change
+class, H6 console.
+
+## Running
+
+```bash
+./harness/run.sh --profile ci                    # what a PR runs (compose e2e, kind, ledger ITs)
+./harness/run.sh --suite rainy-partner --tag ngb # filters combine; --suite/--tag/--scenario take comma lists
+./harness/run.sh --scenario RN-NGB-B --dry-run   # ids or old aliases ("Case B"); prints the plan and config hash
+./harness/run.sh --profile nightly --repeat 3    # hunt flakes: a failure in any iteration stays a failure
+make harness PROFILE=ci SUITES=sunny SEED=4711
+```
+
+The runner executes **driver groups**, not single cases: a group runs its cases in order on a shared stack, and by
+default every earlier group on that stack runs first, because later cases need the state earlier ones leave
+(`--no-prereqs` skips them on a stack you prepared yourself). It runs the stack's setup and teardown
+(`--keep-stack` keeps it) and the oracle groups (`oracle-dc1` before the DR drill, `oracle-dc2` after it).
+
+**Verdict.** A scenario passes only if its case passed in the driver and no oracle break hit a check in its
+`then.oracle`; any oracle break fails the run. A failed group is re-run once only if none of its scenarios is
+`no_rerun` (a pass then is `flaky`); payment-path, Gate D and security scenarios fail on their first failure.
+
+**Case attribution** (`report` in `groups.yaml`): `headers` (the script stops at the first failure: the last case named
+in the output failed, earlier ones passed, later ones did not run; a printed range such as `R1-R4` names each case in
+it), `selftest` (demo console `== <title>: PASS|FAIL` lines) and `whole` (the group passes or fails as one).
+
+**Reports** in `reports/<run-id>/`: `manifest.json` (commit, config hash, seed, filters, plan), `junit.xml` (one test
+case per scenario; the failure names the broken oracle checks or `driver`), `oracle.json`, `results.json`,
+`summary.md` (verdict, suites, oracle, failures with a repro command, groups), `coverage-matrix.md`, `baseline-diff.md`
+(status changes against the last green run of the same profile) and `logs/`.
 
 ## Layout
 
@@ -15,6 +43,7 @@ H6 console.
 | `coverage.yaml` | Handbook items (T-IDs, C-IDs, chapter cases) registered, with `gap:` reasons for those no implemented scenario covers |
 | `schema/` | JSON Schemas for scenarios and the three maps |
 | `lint/lint.py` | The lint and coverage gate (CI job `contracts`; `make harness-lint`) |
+| `run.sh`, `runner/runner.py` | The runner (H2) and its self-test `runner/test_runner.py` |
 
 ## Scenario file
 

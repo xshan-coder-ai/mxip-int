@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""Harness runner (M38 H2): selects scenarios from the catalogue, runs their driver groups on the right stack in CI
+order, runs the oracle, and writes the verdict and reports to reports/<run-id>/.
+
+Verdict (D-CH52-1, D-CH57-1):
+  * a scenario passes only if its driver case passed and no oracle break hit a check listed in its then.oracle;
+  * the run passes only if every executed scenario passed and every oracle run was clean (any break fails the run,
+    whether or not a scenario lists that check);
+  * a failed driver group is re-run once only if none of its executed scenarios is no_rerun; a scenario that then
+    passes is `flaky`; payment-path, Gate D and security scenarios (no_rerun) fail on their first failure.
+
+Groups on a shared stack depend on the state earlier groups left (CI order), so by default every earlier group on the
+stack runs too (`--no-prereqs` runs only the selected groups, for a stack that is already prepared).
+"""
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+from xml.sax.saxutils import escape
+
+HERE = pathlib.Path(__file__).resolve()
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "harness" / "lint"))
+import lint  # noqa: E402  (catalogue loading, case labels, coverage matrix)
+
+BREAK_RE = re.compile(r"^BREAK (O\d+)\b(.*)$")
+STATUSES = ("passed", "failed", "flaky", "not-run", "planned")
+
+
+# ------------------------------------------------------------------ selection
+def select(catalogue, profile=None, suites=None, tags=None, ids=None, env=None):
+    """Scenarios matching every given filter. --scenario ids also match aliases; they bypass the profile filter."""
+    out = []
+    want_ids = set(ids or [])
+    for s in catalogue["scenarios"].values():
+        if not isinstance(s, dict):
+            continue
+        if want_ids:
+            if s["id"] not in want_ids and not want_ids & set(s.get("aliases", [])):
+                continue
+        elif profile and profile not in s["profiles"]:
+            continue
+        if suites and s["suite"] not in suites:
+            continue
+        if tags and not set(tags) & set(s["tags"]):
+            continue
+        if env and s["env"] != env:
+            continue
+        out.append(s)
+    return sorted(out, key=lambda s: s["id"])
+
+
+def plan(catalogue, selected, prereqs=True):
+    """Ordered list of (stack, [group names]) to execute for the selected implemented scenarios."""
+    groups = catalogue["groups"]["groups"]
+    by_stack = {}
+    for s in selected:
+        if s["implemented"]:
+            g = s["driver"]["group"]
+            by_stack.setdefault(groups[g]["stack"], set()).add(g)
+    steps = []
+    for stack in sorted(by_stack, key=lambda st: min(groups[g]["order"] for g in by_stack[st])):
+        chosen = by_stack[stack]
+        top = max(groups[g]["order"] for g in chosen)
+        on_stack = sorted((g for g, d in groups.items() if d["stack"] == stack), key=lambda g: groups[g]["order"])
+        run = []
+        for g in on_stack:
+            d = groups[g]
+            if d.get("kind") == "oracle":
+                continue
+            if g in chosen or (prereqs and d["order"] <= top):
+                run.append(g)
+        # oracle groups: every one inside the executed range, plus the first one after it
+        last = max(groups[g]["order"] for g in run)
+        oracles = [g for g in on_stack if groups[g].get("kind") == "oracle"]
+        inside = [g for g in oracles if groups[g]["order"] < last]
+        after = [g for g in oracles if groups[g]["order"] > last][:1]
+        run = sorted(run + inside + after, key=lambda g: groups[g]["order"])
+        steps.append((stack, run))
+    return steps
+
+
+# ------------------------------------------------------------------ attribution
+def label_seen(label, text):
+    return re.search(rf"(?<![A-Za-z0-9]){re.escape(label)}(?![A-Za-z0-9])", text) is not None
+
+
+def attribute(group, rc, output, cases):
+    """Per-case result for one group run: {case: 'passed'|'failed'|'not-run'} and a reason for the failure."""
+    mode = group.get("report", "headers")
+    if rc == 0 and mode != "selftest":
+        return {c: "passed" for c in cases}, ""
+    tail = last_lines(output)
+    if mode == "whole":
+        return {c: "failed" for c in cases}, tail
+    if mode == "selftest":
+        res = {}
+        titles = group.get("cases", {})
+        for c in cases:
+            m = re.search(rf"^== {re.escape(titles.get(c, c))}: (PASS|FAIL)\s*$", output, re.M)
+            res[c] = "not-run" if not m else ("passed" if m.group(1) == "PASS" else "failed")
+        if rc != 0 and not any(v == "failed" for v in res.values()):
+            res = {c: ("failed" if v != "passed" else v) for c, v in res.items()}
+        return res, tail
+    # headers: the script stops at the first failing case. Position = first output line that names the case;
+    # a printed range ("R1-R4: ...") names every case in it, and cases first named on the same line fail together.
+    lines = [expand_ranges(x) for x in output.splitlines()]
+    positions = {}
+    for c in cases:
+        first = None
+        for label in lint.case_labels(c):
+            for i, line in enumerate(lines):
+                if label_seen(label, line):
+                    first = i if first is None else min(first, i)
+                    break
+        positions[c] = first
+    seen = [c for c in cases if positions[c] is not None]
+    if not seen:
+        return {c: "failed" for c in cases}, tail     # died before any case: blame all, never pass silently
+    failing_line = max(positions[c] for c in seen)
+    res = {}
+    for c in cases:
+        if positions[c] is None or positions[c] > failing_line:
+            res[c] = "not-run"
+        elif positions[c] == failing_line:
+            res[c] = "failed"
+        else:
+            res[c] = "passed"
+    return res, tail
+
+
+def expand_ranges(line):
+    """'R1-R4: x' -> 'R1 R2 R3 R4: x' so each case in a printed range is named."""
+    def rep(m):
+        p, a, b = m.group(1), int(m.group(2)), int(m.group(3))
+        return " ".join(f"{p}{n}" for n in range(a, b + 1)) if 0 < b - a < 50 else m.group(0)
+    return re.sub(r"(?<![A-Za-z0-9])([A-Z]+)(\d+)-(?:\1)?(\d+)(?![0-9])", rep, line)
+
+
+def last_lines(output, n=6):
+    lines = [x for x in output.strip().splitlines() if x.strip()]
+    fail = [x for x in lines if re.search(r"FAILED|FAIL|ERROR|TIMEOUT", x)]
+    pick = (fail[-2:] if fail else []) or lines[-n:]
+    return " | ".join(x.strip()[:240] for x in pick)
+
+
+def parse_oracle(output):
+    return [{"check": m.group(1), "text": (m.group(1) + m.group(2)).strip()}
+            for m in (BREAK_RE.match(x) for x in output.splitlines()) if m]
+
+
+# ------------------------------------------------------------------ execution
+def default_exec(command, cwd, env, timeout, log_path):
+    """Run one shell command, tee its output to log_path, return (rc, output, seconds)."""
+    t0 = time.monotonic()
+    try:
+        p = subprocess.run(["bash", "-o", "pipefail", "-c", command], cwd=cwd, env=env, timeout=timeout,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        rc, out = p.returncode, p.stdout
+    except subprocess.TimeoutExpired as e:
+        rc, out = 124, (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        out += f"\nTIMEOUT after {timeout} s"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(out)
+    return rc, out, round(time.monotonic() - t0, 1)
+
+
+def config_hash(root, patterns):
+    try:
+        tracked = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True).stdout.split()
+    except Exception:
+        tracked = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
+    files = sorted(f for f in tracked if any(fnmatch.fnmatch(f, pat) for pat in patterns))
+    h = hashlib.sha256()
+    for f in files:
+        h.update(f.encode() + b"\0" + (root / f).read_bytes() + b"\0")
+    return "sha256:" + h.hexdigest()[:16], files
+
+
+def git_commit(root):
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def run(args, catalogue, root, executor=default_exec, now=None):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    run_id = args.run_id or now.strftime("%Y-%m-%dT%H%M%S")
+    out_dir = pathlib.Path(args.reports) / run_id
+    groups = catalogue["groups"]["groups"]
+    stacks = catalogue["groups"]["stacks"]
+    selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env)
+    if args.scenario:
+        found = {s["id"] for s in selected} | {a for s in selected for a in s.get("aliases", [])}
+        unknown = [x for x in args.scenario if x not in found]
+        if unknown:
+            raise SystemExit(f"unknown scenario id or alias: {', '.join(unknown)}")
+    steps = plan(catalogue, selected, prereqs=not args.no_prereqs)
+    chash, cfiles = config_hash(root, catalogue["groups"].get("config_files", []))
+    manifest = {
+        "run_id": run_id, "started": now.isoformat(), "commit": git_commit(root), "profile": args.profile,
+        "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env},
+        "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs,
+        "config_hash": chash, "config_files": cfiles,
+        "selected": [s["id"] for s in selected],
+        "plan": [{"stack": st, "env": stacks[st]["env"], "groups": [{"group": g, "command": groups[g]["command"]} for g in gs]}
+                 for st, gs in steps],
+        "preset": None,
+    }
+    if args.dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+        return manifest, None, out_dir
+
+    env = dict(os.environ, HARNESS_RUN_ID=run_id, HARNESS_SEED=str(args.seed), HARNESS_REPORTS=str(out_dir))
+    results = {}           # scenario id -> {status, reason, group, case, iterations: [...]}
+    group_runs = []        # [{iteration, stack, group, rc, seconds, rerun}]
+    oracle_runs = []       # [{iteration, stack, group, breaks, rc, judges: [scenario ids]}]
+    by_group = {}
+    for s in catalogue["scenarios"].values():
+        if isinstance(s, dict) and s["implemented"]:
+            by_group.setdefault(s["driver"]["group"], []).append(s)
+    for it in range(1, args.repeat + 1):
+        for stack, gs in steps:
+            st = stacks[stack]
+            setup = st.get("setup")
+            pending = []          # scenarios waiting for the next oracle on this stack
+            stack_ok = True
+            if setup and not any(groups[g]["command"] == setup for g in gs):
+                rc, out, secs = executor(setup, root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-setup.log")
+                group_runs.append({"iteration": it, "stack": stack, "group": "(setup)", "rc": rc, "seconds": secs, "rerun": False})
+                stack_ok = rc == 0
+            for g in gs:
+                d = groups[g]
+                cwd = root / d["workdir"] if d.get("workdir") else root
+                members = by_group.get(g, [])
+                if d.get("kind") == "oracle":
+                    if not stack_ok:
+                        continue
+                    rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log")
+                    brk = parse_oracle(out)
+                    if rc != 0 and not brk:
+                        brk = [{"check": "ORACLE", "text": "oracle did not complete: " + last_lines(out)}]
+                    oracle_runs.append({"iteration": it, "stack": stack, "group": g, "rc": rc, "seconds": secs,
+                                        "breaks": brk, "judges": [s["id"] for s in pending]})
+                    for s in pending:
+                        hit = [b for b in brk if b["check"] in s["then"]["oracle"]]
+                        if hit:
+                            r = results[s["id"]]
+                            r["status"] = "failed"
+                            r["reason"] = "; ".join(b["text"] for b in hit)[:600]
+                            r["oracle_failed"] = sorted({b["check"] for b in hit})
+                    pending = []
+                    continue
+                if not stack_ok:
+                    for s in members:
+                        results.setdefault(s["id"], {}).update(status="not-run", reason="stack setup failed", group=g,
+                                                               case=s["driver"]["case"])
+                    continue
+                cases = sorted({s["driver"]["case"] for s in members}) or ["(group)"]
+                rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log")
+                res, why = attribute(d, rc, out, cases)
+                rerun = False
+                if rc != 0 and members and not any(s["no_rerun"] for s in members):
+                    rerun = True
+                    rc2, out2, secs2 = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}-rerun.log")
+                    res2, why2 = attribute(d, rc2, out2, cases)
+                    res = {c: ("flaky" if res[c] != "passed" and res2[c] == "passed" else res2[c] if res[c] != "passed" else "passed")
+                           for c in cases}
+                    why = why2 or why
+                    secs += secs2
+                group_runs.append({"iteration": it, "stack": stack, "group": g, "rc": rc, "seconds": secs, "rerun": rerun})
+                if rc != 0 and d.get("order", 0) == 0 and setup and d["command"] == setup:
+                    stack_ok = False      # the baseline is the stack setup: nothing after it can run
+                for s in members:
+                    status = res.get(s["driver"]["case"], "not-run")
+                    prev = results.get(s["id"])
+                    if prev and prev.get("status") in ("failed",) and it > 1:
+                        status = "failed"   # --repeat: a failure in any iteration stays
+                    results[s["id"]] = {"status": status, "reason": why if status == "failed" else "",
+                                        "group": g, "case": s["driver"]["case"], "selected": s["id"] in manifest["selected"]}
+                    pending.append(s)
+            if st.get("teardown") and not args.keep_stack:
+                rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
+                group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})
+    for s in selected:
+        if not s["implemented"]:
+            results[s["id"]] = {"status": "planned", "reason": s.get("gap", ""), "group": None, "case": None, "selected": True}
+        else:
+            results.setdefault(s["id"], {"status": "not-run", "reason": "not reached", "group": s["driver"]["group"],
+                                         "case": s["driver"]["case"], "selected": True})
+            results[s["id"]]["selected"] = True
+    executed = [r for r in results.values() if r["status"] in ("passed", "failed", "flaky")]
+    oracle_clean = all(not o["breaks"] for o in oracle_runs)
+    setup_ok = all(g["rc"] == 0 for g in group_runs if g["group"] == "(setup)")
+    sel_results = [results[s["id"]] for s in selected]
+    verdict = "PASS" if (executed and setup_ok and oracle_clean
+                         and not any(r["status"] in ("failed", "not-run") for r in sel_results if r["status"] != "planned")
+                         and not any(r["status"] == "failed" for r in results.values())) else "FAIL"
+    manifest["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    verdict_doc = {"verdict": verdict, "results": results, "groups": group_runs, "oracle": oracle_runs}
+    write_reports(out_dir, manifest, verdict_doc, catalogue, selected, root, args)
+    return manifest, verdict_doc, out_dir
+
+
+# ------------------------------------------------------------------ reports
+def write_reports(out_dir, manifest, v, catalogue, selected, root, args):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest["verdict"] = v["verdict"]
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    checks = {}
+    for o in v["oracle"]:
+        for b in o["breaks"]:
+            checks.setdefault(b["check"], []).append({"stack": o["stack"], "oracle": o["group"], "text": b["text"]})
+    (out_dir / "oracle.json").write_text(json.dumps({
+        "clean": not checks, "runs": [{k: o[k] for k in ("iteration", "stack", "group", "rc", "seconds", "judges")} | {"breaks": len(o["breaks"])}
+                                      for o in v["oracle"]],
+        "breaks_by_check": checks}, indent=2))
+    (out_dir / "results.json").write_text(json.dumps(v["results"], indent=2))
+    (out_dir / "junit.xml").write_text(junit(v, catalogue, selected))
+    (out_dir / "summary.md").write_text(summary(manifest, v, catalogue, selected, args))
+    errs, cat, cov = lint.lint(root)
+    (out_dir / "coverage-matrix.md").write_text(lint.coverage_markdown(cat, cov))
+    (out_dir / "baseline-diff.md").write_text(baseline_diff(out_dir, manifest, v))
+
+
+def junit(v, catalogue, selected):
+    by_suite = {}
+    for s in selected:
+        by_suite.setdefault(s["suite"], []).append(s)
+    secs = {}
+    for g in v["groups"]:
+        secs[g["group"]] = secs.get(g["group"], 0) + g["seconds"]
+    xml = ['<?xml version="1.0" encoding="UTF-8"?>', f'<testsuites name="mxip-harness" verdict="{v["verdict"]}">']
+    for suite in sorted(by_suite):
+        ss = by_suite[suite]
+        rs = [v["results"][s["id"]] for s in ss]
+        fails = sum(r["status"] == "failed" for r in rs)
+        skips = sum(r["status"] in ("planned", "not-run") for r in rs)
+        xml.append(f'  <testsuite name="{suite}" tests="{len(ss)}" failures="{fails}" skipped="{skips}">')
+        for s, r in zip(ss, rs):
+            t = secs.get(r.get("group"), 0)
+            xml.append(f'    <testcase classname="{suite}" name="{escape(s["id"])}: {escape(s["title"], {chr(34): "&quot;"})}" time="{t}">')
+            if r["status"] == "failed":
+                broken = ", ".join(r.get("oracle_failed", [])) or "driver"
+                xml.append(f'      <failure message="{escape(broken)}: {escape(r["reason"][:300], {chr(34): "&quot;"})}"/>')
+            elif r["status"] in ("planned", "not-run"):
+                xml.append(f'      <skipped message="{r["status"]}: {escape((r["reason"] or "")[:300], {chr(34): "&quot;"})}"/>')
+            elif r["status"] == "flaky":
+                xml.append('      <system-out>flaky: passed on the one allowed re-run (D-CH57-1)</system-out>')
+            xml.append('    </testcase>')
+        xml.append('  </testsuite>')
+    xml.append('</testsuites>')
+    return "\n".join(xml) + "\n"
+
+
+def summary(manifest, v, catalogue, selected, args):
+    rs = v["results"]
+    count = {k: 0 for k in STATUSES}
+    for s in selected:
+        count[rs[s["id"]]["status"]] += 1
+    lines = [f"# Harness run {manifest['run_id']}: **{v['verdict']}**", "",
+             f"Profile `{manifest['profile'] or '-'}` · commit `{manifest['commit'][:10]}` · config `{manifest['config_hash']}` · "
+             f"seed {manifest['seed']}" + (f" · repeat {manifest['repeat']}" if manifest["repeat"] > 1 else ""), "",
+             "| Selected | Passed | Failed | Flaky | Not run | Planned |", "|---|---|---|---|---|---|",
+             f"| {len(selected)} | {count['passed']} | {count['failed']} | {count['flaky']} | {count['not-run']} | {count['planned']} |", ""]
+    lines += ["## Suites", "", "| Suite | Passed | Failed | Flaky | Not run | Planned |", "|---|---|---|---|---|---|"]
+    suites = sorted({s["suite"] for s in selected})
+    for su in suites:
+        c = {k: 0 for k in STATUSES}
+        for s in selected:
+            if s["suite"] == su:
+                c[rs[s["id"]]["status"]] += 1
+        lines.append(f"| {su} | {c['passed']} | {c['failed']} | {c['flaky']} | {c['not-run']} | {c['planned']} |")
+    lines += ["", "## Oracle", ""]
+    if not v["oracle"]:
+        lines.append("No oracle run in this selection.")
+    for o in v["oracle"]:
+        lines.append(f"- `{o['group']}` ({o['stack']}): " + ("clean" if not o["breaks"] else f"**{len(o['breaks'])} breaks**"))
+        for b in o["breaks"][:20]:
+            lines.append(f"  - {b['text'][:300]}")
+    fails = [s for s in selected if rs[s["id"]]["status"] == "failed"]
+    extra = [sid for sid, r in rs.items() if r["status"] == "failed" and not r.get("selected")]
+    if fails or extra:
+        lines += ["", "## Failures", ""]
+        for s in fails:
+            r = rs[s["id"]]
+            lines.append(f"- **{s['id']}** ({r.get('group')} / {r.get('case')}): {', '.join(r.get('oracle_failed', [])) or 'driver'} — {r['reason'][:300]}")
+            lines.append(f"  - reproduce: `./harness/run.sh --scenario {s['id']} --seed {manifest['seed']}`")
+        for sid in extra:
+            lines.append(f"- {sid} (prerequisite group): {rs[sid]['reason'][:300]}")
+    flaky = [s["id"] for s in selected if rs[s["id"]]["status"] == "flaky"]
+    if flaky:
+        lines += ["", f"Flaky (passed on the one allowed re-run): {', '.join(flaky)}"]
+    lines += ["", "## Groups", "", "| Stack | Group | Exit | Seconds | Re-run |", "|---|---|---|---|---|"]
+    for g in v["groups"]:
+        lines.append(f"| {g['stack']} | {g['group']} | {g['rc']} | {g['seconds']} | {'yes' if g['rerun'] else ''} |")
+    return "\n".join(lines) + "\n"
+
+
+def baseline_diff(out_dir, manifest, v):
+    base = None
+    for d in sorted(out_dir.parent.iterdir(), reverse=True):
+        mf = d / "manifest.json"
+        if d == out_dir or not mf.exists():
+            continue
+        m = json.loads(mf.read_text())
+        if m.get("profile") == manifest["profile"] and m.get("verdict") == "PASS" and (d / "results.json").exists():
+            base = (d, m)
+            break
+    if not base:
+        return f"# Baseline diff\n\nNo earlier green run of profile `{manifest['profile']}` in {out_dir.parent}.\n"
+    d, m = base
+    old = json.loads((d / "results.json").read_text())
+    lines = [f"# Baseline diff against {m['run_id']} (last green `{manifest['profile']}` run)", "",
+             "| Scenario | Then | Now |", "|---|---|---|"]
+    changed = 0
+    for sid in sorted(set(old) | set(v["results"])):
+        a = old.get(sid, {}).get("status", "—")
+        b = v["results"].get(sid, {}).get("status", "—")
+        if a != b:
+            changed += 1
+            lines.append(f"| {sid} | {a} | {b} |")
+    if not changed:
+        lines.append("| (no status changes) | | |")
+    return "\n".join(lines) + "\n"
+
+
+# ------------------------------------------------------------------ CLI
+def parse(argv):
+    ap = argparse.ArgumentParser(prog="harness/run.sh", description=__doc__.split("\n")[0])
+    ap.add_argument("--profile", choices=["ci", "nightly", "drill"])
+    ap.add_argument("--suite", action="append", help="sunny, rainy-edge, rainy-partner, stress, chaos (repeat or comma list)")
+    ap.add_argument("--tag", action="append")
+    ap.add_argument("--scenario", action="append", help="scenario id or alias (repeat or comma list)")
+    ap.add_argument("--env", choices=["compose", "kind", "dr-compose", "testcontainers"])
+    ap.add_argument("--seed", type=int, default=4711)
+    ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--timeout", type=int, default=5400, help="seconds per group")
+    ap.add_argument("--no-prereqs", action="store_true", help="run only the selected groups (stack already prepared)")
+    ap.add_argument("--keep-stack", action="store_true", help="skip stack teardown")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--reports", default=str(REPO / "reports"))
+    ap.add_argument("--run-id")
+    ap.add_argument("--preset")
+    ap.add_argument("--set", action="append", dest="overrides")
+    ap.add_argument("--watch", action="store_true")
+    a = ap.parse_args(argv)
+    for k in ("suite", "tag", "scenario"):
+        v = getattr(a, k)
+        if v:
+            setattr(a, k, [x for item in v for x in item.split(",") if x])
+    if a.preset or a.overrides:
+        ap.error("--preset and --set arrive with presets (H4)")
+    if a.watch:
+        ap.error("--watch arrives with the console (H6)")
+    if a.repeat < 1:
+        ap.error("--repeat must be at least 1")
+    if not (a.profile or a.suite or a.tag or a.scenario):
+        ap.error("choose what to run: --profile, --suite, --tag or --scenario")
+    return a
+
+
+def main(argv=None):
+    args = parse(argv if argv is not None else sys.argv[1:])
+    catalogue = lint.load(REPO)
+    errs = lint.lint(REPO)[0]
+    if errs:
+        print("catalogue lint failed; fix it first (make harness-lint):", *errs[:10], sep="\n  ")
+        return 2
+    manifest, v, out_dir = run(args, catalogue, REPO)
+    if args.dry_run:
+        print(f"dry run {manifest['run_id']}: {len(manifest['selected'])} scenarios, config {manifest['config_hash']}, seed {manifest['seed']}")
+        for p in manifest["plan"]:
+            print(f"  stack {p['stack']} ({p['env']}):")
+            for g in p["groups"]:
+                print(f"    {g['group']:<16} {g['command'][:110]}")
+        print(f"manifest: {out_dir / 'manifest.json'}")
+        return 0
+    print((out_dir / "summary.md").read_text())
+    print(f"reports: {out_dir}")
+    return 0 if v["verdict"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

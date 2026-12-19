@@ -252,10 +252,13 @@ reason), the driver groups that run them, the change classes (D-CH57-1) and the 
 
 ```bash
 make harness-lint                                   # lint + coverage gate; writes reports/coverage-matrix.md
-python3 -m unittest discover -s harness/lint -p 'test_*.py' -v   # lint self-test
+./harness/run.sh --profile ci                       # run what a PR runs; reports in reports/<run-id>/
+./harness/run.sh --scenario RN-NGB-B --dry-run      # plan only: groups, commands, config hash
+python3 -m unittest discover -s harness/lint -p 'test_*.py' -v     # lint self-test
+python3 -m unittest discover -s harness/runner -p 'test_*.py' -v   # runner self-test
 ```
 
-The runner (`harness/run.sh`), trace capture, presets, class-based CI selection and the console follow in H2-H6.
+Trace capture, presets, class-based CI selection and the console follow in H3-H6.
 
 ## Release checklist
 

@@ -1,4 +1,4 @@
-.PHONY: test lint build up down smoke demo harness-lint
+.PHONY: test lint build up down smoke demo harness-lint harness
 test:            ## unit + integration tests (needs Docker for Testcontainers)
 	cd services/mxtl-ledger && mvn -B -ntp verify
 	integration/mi-extensions/scripts/install-mi-provided-jars.sh
@@ -22,3 +22,5 @@ demo:            ## demo console for non-technical demos (lab only; start the st
 	python3 tools/demo-console/server.py
 harness-lint:    ## harness catalogue lint + coverage gate (M38); writes reports/coverage-matrix.md
 	python3 harness/lint/lint.py --markdown reports/coverage-matrix.md
+harness:         ## run the harness (M38): make harness PROFILE=ci [SUITES=sunny,rainy-edge] [SEED=4711] [ARGS=--dry-run]
+	./harness/run.sh $(if $(PROFILE),--profile $(PROFILE)) $(if $(SUITES),--suite $(SUITES)) --seed $(or $(SEED),4711) $(ARGS)

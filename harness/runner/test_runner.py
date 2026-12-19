@@ -1,0 +1,232 @@
+"""Self-test for harness/runner/runner.py on a fake catalogue: selection, prerequisites, case attribution, oracle
+verdict, the D-CH57-1 flaky policy, --repeat, --dry-run and the reports."""
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+import yaml
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import runner  # noqa: E402
+
+
+def sc(id, group, case, oracle=("O1",), suite="rainy-partner", no_rerun=True, implemented=True, profiles=("ci",), refs=("CH-38",)):
+    d = {"id": id, "suite": suite, "title": f"Scenario {id} title", "tags": ["t"], "classes": ["ledger"], "env": "compose",
+         "implemented": implemented, "profiles": list(profiles), "then": {"oracle": list(oracle)}, "no_rerun": no_rerun,
+         "refs": {"handbook": list(refs)}, "timeout_s": 60}
+    if implemented:
+        d["driver"] = {"group": group, "case": case}
+    else:
+        d["gap"] = "not written yet, planned"
+    return d
+
+
+class RunnerTest(unittest.TestCase):
+    def make(self, scripts, scenarios, oracle_out="oracle: PASS\n", oracle_rc=0, setup_rc=0, extra_groups=None):
+        root = pathlib.Path(tempfile.mkdtemp())
+        (root / "tests/oracle").mkdir(parents=True)
+        (root / "tests/oracle/check_invariants.py").write_text('"""\n  O1 x\n  O9 y\n"""\n')
+        (root / "s").mkdir()
+        (root / "s/setup.sh").write_text(f"echo setup; exit {setup_rc}\n")
+        (root / "s/oracle.sh").write_text(f"cat <<'X'\n{oracle_out}X\nexit {oracle_rc}\n")
+        groups = {"g1": {"stack": "main", "order": 1, "command": "bash s/g1.sh"},
+                  "g2": {"stack": "main", "order": 2, "command": "bash s/g2.sh"},
+                  "ora": {"stack": "main", "order": 3, "kind": "oracle", "command": "bash s/oracle.sh"}}
+        groups.update(extra_groups or {})
+        for name, body in scripts.items():
+            (root / f"s/{name}.sh").write_text(body)
+        h = root / "harness"
+        (h / "schema").mkdir(parents=True)
+        for f in ("scenario.schema.json", "maps.schema.json"):
+            (h / "schema" / f).write_text((REPO / "harness/schema" / f).read_text())
+        (h / "groups.yaml").write_text(yaml.safe_dump({"config_files": ["s/*.sh"], "stacks": {
+            "main": {"env": "compose", "setup": "bash s/setup.sh", "teardown": "echo down"}}, "groups": groups}))
+        (h / "classes.yaml").write_text(yaml.safe_dump({"always": ["lint"], "classes": {"ledger": {"title": "L", "paths": ["x/**"]}}}))
+        (h / "coverage.yaml").write_text(yaml.safe_dump({"items": {"CH-38": {}}}))
+        for s in scenarios:
+            p = h / "scenarios" / s["suite"] / f"{s['id']}.yaml"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(yaml.safe_dump(s))
+        self.root = root
+        return root
+
+    def go(self, *argv):
+        args = runner.parse(list(argv) + ["--reports", str(self.root / "reports")])
+        cat = runner.lint.load(self.root)
+        return runner.run(args, cat, self.root)
+
+    def status(self, v, sid):
+        return v["results"][sid]["status"]
+
+    G_OK = "echo '== Case A'; echo '== Case B'; exit 0\n"
+
+    def test_all_pass(self):
+        self.make({"g1": self.G_OK, "g2": "echo '== W1'; exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("SN-W1", "g2", "W1", ("O9",), suite="sunny")])
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(v["verdict"], "PASS")
+        for f in ("manifest.json", "junit.xml", "oracle.json", "summary.md", "coverage-matrix.md", "baseline-diff.md", "results.json"):
+            self.assertTrue((out / f).exists(), f)
+        tree = ET.parse(out / "junit.xml")
+        self.assertEqual(len(tree.findall(".//testcase")), 3)
+        self.assertTrue(json.loads((out / "oracle.json").read_text())["clean"])
+        commands = [g["group"] for g in v["groups"]]
+        self.assertEqual(commands, ["(setup)", "g1", "g2", "(teardown)"])
+
+    def test_headers_attribution(self):
+        self.make({"g1": "echo '== Case A'; echo '== Case B'; echo 'CASE FAILED: B wrong'; exit 1\n", "g2": "exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("RN-C", "g1", "C")],
+                  extra_groups=None)
+        # C is never printed: the script stopped at B
+        (self.root / "s/g1.sh").write_text("echo '== Case A'; echo '== Case B'; echo 'CASE FAILED: B wrong'; exit 1\n# C\n")
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual((self.status(v, "RN-A"), self.status(v, "RN-B"), self.status(v, "RN-C")), ("passed", "failed", "not-run"))
+        self.assertIn("CASE FAILED: B wrong", v["results"]["RN-B"]["reason"])
+        self.assertEqual(v["verdict"], "FAIL")
+        fail = ET.parse(out / "junit.xml").find(".//failure")
+        self.assertTrue(fail.get("message").startswith("driver"))
+
+    def test_printed_range_fails_as_a_block(self):
+        self.assertEqual(runner.expand_ranges("== R1-R4: pull"), "== R1 R2 R3 R4: pull")
+        body = "echo '== R1-R4: MI pulls the file'; echo 'CASE FAILED: R3 break missing'; exit 1\necho R5\n"
+        self.make({"g1": body, "g2": "exit 0\n"},
+                  [sc("RN-R1", "g1", "R1"), sc("RN-R2", "g1", "R2"), sc("RN-R4", "g1", "R4"), sc("RN-R5", "g1", "R5")])
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual([self.status(v, x) for x in ("RN-R1", "RN-R2", "RN-R4", "RN-R5")], ["failed", "failed", "failed", "not-run"])
+
+    def test_oracle_break_fails_listed_scenarios_and_the_run(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"},
+                  [sc("RN-A", "g1", "A", ("O1",)), sc("RN-B", "g1", "B", ("O9",))],
+                  oracle_out="BREAK O1 2 SubmitTransfer calls at the mock for MXE1\noracle: FAIL (1 breaks)\n", oracle_rc=1)
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(self.status(v, "RN-A"), "failed")
+        self.assertEqual(v["results"]["RN-A"]["oracle_failed"], ["O1"])
+        self.assertEqual(self.status(v, "RN-B"), "passed")
+        self.assertEqual(v["verdict"], "FAIL")
+        o = json.loads((out / "oracle.json").read_text())
+        self.assertFalse(o["clean"])
+        self.assertIn("O1", o["breaks_by_check"])
+        self.assertIn("O1", ET.parse(out / "junit.xml").find(".//failure").get("message"))
+        self.assertIn("O1 2 SubmitTransfer", (out / "summary.md").read_text())
+
+    def test_break_on_unlisted_check_still_fails_the_run(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A", ("O9",))],
+                  oracle_out="BREAK O1 something\n", oracle_rc=1)
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(self.status(v, "RN-A"), "passed")
+        self.assertEqual(v["verdict"], "FAIL")
+
+    def test_oracle_crash_is_a_failure(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A")], oracle_out="Traceback: boom\n", oracle_rc=1)
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertEqual(v["oracle"][0]["breaks"][0]["check"], "ORACLE")
+
+    def test_flaky_only_when_rerun_allowed(self):
+        flip = "if [ -f /tmp/{m} ]; then echo '== Case A'; exit 0; else touch /tmp/{m}; echo '== Case A'; echo 'CASE FAILED'; exit 1; fi\n"
+        marker = f"flip-{id(self)}"
+        self.make({"g1": flip.format(m=marker), "g2": "exit 0\n"}, [sc("SN-A", "g1", "A", (), suite="sunny", no_rerun=False)])
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(self.status(v, "SN-A"), "flaky")
+        self.assertTrue(any(g["rerun"] for g in v["groups"]))
+        marker2 = marker + "b"
+        self.make({"g1": flip.format(m=marker2), "g2": "exit 0\n"}, [sc("RN-A", "g1", "A", no_rerun=True)])
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(self.status(v, "RN-A"), "failed")
+        self.assertFalse(any(g["rerun"] for g in v["groups"]))
+        for x in (marker, marker2):
+            pathlib.Path(f"/tmp/{x}").unlink(missing_ok=True)
+
+    def test_selftest_attribution(self):
+        groups = {"demo": {"stack": "main", "order": 0, "command": "bash s/demo.sh --selftest normal late", "report": "selftest",
+                           "cases": {"normal": "Send a normal payment", "late": "The bank answers too late"}}}
+        self.make({"g1": self.G_OK, "g2": "exit 0\n",
+                   "demo": "echo '== Send a normal payment: PASS'; echo '== The bank answers too late: FAIL'; exit 1\n"},
+                  [sc("SN-N", "demo", "normal", (), suite="sunny"), sc("RN-L", "demo", "late", ())], extra_groups=groups)
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual((self.status(v, "SN-N"), self.status(v, "RN-L")), ("passed", "failed"))
+
+    def test_prereqs_and_no_prereqs(self):
+        self.make({"g1": self.G_OK, "g2": "echo '== W1'; exit 0\n"}, [sc("RN-A", "g1", "A"), sc("SN-W1", "g2", "W1", suite="sunny")])
+        m, v, out = self.go("--scenario", "SN-W1", "--dry-run")
+        self.assertEqual([g["group"] for g in m["plan"][0]["groups"]], ["g1", "g2", "ora"])
+        m, v, out = self.go("--scenario", "SN-W1", "--dry-run", "--no-prereqs")
+        self.assertEqual([g["group"] for g in m["plan"][0]["groups"]], ["g2", "ora"])
+        self.assertIsNone(v)
+        self.assertFalse((out / "junit.xml").exists())
+
+    def test_alias_selection_and_unknown_id(self):
+        s = sc("RN-A", "g1", "A")
+        s["aliases"] = ["Case A"]
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [s])
+        m, v, out = self.go("--scenario", "Case A", "--dry-run")
+        self.assertEqual(m["selected"], ["RN-A"])
+        with self.assertRaises(SystemExit):
+            self.go("--scenario", "NOPE", "--dry-run")
+
+    def test_setup_failure(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A")], setup_rc=1)
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(self.status(v, "RN-A"), "not-run")
+        self.assertEqual(v["verdict"], "FAIL")
+
+    def test_repeat_keeps_a_failure(self):
+        marker = f"rep-{id(self)}"
+        body = f"if [ -f /tmp/{marker} ]; then echo '== Case A'; echo 'CASE FAILED'; exit 1; else touch /tmp/{marker}; echo '== Case A'; exit 0; fi\n"
+        self.make({"g1": body, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A")])
+        m, v, out = self.go("--profile", "ci", "--repeat", "2")
+        pathlib.Path(f"/tmp/{marker}").unlink(missing_ok=True)
+        self.assertEqual(self.status(v, "RN-A"), "failed")
+        self.assertEqual(sum(1 for g in v["groups"] if g["group"] == "g1"), 2)
+
+    def test_planned_scenario_is_skipped(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-P", None, None, implemented=False)],
+                  )
+        (self.root / "harness/coverage.yaml").write_text(yaml.safe_dump({"items": {"CH-38": {}}}))
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual(self.status(v, "RN-P"), "planned")
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertIsNotNone(ET.parse(out / "junit.xml").find(".//skipped"))
+
+    def test_baseline_diff(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B")])
+        self.go("--profile", "ci", "--run-id", "2026-01-01T000000")
+        (self.root / "s/g1.sh").write_text("echo '== Case A'; echo '== Case B'; echo 'CASE FAILED'; exit 1\n")
+        m, v, out = self.go("--profile", "ci", "--run-id", "2026-01-02T000000")
+        diff = (out / "baseline-diff.md").read_text()
+        self.assertIn("2026-01-01T000000", diff)
+        self.assertIn("| RN-B | passed | failed |", diff)
+
+    def test_cli_guards(self):
+        with self.assertRaises(SystemExit):
+            runner.parse([])
+        with self.assertRaises(SystemExit):
+            runner.parse(["--profile", "ci", "--preset", "P2"])
+
+    def test_config_hash_changes_with_config(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A")])
+        h1, files = runner.config_hash(self.root, ["s/*.sh"])
+        (self.root / "s/setup.sh").write_text("echo changed\n")
+        h2, _ = runner.config_hash(self.root, ["s/*.sh"])
+        self.assertNotEqual(h1, h2)
+        self.assertIn("s/setup.sh", files)
+
+    def test_repository_ci_plan_matches_the_e2e_order(self):
+        cat = runner.lint.load(REPO)
+        args = runner.parse(["--profile", "ci", "--dry-run", "--reports", tempfile.mkdtemp()])
+        m, v, out = runner.run(args, cat, REPO)
+        e2e = next(p for p in m["plan"] if p["stack"] == "e2e-main")
+        names = [g["group"] for g in e2e["groups"]]
+        self.assertEqual(names[0], "baseline")
+        self.assertLess(names.index("oracle-dc1"), names.index("dr-drill"))
+        self.assertEqual(names[-1], "oracle-dc2")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,12 +6,15 @@
     "groups": {
       "type": "object", "additionalProperties": false, "required": ["stacks", "groups"],
       "properties": {
+        "config_files": {"type": "array", "items": {"type": "string"}},
         "stacks": {"type": "object", "additionalProperties": {
-          "type": "object", "additionalProperties": false, "required": ["env", "setup"],
-          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "note": {"type": "string"}}}},
+          "type": "object", "additionalProperties": false, "required": ["env"],
+          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "teardown": {"type": "string"}, "note": {"type": "string"}}}},
         "groups": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["stack", "order", "command"],
-          "properties": {"stack": {"type": "string"}, "order": {"type": "integer", "minimum": 0}, "command": {"type": "string"}, "workdir": {"type": "string"}, "source": {"type": "string"}, "note": {"type": "string"}}}}
+          "properties": {"stack": {"type": "string"}, "order": {"type": "integer", "minimum": 0}, "command": {"type": "string"}, "workdir": {"type": "string"}, "source": {"type": "string"}, "note": {"type": "string"},
+                         "kind": {"type": "string", "enum": ["driver", "oracle"]}, "report": {"type": "string", "enum": ["headers", "selftest", "whole"]},
+                         "cases": {"type": "object", "additionalProperties": {"type": "string"}}}}}
       }
     },
     "classes": {
