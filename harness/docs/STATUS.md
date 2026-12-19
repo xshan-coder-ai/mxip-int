@@ -128,3 +128,26 @@
     captures them yet. Live pass counts appear as each driver group finishes (the drivers report cases at the end of
     a group).
   - Failure injection runs the scenarios that own a fault; it has no free-form "inject now" control by design.
+
+## First CI run and a local run against real components (2026-12-19)
+
+- **CI:** `main` fast-forwarded to the harness branch (5f1ee4b). The harness workflow's `catalogue` job passed on
+  GitHub (seam, core and target tests, console script, lint and coverage gate, oracle self-test, portable copy, plans).
+  `plan`, `run` and `drill` are skipped on a push by design: the run jobs first execute on a pull request or the
+  nightly schedule (00:43 UTC), so they are still unverified on GitHub. No PR existed, so there was no PR run to read.
+- **Local run with Docker: not possible here.** The Docker daemon started, but every image of the compose stack failed
+  to pull: Docker Hub answered 429 (anonymous pull limit on this network) and ghcr.io (the fault proxy image) is not
+  reachable from this workspace. `./harness/run.sh --watch --profile ci --stack e2e-main` therefore has not run against
+  the real stack; journal (Postgres), queue (RabbitMQ) and fault proxy events remain unconfirmed in the console.
+- **What did run against real components:** the runner on the MXIP target, tracing on, with MXIP's real NGB, CPR and
+  Orbit Pay mocks on their compose ports (8089, 8091, 8090) and the driver groups replaced by a stand-in that sends
+  real requests to them (85 scenarios, 255 payments). Trace lint PASS; 306 NGB calls (SubmitTransfer and Inquiry),
+  36 CPR calls, 255 signed webhooks and the NGB in-flight samples were captured with no bodies; journal, queues and
+  faults reported their read errors. The console followed the run live and switched to the final report at the end.
+- **Fixed from that run:**
+  - Mock calls reached the console only at oracle checkpoints, so the live topology stayed dark during a group.
+    Checkpoint sources can now set `live: true` and are also polled (every 5 s, de-duplicated by key); MXIP's
+    `ngb-calls`, `cpr-calls` and `webhooks` do. The journal stays checkpoint-only (a full journal read per poll).
+  - A source that could not be read looked like "nothing happened" (for example "No fault events captured" when the
+    fault proxy was down). The Overview now has a Trace sources table (read mode, events, error), and the faults panel
+    says when the fault source could not be read. A source error still never fails the run (H-003).

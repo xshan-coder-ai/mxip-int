@@ -375,14 +375,45 @@ function viewMain() {
     <div class="card"><div class="card-h"><h2>Event stream</h2><span class="dim mono" style="font-size:12px">${S.live ? "live.jsonl" : "trace.jsonl"} · samples hidden</span></div>
       <div class="stream">${recent.map((e) => eventLine(e, d.t0)).join("") || '<div class="empty" style="display:block">No events yet</div>'}</div></div>
     <div class="card"><div class="card-h"><h2>Faults in this run</h2><a class="r" href="#/chaos?run=${encodeURIComponent(S.run)}">Failure injection</a></div>${faultList(d)}</div>
-  </div>${recentRuns()}`;
+  </div>${sourcesCard()}${recentRuns()}`;
 }
 
 function kpi(k, v, small, note, color) {
   return `<div class="card kpi"><div class="k">${esc(k)}</div><div class="v" ${color ? `style="color:${color}"` : ""}>${esc(v)}<small>${esc(small || "")}</small></div><div class="n">${esc(note || "")}</div></div>`;
 }
 
+function sourceStatus() {
+  /* Per trace source: events so far and the last read error. Finished runs: the manifest's trace stats; live runs:
+     events counted by source and source_error events. A source that cannot be read never fails the run, so the
+     console says so instead of showing an empty panel as "nothing happened". */
+  const stats = S.runDoc?.manifest?.trace?.sources || {};
+  const counts = {}, errors = {};
+  for (const e of S.events) {
+    counts[e.source] = (counts[e.source] || 0) + 1;
+    if (e.event === "source_error" && e.detail?.source) errors[e.detail.source] = e.detail.error;
+  }
+  return (S.meta.sources || []).map((src) => {
+    const st = stats[src.name];
+    const n = st ? st.events : counts[src.name] || 0;
+    const err = st ? (st.errors || [])[0] : errors[src.name];
+    return {...src, events: n, error: n ? null : err || null};
+  });
+}
+
+function sourcesCard() {
+  const rows = sourceStatus();
+  if (!rows.length) return "";
+  const bad = rows.filter((r) => r.error && !r.optional).length;
+  return `<div class="card flush"><div class="card-h"><h2>Trace sources</h2>${bad ? badge(`${bad} not readable`, "b-warn") : badge("all read", "b-ok")}
+    <span class="r dim" style="font-size:12px">${S.live ? "checkpoint sources fill in at each oracle checkpoint; live ones every few seconds" : "what this run's trace could read"}</span></div>
+    <table class="t"><thead><tr><th>Source</th><th>Read</th><th>Events</th><th>Status</th></tr></thead><tbody>${rows.map((r) =>
+      `<tr><td class="mono">${esc(r.name)}</td><td class="dim">${esc(r.when)}${r.live ? " + live" : ""}${r.optional ? " · optional" : ""}</td><td>${fmt(r.events)}</td>
+       <td>${r.events ? badge("ok", "b-ok") : r.error ? `${badge(r.optional ? "absent" : "not readable", r.optional ? "b-dim" : "b-warn")} <span class="dim" style="font-size:12px">${esc(String(r.error).slice(0, 120))}</span>` : badge(S.live ? "waiting" : "no events", "b-dim")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
 function faultList(d) {
+  const fsrc = sourceStatus().find((r) => r.kind === "fault");
+  if (!d.faults.length && fsrc?.error) return `<div class="empty">The fault source could not be read, so faults in this run are unknown: <span class="mono">${esc(String(fsrc.error).slice(0, 120))}</span></div>`;
   if (!d.faults.length) return '<div class="empty">No fault events captured (fault proxy changes, mock modes)</div>';
   return `<table class="t"><thead><tr><th>t+</th><th>Where</th><th>Change</th><th>Scenario</th></tr></thead><tbody>${d.faults.slice(-12).map((f) =>
     `<tr><td class="mono">${((ms(f) - d.t0) / 1000).toFixed(1)}</td><td>${esc(f.to || f.component)}</td><td>${esc(f.event)}${f.detail?.toxics ? ` <span class="dim">${esc(JSON.stringify(f.detail.toxics).slice(0, 80))}</span>` : ""}</td><td class="mono">${esc(f.scenario || "—")}</td></tr>`).join("")}</tbody></table>`;

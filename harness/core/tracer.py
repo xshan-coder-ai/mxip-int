@@ -230,7 +230,15 @@ class Collector:
         self.live = open(path, "w", buffering=1)
 
     def sources(self, when):
-        return [s for s in self.cfg.get("sources", []) if s.get("when", "checkpoint") == when]
+        """Sources read at checkpoints, or polled while groups run. A checkpoint source with `live: true` is also
+        polled (records de-duplicated by key), so its events reach the live file during a group, not only at the
+        next checkpoint."""
+        out = []
+        for s in self.cfg.get("sources", []):
+            w = s.get("when", "checkpoint")
+            if w == when or (when == "poll" and w == "checkpoint" and s.get("live")):
+                out.append(s)
+        return out
 
     def add(self, ev):
         with self.lock:
@@ -312,7 +320,7 @@ class Collector:
             self._poll_threads.append(th)
 
     def _poll(self, source, ctx, stop):
-        interval = max(0.2, float(source.get("interval_s", 2)))
+        interval = max(0.2, float(source.get("interval_s", 5 if source.get("when", "checkpoint") == "checkpoint" else 2)))
         while not stop.is_set():
             self.read(source, ctx, diff=bool(source.get("diff")))
             stop.wait(interval)

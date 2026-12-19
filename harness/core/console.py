@@ -148,6 +148,10 @@ class Console:
                 "components": con.get("components", {}), "metrics": con.get("metrics", []),
                 "fault_levels": con.get("fault_levels", {}), "parameters": cfg.get("parameters", {}),
                 "limits": cfg.get("limits", {}), "profiles": ["ci", "nightly", "drill"],
+                "sources": [{"name": x["name"], "when": x.get("when", "checkpoint"), "live": bool(x.get("live")),
+                             "optional": bool(x.get("optional")), "type": x.get("type"),
+                             "kind": x.get("kind") or ((x.get("map") or {}).get("kind") or {}).get("const")}
+                            for x in (cfg.get("trace") or {}).get("sources", [])],
                 "profile_runners": {k: v.get("runner") for k, v in (cfg.get("profiles") or {}).items() if v.get("runner")},
                 "runner": os.environ.get("HARNESS_RUNNER"), "reports": str(self.reports),
                 "active": self.proc_run if self.proc and self.proc.poll() is None else None}

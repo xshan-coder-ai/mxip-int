@@ -212,6 +212,18 @@ class LiveFileTest(unittest.TestCase):
         self.assertFalse((base / "live.jsonl").exists())
         self.assertEqual(tracer.lint_trace(base / "trace.jsonl"), [])
 
+    def test_live_checkpoint_sources_are_polled_too(self):
+        cfg = {"sources": [{"name": "calls", "type": "command", "command": "echo '[{\"id\": 1}, {\"id\": 2}]'", "key": "id",
+                            "live": True, "map": {"component": {"const": "c"}, "kind": {"const": "call"}, "event": {"const": "e"}}},
+                           {"name": "late", "type": "command", "command": "echo '[]'", "map": {}}]}
+        col = tracer.Collector(cfg, pathlib.Path("."), [], "r")
+        self.assertEqual([s["name"] for s in col.sources("poll")], ["calls"])
+        self.assertEqual([s["name"] for s in col.sources("checkpoint")], ["calls", "late"])
+        ctx = {"run": "r", "iteration": 0, "stack": "s"}
+        col.read(cfg["sources"][0], ctx)            # as the poller would
+        col.checkpoint(ctx)                          # then the checkpoint: no duplicates
+        self.assertEqual(len([e for e in col.events if e["source"] == "calls"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

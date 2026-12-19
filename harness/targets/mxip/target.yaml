@@ -59,6 +59,7 @@ trace:                                  # sources the harness reads for trace.js
         state: {field: to_state}
         detail: [from_state, claim_version]
     - name: ngb-calls                   # every call the bank mock received (bodies never copied)
+      live: true                        # also polled every 5 s while groups run (console live view)
       type: http
       url: http://localhost:8089/__admin/requests
       select: requests
@@ -73,6 +74,7 @@ trace:                                  # sources the harness reads for trace.js
         event: {field: request.body, rules: [{regex: SubmitTransferRequest, value: SubmitTransfer}], default: Inquiry}
         detail: [response.status]
     - name: cpr-calls
+      live: true                        # also polled every 5 s while groups run (console live view)
       type: http
       url: http://localhost:8091/__admin/calls
       select: calls
@@ -85,6 +87,7 @@ trace:                                  # sources the harness reads for trace.js
         event: {field: op}
         detail: [status, signature_valid, permit_id, business_ref, lab_direct]
     - name: webhooks                    # deliveries the partner receiver saw
+      live: true                        # also polled every 5 s while groups run (console live view)
       type: http
       url: http://localhost:8090/__admin/webhooks
       select: attempts
