@@ -1,11 +1,15 @@
 # Change classes (D-CH57-1, TBL-CH57-06 adapted to this repository). The class of a change is computed from the paths
 # it touches (M5), never chosen by its author; a change touching several classes takes every matching class.
-# Globs use fnmatch with ** for any depth. `always` lists what every class runs regardless (lint, oracle self-test).
+# Globs: ** any depth, * within one path segment (harness/core/classes.py); a path no class matches is `unclassified`
+# and runs every ci scenario. `always` lists what every class runs regardless (lint, oracle self-test).
 always: [lint, oracle-self-test]
+# How each `always` item runs (lint is the harness's own catalogue lint). Run by `classes.py --run-always`.
+commands:
+  oracle-self-test: "python3 -m unittest discover -s tests/oracle"     # T57-01: the oracle catches each violation
 classes:
   mi-flow:
     title: MI flow (mediation, endpoints, inbound, tasks)
-    paths: ["integration/mi/**", "integration/mi-extensions/**"]
+    paths: ["integration/mi/**", "integration/mi-extensions/**", "tests/arch/**"]
   api-contract:
     title: API or contract
     paths: ["apim/**", ".spectral.yaml"]
@@ -35,7 +39,7 @@ classes:
     paths: ["harness/**", "mocks/**", "tests/oracle/**", "scripts/e2e/**", "tests/k6/**", "tools/demo-console/**"]
   pipeline:
     title: CI and deploy pipeline
-    paths: [".github/**", "scripts/ci/**", "scripts/dev-deploy.sh", "tests/ci/**", "Makefile"]
+    paths: [".github/**", "scripts/ci/**", "scripts/dev-deploy.sh", "tests/ci/**", "Makefile", ".gitignore"]
   docs:
     title: Documentation only (lint only)
     paths: ["docs/**", "*.md"]

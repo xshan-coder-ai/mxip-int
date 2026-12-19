@@ -236,6 +236,8 @@ def lint(target: Target):
     errs += core_seam(target)
     import presets  # noqa: E402  (imports this module; loaded here to avoid a cycle)
     errs += [f"targets/{target.name}/{e}" for e in presets.lint_presets(target)]
+    import classes as change_classes   # lazy: classes imports lint
+    errs += [f"targets/{target.name}/{e}" for e in change_classes.lint_classes(c.get("classes") or {})]
     cov = {"items": items, "implemented": implemented_by_item, "planned": planned_by_item}
     return errs, c, cov
 

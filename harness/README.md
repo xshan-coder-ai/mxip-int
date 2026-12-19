@@ -85,6 +85,35 @@ python3 harness/core/presets.py save "P2 · NGB 300 ms" --base P2 --set med=300 
   of a preset saved on another configuration is **VOID** (exit 3), never PASS (D-CH52-1).
 - `trace_sample_param` lets a parameter (MXIP: `trace`) set the trace's payment sampling.
 
+## CI by change class (`.github/workflows/harness.yml`)
+
+| Trigger | Jobs |
+|---|---|
+| Pull request | `catalogue` (seam, self-tests, lint and coverage gate, the `always` items, the PR's change class, plans), then one `run` job per stack for the ci scenarios of the change classes (D-CH57-1, TBL-CH57-06) |
+| Push to `main` | `catalogue` |
+| Nightly (05:43 PKT) | `catalogue`, then the full sunny and rainy suites (every profile, one job per stack) and one job each for P1, P2 and P5 |
+| Manual: `mode=nightly` / `drill` / `plan` | the nightly set; the chaos drill on `[self-hosted, mx-dev]` only; `catalogue` only |
+
+```bash
+python3 harness/core/classes.py --base origin/main           # classes of a diff and the scenarios they select
+python3 harness/core/classes.py --files docs/a.md            # docs only: nothing beyond the catalogue job
+python3 harness/core/classes.py --run-always                 # the always items with commands (MXIP: oracle self-test)
+./harness/run.sh --changed-from origin/main --stack e2e-main # what one PR job runs
+python3 harness/core/ci_plan.py nightly --suite sunny,rainy-edge,rainy-partner --preset P1 --preset P2 --preset P5
+```
+
+- **Class from paths only:** `classes.yaml` globs (`**` any depth, `*` one segment); a change takes every class it
+  touches, and the author cannot lower it. A path no class matches is `unclassified` and runs every ci scenario.
+- **Always:** the catalogue lint and the `always` items run on every PR whatever the class (MXIP: `lint` and
+  `oracle-self-test`, T57-01). A class that selects no scenario (docs, harness, pipeline) stops there.
+- **Jobs:** `ci_plan.py` turns the selection into a job matrix (one job per stack, with its timeout from the scenario
+  timeouts and, for presets, the run length from `duration_params`). Each job uploads `harness-report-<id>` (JUnit,
+  summary, oracle, trace, logs) and writes the summary as its job summary.
+- **Drill guard (H-001 option (a)):** the drill profile is pinned in `target.yaml` (`profiles.drill.runner: mx-dev`,
+  `exclude_profiles: [ci]`): `run.sh --profile drill` refuses to run unless `HARNESS_RUNNER=mx-dev`, which only the
+  drill job sets after checking it is on a self-hosted runner from a manual dispatch. The DR drill and MXTL restart,
+  also in the ci profile, stay in PR CI.
+
 ## Trace (`trace.jsonl`)
 
 One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `iteration`, `stack`, `source`,
@@ -116,6 +145,8 @@ One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `i
 | `core/runner.py` | Runner, verdict, reports |
 | `core/tracer.py` | Trace collector, redaction, sampling, size bound, trace lint |
 | `core/presets.py` | Preset engine: resolution, checks, env, save, built-in lock |
+| `core/classes.py` | Change classes from paths, scenario selection, always items |
+| `core/ci_plan.py` | CI job matrix (PR by class, nightly suites and presets) |
 | `core/seam_check.py` | SUT-independence check |
 | `core/schema/` | JSON Schemas: scenario, trace event; target (incl. trace sources), groups, classes, coverage |
 | `core/tests/` | Core self-tests on fake targets and SUTs (no SUT names) |

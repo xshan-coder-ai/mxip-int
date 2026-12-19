@@ -81,3 +81,27 @@
 - No Docker in the build workspace: the runner has not executed MXIP's real stack yet. MXIP's own `ci.yml` keeps
   running its e2e scripts directly; the harness workflow runs the lint, self-tests and the planned CI run. H5 adds
   harness-driven execution in the harness workflow (never in MXIP's).
+
+## H5 CI by change class (2026-12-19)
+
+- `core/classes.py` (generic): class of a change from its paths (`classes.yaml` globs), every matching class, unknown
+  paths `unclassified` (every ci scenario); scenario and stack selection; `always` items with commands; lint that every
+  `always` item has a command or is the lint. All 288 tracked MXIP files fall in a class (`.gitignore` and
+  `tests/arch/` were added).
+- Runner: `--changed-from REF` / `--files` (profile ci by default), `--stack`, an empty selection (docs-only change,
+  nothing on a stack, only planned scenarios) is a PASS with reports saying why; profile runner guard and
+  `exclude_profiles` from `target.yaml`.
+- `core/ci_plan.py`: job matrix for PR (classes of the diff) and nightly (suites plus presets), timeouts per stack.
+- `.github/workflows/harness.yml` only: `catalogue`, `plan`, `run` (matrix per stack: MXIP build steps as in
+  `ci.yml`, harness run, job summary, `harness-report-<id>` artifact, compose logs on failure), `drill` on
+  `[self-hosted, mx-dev]` with a runner guard. actionlint clean apart from the custom `mx-dev` label.
+- Tests: 11 class and planner self-tests (globs, classify, decide incl. unclassified, docs-only empty pass, class
+  selection run, stack filter, drill guard and exclusion, always items, nightly and PR plans on a real git diff).
+- **Limits:**
+  - Not run in GitHub yet: needs the PR or the push. The run jobs repeat MXIP's own `ci.yml` builds; a PR touching the
+    payment path runs the e2e stack twice (MXIP's job and the harness's) until MXIP's e2e job is retired.
+  - Classes `harness` and `pipeline` select no scenario: TBL-CH57-06 asks only for the drift suite (T57-02, not built)
+    and the oracle self-test for mocks and harness, and has no pipeline row. A mock change therefore runs no e2e
+    scenario in the harness job (MXIP's own `ci.yml` still runs them all).
+  - Drill: every drill-only scenario is planned, so the drill job passes with nothing run until one is built; mx-dev's
+    tools (Docker, Java) are not set up by the job.

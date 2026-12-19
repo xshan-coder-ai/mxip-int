@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE.parent))
 import lint  # noqa: E402  (target, catalogue loading, case labels, coverage matrix)
 import tracer as tracing  # noqa: E402
 import presets  # noqa: E402
+import classes as change_classes  # noqa: E402
 
 BREAK_RE = re.compile(r"^BREAK (O\d+)\b(.*)$")
 STATUSES = ("passed", "failed", "flaky", "not-run", "planned")
@@ -63,6 +64,48 @@ def select(catalogue, profile=None, suites=None, tags=None, ids=None, env=None, 
             continue
         out.append(s)
     return sorted(out, key=lambda s: s["id"])
+
+
+def runner_guard(target_cfg, profile):
+    """Refusal message when the target pins this profile to a runner and HARNESS_RUNNER is not that runner."""
+    want = ((target_cfg.get("profiles") or {}).get(profile) or {}).get("runner")
+    if want and os.environ.get("HARNESS_RUNNER") != want:
+        return (f"profile {profile!r} runs only on the {want!r} runner (HARNESS_RUNNER={os.environ.get('HARNESS_RUNNER') or 'unset'}); "
+                "refusing to run it here")
+    return None
+
+
+def change_summary(change):
+    if change is None:
+        return None
+    return {k: change[k] for k in ("paths", "classes", "unclassified", "always", "count")}
+
+
+def empty_run(args, target, catalogue, run_id, out_dir, now, change, planned=()):
+    """A selection that is legitimately empty (docs-only change, stack with nothing to run): PASS with reports."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    why = []
+    if change is not None:
+        why.append(f"change classes {', '.join(change['classes']) or 'none'}: no {args.profile or 'ci'} scenarios "
+                   f"(always runs: {', '.join(change['always'])}, done by the catalogue job)")
+    if args.stack:
+        why.append(f"nothing selected on stack {args.stack}")
+    if planned:
+        why.append(f"{len(planned)} selected scenarios are planned, not implemented: "
+                   + ", ".join(f"{s['id']} ({s.get('gap', 'gap')})" for s in planned))
+    elif not why:
+        why.append(f"no implemented {args.profile} scenarios to run here")
+    manifest = {"run_id": run_id, "target": target.name, "started": now.isoformat(), "profile": args.profile,
+                "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env,
+                            "stack": args.stack}, "change": change_summary(change), "selected": [s["id"] for s in planned], "plan": [],
+                "verdict": "PASS", "empty": "; ".join(why)}
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    if not args.dry_run:
+        (out_dir / "summary.md").write_text(f"# {target.name} harness run {run_id}: PASS (nothing to run)\n\n"
+                                           + "".join(f"- {w}\n" for w in why))
+        (out_dir / "junit.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="{target.name}-harness" '
+                                           'tests="0" failures="0" skipped="0"/>\n')
+    return manifest, {"verdict": "PASS"}, out_dir
 
 
 def plan(catalogue, selected, prereqs=True):
@@ -224,8 +267,26 @@ def run(args, target, executor=default_exec, now=None):
             if (args.preset or args.overrides) else None
     except presets.PresetError as e:
         raise SystemExit(f"preset error: {e}")
+    guard = runner_guard(catalogue["target"], args.profile)
+    if guard and not args.dry_run:
+        raise SystemExit(guard)
     selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env,
                       resolved["base"] if resolved else None)
+    exclude = ((catalogue["target"].get("profiles") or {}).get(args.profile) or {}).get("exclude_profiles", [])
+    if exclude and not args.scenario:   # e.g. drill minus what the PR CI already runs (option (a))
+        selected = [s for s in selected if not set(s["profiles"]) & set(exclude)]
+    change = None
+    if args.changed_from is not None or args.files is not None:
+        paths = args.files if args.files is not None else change_classes.changed_files(root, args.changed_from)
+        change = change_classes.decide(target, paths, args.profile or "ci")
+        keep = set(change["scenarios"])
+        selected = [s for s in selected if s["id"] in keep]
+    if args.stack:
+        if args.stack not in stacks:
+            raise SystemExit(f"unknown stack {args.stack!r}; stacks: {', '.join(stacks)}")
+        selected = [s for s in selected if s["implemented"] and groups[s["driver"]["group"]]["stack"] == args.stack]
+    if not any(s["implemented"] for s in selected) and (change is not None or args.stack or exclude):
+        return empty_run(args, target, catalogue, run_id, out_dir, now, change, [s for s in selected])
     if not selected:
         raise SystemExit("nothing selected: check --profile, --suite, --tag, --scenario or --preset")
     if args.scenario:
@@ -238,7 +299,8 @@ def run(args, target, executor=default_exec, now=None):
     manifest = {
         "run_id": run_id, "target": target.name, "sut": str(root), "started": now.isoformat(), "commit": git_commit(root),
         "profile": args.profile,
-        "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env},
+        "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env, "stack": args.stack},
+        "change": change_summary(change),
         "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs,
         "config_hash": chash, "config_files": cfiles,
         "selected": [s["id"] for s in selected],
@@ -580,6 +642,9 @@ def parse(argv):
     ap.add_argument("--no-trace", action="store_true", help="write no trace sources (runner events only)")
     ap.add_argument("--preset", help="built-in (P1-P6) or saved preset; alone, it selects the scenarios that declare it")
     ap.add_argument("--set", action="append", dest="overrides", metavar="KEY=VALUE", help="override one parameter (repeat)")
+    ap.add_argument("--changed-from", metavar="REF", help="select by the change classes of git diff REF...HEAD (D-CH57-1)")
+    ap.add_argument("--files", nargs="*", help="select by the change classes of these paths (instead of --changed-from)")
+    ap.add_argument("--stack", help="run only the selected scenarios on this stack (one CI job per stack)")
     ap.add_argument("--watch", action="store_true")
     a = ap.parse_args(argv)
     for k in ("suite", "tag", "scenario"):
@@ -590,6 +655,8 @@ def parse(argv):
         ap.error("--watch arrives with the console (H6)")
     if a.repeat < 1:
         ap.error("--repeat must be at least 1")
+    if (a.changed_from is not None or a.files is not None) and not a.profile:
+        a.profile = "ci"
     if not (a.profile or a.suite or a.tag or a.scenario or a.preset):
         ap.error("choose what to run: --profile, --suite, --tag, --scenario or --preset")
     return a
@@ -604,6 +671,12 @@ def main(argv=None):
         return 2
     manifest, v, out_dir = run(args, target)
     if args.dry_run:
+        if manifest.get("change"):
+            ch = manifest["change"]
+            print(f"change: {ch['paths']} paths -> classes {', '.join(ch['classes']) or 'none'}")
+        if manifest.get("empty") is not None:
+            print(f"dry run {manifest['run_id']}: nothing to run ({manifest['empty']})")
+            return 0
         print(f"dry run {manifest['run_id']} (target {target.name}, SUT {target.sut}): {len(manifest['selected'])} scenarios, config {manifest['config_hash']}, seed {manifest['seed']}")
         if manifest.get("preset"):
             print(presets.table(presets.resolve(target, args.preset, presets.parse_sets(args.overrides))))

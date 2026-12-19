@@ -42,3 +42,15 @@
   reproducible from its manifest alone.
 - **Costs:** a parameter has effect only where a SUT driver reads its variable; the rest is recorded but inert until
   the SUT's drivers read it (listed in STATUS).
+
+### H-005 CI selects by change class computed from the diff; unknown paths run everything — Final (2026-12-19)
+- **Problem:** PR CI should run what a change can break (D-CH57-1, TBL-CH57-06) without the author choosing, and the
+  chaos drill must never run on a GitHub-hosted runner (H-001 option (a)).
+- **Choice:** the class comes from the changed paths through `classes.yaml`; every matching class counts; a path no
+  class matches is `unclassified` and selects every ci scenario. The job matrix (one job per stack) is computed from
+  the catalogue. The drill profile is pinned to the `mx-dev` runner in `target.yaml` and refused elsewhere by the
+  runner itself, behind the workflow's own runner check.
+- **Why not a fixed workflow per suite or labels chosen by the author:** a hand-kept job list drifts from the catalogue,
+  and an author could lower the class.
+- **Costs:** the class map must keep up with new top-level paths (an unknown path costs a full ci run, not a missed
+  test); the harness's run jobs duplicate MXIP's builds while both CIs run.

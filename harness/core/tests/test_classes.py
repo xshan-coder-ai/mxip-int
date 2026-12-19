@@ -1,0 +1,159 @@
+"""Self-test for change-class selection (classes.py), the runner's --files/--changed-from, --stack and profile runner
+guard, and the CI job planner (ci_plan.py), on a fake target and SUT."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+
+import yaml
+
+CORE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CORE))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ci_plan  # noqa: E402
+import classes  # noqa: E402
+import runner  # noqa: E402
+import test_runner  # noqa: E402  (module import: its TestCase is not collected twice)
+
+sc = test_runner.sc
+
+CLASSES = {"always": ["lint", "self-test"], "commands": {"self-test": "bash s/self.sh"},
+           "classes": {"ledger": {"title": "Ledger", "paths": ["svc/ledger/**"]},
+                       "flow": {"title": "Flow", "paths": ["flow/**", "**/Dockerfile*"]},
+                       "docs": {"title": "Docs", "paths": ["docs/**", "*.md"]}}}
+
+
+class GlobTest(unittest.TestCase):
+    def test_glob(self):
+        m = lambda p, x: bool(classes.glob_re(p).match(x))   # noqa: E731
+        self.assertTrue(m("svc/ledger/**", "svc/ledger/src/A.java"))
+        self.assertFalse(m("svc/ledger/**", "svc/ledgerx/A.java"))
+        self.assertTrue(m("**/Dockerfile*", "Dockerfile"))
+        self.assertTrue(m("**/Dockerfile*", "svc/ledger/Dockerfile.migrations"))
+        self.assertTrue(m("*.md", "README.md"))
+        self.assertFalse(m("*.md", "docs/README.md"))
+
+    def test_classify(self):
+        hits, un = classes.classify(CLASSES, ["docs/a.md", "README.md", "svc/ledger/Dockerfile", "new/thing.txt"])
+        self.assertEqual(sorted(hits), ["docs", "flow", "ledger"])
+        self.assertEqual(un, ["new/thing.txt"])
+
+    def test_lint_classes(self):
+        self.assertEqual(classes.lint_classes(CLASSES), [])
+        errs = classes.lint_classes({"always": ["lint", "drift"], "commands": {"x": "true"}, "classes": {}})
+        self.assertEqual(len(errs), 2)
+
+
+class SelectionTest(unittest.TestCase):
+    make = test_runner.RunnerTest.make
+    go = test_runner.RunnerTest.go
+
+    def setUp(self):
+        G = "echo '== Case A'; echo '== Case B'; exit 0\n"
+        flow = sc("RN-B", "g1", "B")
+        flow["classes"] = ["flow"]
+        drill_only = sc("CX-Z", "g3", "Z", profiles=("drill",), suite="chaos")
+        both = sc("CX-Y", "g1", "A", profiles=("ci", "drill"), suite="chaos")
+        both["classes"] = ["flow"]
+        self.make({"g1": G, "g2": "exit 0\n", "g3": "echo '== Z'; exit 0\n", "self": "exit 0\n"},
+                  [sc("RN-A", "g1", "A"), flow, drill_only, both],
+                  extra_groups={"g3": {"stack": "other", "order": 1, "command": "bash s/g3.sh"}})
+        h = self.target.dir
+        g = yaml.safe_load((h / "groups.yaml").read_text())
+        g["stacks"]["other"] = {"env": "compose", "setup": "echo up", "teardown": "echo down"}
+        (h / "groups.yaml").write_text(yaml.safe_dump(g))
+        (h / "classes.yaml").write_text(yaml.safe_dump(CLASSES))
+        t = yaml.safe_load((h / "target.yaml").read_text())
+        t["profiles"] = {"drill": {"runner": "lab-runner", "exclude_profiles": ["ci"]}}
+        (h / "target.yaml").write_text(yaml.safe_dump(t))
+        self.target = runner.lint.Target(h)
+        self.assertEqual(runner.lint.lint(self.target)[0], [])
+        os.environ.pop("HARNESS_RUNNER", None)
+
+    def tearDown(self):
+        os.environ.pop("HARNESS_RUNNER", None)
+
+    def test_decide(self):
+        d = classes.decide(self.target, ["svc/ledger/A.java"])
+        self.assertEqual(d["classes"], ["ledger"])
+        self.assertEqual(d["scenarios"], ["RN-A"])
+        self.assertEqual(classes.decide(self.target, ["flow/x.xml"])["scenarios"], ["CX-Y", "RN-B"])
+        self.assertEqual(classes.decide(self.target, ["flow/x.xml"], skip_suites=["chaos"])["scenarios"], ["RN-B"])
+        self.assertEqual(classes.decide(self.target, ["docs/a.md"])["count"], 0)
+        un = classes.decide(self.target, ["new/file"])          # unknown kind of change: every ci scenario
+        self.assertEqual(un["classes"], ["unclassified"])
+        self.assertEqual(un["scenarios"], ["CX-Y", "RN-A", "RN-B"])
+        self.assertEqual(un["stacks"], ["main"])
+
+    def test_docs_only_is_an_empty_pass(self):
+        m, v, out = self.go("--files", "docs/a.md")
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertEqual(m["selected"], [])
+        self.assertEqual(m["change"]["classes"], ["docs"])
+        self.assertIn("nothing to run", (out / "summary.md").read_text())
+        self.assertEqual(ET.parse(out / "junit.xml").getroot().get("tests"), "0")
+
+    def test_class_selection_runs(self):
+        m, v, out = self.go("--files", "svc/ledger/A.java")
+        self.assertEqual(m["profile"], "ci")
+        self.assertEqual(m["selected"], ["RN-A"])
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertEqual(v["results"]["RN-A"]["status"], "passed")
+
+    def test_stack_filter(self):
+        m, v, out = self.go("--profile", "ci", "--stack", "main")
+        self.assertEqual(sorted(m["selected"]), ["CX-Y", "RN-A", "RN-B"])
+        m, v, out = self.go("--profile", "ci", "--stack", "other")        # nothing ci on that stack
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertIn("other", m["empty"])
+        with self.assertRaises(SystemExit):
+            self.go("--profile", "ci", "--stack", "nope")
+
+    def test_drill_guard_and_exclusion(self):
+        with self.assertRaises(SystemExit) as e:
+            self.go("--profile", "drill", "--run-id", "d1")
+        self.assertIn("lab-runner", str(e.exception))
+        m, _, _ = self.go("--profile", "drill", "--dry-run", "--run-id", "d2")   # planning is allowed anywhere
+        self.assertEqual(m["selected"], ["CX-Z"])                               # CX-Y also in ci: left to PR CI
+        os.environ["HARNESS_RUNNER"] = "lab-runner"
+        m, v, out = self.go("--profile", "drill", "--run-id", "d3")
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertEqual(v["results"]["CX-Z"]["status"], "passed")
+        self.assertNotIn("CX-Y", m["selected"])
+
+    def test_run_always(self):
+        self.assertEqual(classes.run_always(self.target, CLASSES), [])
+        (self.root / "s/self.sh").write_text("exit 3\n")
+        self.assertEqual(classes.run_always(self.target, CLASSES), ["self-test"])
+
+    def test_ci_plan_nightly(self):
+        inc, notes = ci_plan.plan_nightly(self.target, ["rainy-partner", "chaos"], [])
+        ids = {e["id"]: e for e in inc}
+        self.assertEqual(sorted(ids), ["nightly-main", "nightly-other"])
+        self.assertIn("--stack main", ids["nightly-main"]["args"])
+        self.assertGreaterEqual(ids["nightly-main"]["timeout"], 90)
+
+    def test_ci_plan_pr(self):
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.root, check=True, capture_output=True, text=True)  # noqa: E731
+        git("init", "-q", "-b", "main")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+        base = git("rev-parse", "HEAD").stdout.strip()
+        (self.root / "flow").mkdir()
+        (self.root / "flow/x.xml").write_text("<x/>")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "flow change")
+        inc, notes, d = ci_plan.plan_pr(self.target, base)
+        self.assertEqual(d["classes"], ["flow"])
+        self.assertEqual([e["id"] for e in inc], ["pr-main"])
+        self.assertEqual(inc[0]["args"], f"--changed-from {base} --stack main")
+        m, v, _ = self.go(*inc[0]["args"].split(), "--dry-run")
+        self.assertEqual(sorted(m["selected"]), ["CX-Y", "RN-B"])
+        self.assertTrue(json.dumps({"include": inc}))
+
+
+if __name__ == "__main__":
+    unittest.main()
