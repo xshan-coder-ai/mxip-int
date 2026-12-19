@@ -1,0 +1,30 @@
+id: RN-BRK-X8
+suite: rainy-partner
+title: 'SFTP down: settlement pull faults reach the MXTL counter (alert-ready)'
+aliases:
+- X8
+tags:
+- break
+- four-eyes
+classes:
+- mi-flow
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: break
+  case: X8
+profiles:
+- ci
+- nightly
+fault_level: tcp
+then:
+  metrics:
+    mx_settlement_pull_faults_total: '> 0'
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+timeout_s: 300

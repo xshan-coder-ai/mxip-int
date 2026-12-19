@@ -1,0 +1,29 @@
+id: RN-BRK-X3
+suite: rainy-partner
+title: UNMATCHED_BANK_RECORD closed with no state change
+aliases:
+- X3
+tags:
+- break
+- four-eyes
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: break
+  case: X3
+profiles:
+- ci
+- nightly
+then:
+  breaks_closed: true
+  oracle:
+  - O14
+  - O15
+  - O17
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+timeout_s: 300

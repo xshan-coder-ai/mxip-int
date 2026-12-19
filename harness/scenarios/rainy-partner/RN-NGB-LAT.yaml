@@ -1,0 +1,29 @@
+id: RN-NGB-LAT
+suite: rainy-partner
+title: 'NGB latency 2 s with jitter: the claim gate holds in-flight calls at or under L'
+tags:
+- ngb
+- latency
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: false
+gap: latency mode exists (soak NGB_LATENCY); no dedicated 2 s scenario yet
+profiles:
+- nightly
+fault_level: app
+then:
+  counters:
+    ngb.max_in_flight: <= L
+  oracle:
+  - O1
+  - O32
+no_rerun: true
+refs:
+  handbook:
+  - C52-06
+  decisions:
+  - D-021
+timeout_s: 300

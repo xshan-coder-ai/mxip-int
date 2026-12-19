@@ -1,0 +1,30 @@
+id: RN-LW-L1
+suite: rainy-partner
+title: Business days without a file past their deadline open LOST_WINDOW breaks; Friday, Saturday and holidays never
+aliases:
+- L1
+tags:
+- recon
+- lost-window
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: lost-window
+  case: L1
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  breaks:
+  - LOST_WINDOW
+  oracle:
+  - O18
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+timeout_s: 300

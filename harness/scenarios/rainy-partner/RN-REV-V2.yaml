@@ -1,0 +1,32 @@
+id: RN-REV-V2
+suite: rainy-partner
+title: NGB written refusal returns the payment to SETTLED
+aliases:
+- V2
+tags:
+- reversal
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: reversal
+  case: V2
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  final_states:
+    SETTLED: 1
+  oracle:
+  - O13
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-12
+  decisions:
+  - D-CH40-3
+timeout_s: 300

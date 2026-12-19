@@ -1,0 +1,21 @@
+id: ST-FD-2XP2
+suite: stress
+title: 'Twice the P2 connection load: file descriptors and ports below 80 %'
+tags:
+- resources
+classes:
+- infra
+- platform
+env: compose
+implemented: false
+gap: resource scrape not collected yet (M3)
+profiles:
+- nightly
+then:
+  checks: FDs and local ports < 80 % of limits
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - T52-13
+timeout_s: 1800

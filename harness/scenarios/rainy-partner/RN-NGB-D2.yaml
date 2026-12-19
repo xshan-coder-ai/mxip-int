@@ -1,0 +1,36 @@
+id: RN-NGB-D2
+suite: rainy-partner
+title: 'Customer has too little money: bank refuses, partner told (demo)'
+aliases:
+- demo:insufficient
+tags:
+- ngb
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: demo-basic
+  case: insufficient
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  final_states:
+    FAILED: 1
+  partner_status: FAILED
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - CH-38 Case D
+timeout_s: 300

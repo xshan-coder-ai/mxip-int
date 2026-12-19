@@ -1,0 +1,30 @@
+id: RN-BRK-X1
+suite: rainy-partner
+title: FIELD_MISMATCH closed on NGB letter; closure by its own operator refused
+aliases:
+- X1
+tags:
+- break
+- four-eyes
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: break
+  case: X1
+profiles:
+- ci
+- nightly
+then:
+  breaks_closed: true
+  oracle:
+  - O14
+  - O15
+  - O17
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-20
+timeout_s: 300

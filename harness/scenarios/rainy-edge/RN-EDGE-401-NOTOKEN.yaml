@@ -1,0 +1,26 @@
+id: RN-EDGE-401-NOTOKEN
+suite: rainy-edge
+title: Request without credentials stopped at the gateway (401)
+aliases:
+- demo:no_token
+tags:
+- security
+classes:
+- api-contract
+- infra
+env: compose
+implemented: true
+driver:
+  group: demo-basic
+  case: no_token
+profiles:
+- ci
+- nightly
+then:
+  http:
+    POST /payments/v1: 401
+  final_states: {}
+  oracle:
+  - O2
+no_rerun: true
+timeout_s: 300

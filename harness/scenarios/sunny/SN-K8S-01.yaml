@@ -1,0 +1,28 @@
+id: SN-K8S-01
+suite: sunny
+title: 'Partner flow on Kubernetes: real scopes, partner mTLS, certificate-bound token, k6 smoke'
+tags:
+- kubernetes
+- mtls
+classes:
+- api-contract
+- infra
+- mi-flow
+- ledger
+env: kind
+implemented: true
+driver:
+  group: k8s
+  case: '11'
+profiles:
+- ci
+then:
+  checks: token carries cnf.x5t#S256; k6 smoke passes under zone NetworkPolicies
+  oracle:
+  - O1
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+  - CH-21
+timeout_s: 300

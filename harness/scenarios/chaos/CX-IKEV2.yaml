@@ -1,0 +1,21 @@
+id: CX-IKEV2
+suite: chaos
+title: IKEv2 key change on the bank link
+tags:
+- network
+classes:
+- infra
+env: compose
+implemented: false
+gap: no IKEv2 responder mock in the lab
+profiles:
+- drill
+fault_level: platform
+then:
+  checks: tunnel re-keys; no ambiguous outcome
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - C52-14
+timeout_s: 1800

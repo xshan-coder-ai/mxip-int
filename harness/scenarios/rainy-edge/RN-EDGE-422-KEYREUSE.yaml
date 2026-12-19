@@ -1,0 +1,32 @@
+id: RN-EDGE-422-KEYREUSE
+suite: rainy-edge
+title: Same Idempotency-Key with a different amount refused (422)
+aliases:
+- demo:conflict
+tags:
+- idempotency
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: demo-basic
+  case: conflict
+profiles:
+- ci
+- nightly
+then:
+  http:
+    POST /payments/v1: 422
+  oracle:
+  - O2
+no_rerun: true
+refs:
+  handbook:
+  - CH-37
+  decisions:
+  - D-016
+timeout_s: 300

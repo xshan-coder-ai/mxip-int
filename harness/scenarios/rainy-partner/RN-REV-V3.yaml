@@ -1,0 +1,32 @@
+id: RN-REV-V3
+suite: rainy-partner
+title: Reversal refused on a FAILED payment and on a payment with a linked refund
+aliases:
+- V3
+tags:
+- reversal
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: reversal
+  case: V3
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  http:
+    request: 422
+  oracle:
+  - O13
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-12
+  decisions:
+  - D-CH40-3
+timeout_s: 300

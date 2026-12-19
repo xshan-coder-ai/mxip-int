@@ -1,0 +1,38 @@
+id: RN-CPR-K2
+suite: rainy-partner
+title: 'Fee quote inside a CPR window: 503 cpr-window with Retry-After, CPR not called'
+aliases:
+- K2
+tags:
+- cpr
+- window
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: cpr-window
+  case: K2
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  http:
+    GET quote: 503
+  counters:
+    cpr.calls: 0
+  oracle:
+  - O26
+  - O27
+  - O28
+  - O29
+no_rerun: true
+refs:
+  handbook:
+  - CH-43
+  - CH-45
+  decisions:
+  - D-CH43-2
+timeout_s: 300

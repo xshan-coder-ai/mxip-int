@@ -1,0 +1,33 @@
+id: ST-OPEN-10
+suite: stress
+title: 'Open model 10 POST/s and 5 GET/s: no dropped iteration, achieved rate within 2 %'
+tags:
+- open-model
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: soak
+  case: 1b
+profiles:
+- nightly
+preset: P1
+then:
+  checks: achieved within 2 %; p95/p99 thresholds; every accepted payment COMPLETED
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - T52-01
+  decisions:
+  - D-CH52-1
+timeout_s: 1800

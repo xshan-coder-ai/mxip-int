@@ -1,0 +1,35 @@
+id: RN-NGB-N2
+suite: rainy-partner
+title: 'Posted, reply late with a short window: COMPLETED by inquiry, never failed'
+aliases:
+- N2
+tags:
+- ngb
+- finality
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: finality
+  case: N2
+profiles:
+- nightly
+fault_level: app
+then:
+  final_states:
+    COMPLETED: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O31
+no_rerun: true
+refs:
+  handbook:
+  - CH-38
+timeout_s: 300

@@ -78,6 +78,14 @@ jobs:
         run: python3 -m unittest discover -s tools/demo-console -p 'test_*.py' -v
       - name: apictl retry helper self-test (revision race, Publisher indexing; shared by k8s-e2e and dev-deploy)
         run: bash tests/ci/test_apictl_retry.sh
+      - name: Harness catalogue lint + coverage gate (M38; schemas, drivers, oracle checks, classes, lab-only hosts)
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 -m unittest discover -s harness/lint -p 'test_*.py' -v
+          python3 harness/lint/lint.py --markdown harness-report/coverage-matrix.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: harness-coverage, path: harness-report/, if-no-files-found: ignore }
 
   deploy-lint:
     name: Helm + manifests

@@ -1,0 +1,22 @@
+id: RN-EDGE-404
+suite: rainy-edge
+title: GET of an unknown mx_txn_id returns 404 problem body
+tags:
+- status
+classes:
+- mi-flow
+- api-contract
+env: compose
+implemented: false
+gap: no driver yet; add to M2 edge driver
+profiles:
+- nightly
+then:
+  http:
+    GET /payments/v1/{unknown}: 404
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-11
+timeout_s: 300

@@ -1,0 +1,38 @@
+id: CX-DR-S5
+suite: chaos
+title: Orbit Pay list, partner retries 409 dr-hold, four-eyes Present, recreation, sequences above DC1
+aliases:
+- drill:S5
+tags:
+- dr
+- failover
+classes:
+- ledger
+- platform
+- infra
+env: compose
+implemented: true
+driver:
+  group: dr-drill
+  case: S5
+profiles:
+- ci
+- drill
+fault_level: platform
+then:
+  checks: DC2 oracle clean
+  oracle:
+  - O1
+  - O20
+  - O21
+  - O22
+  - O24
+no_rerun: true
+refs:
+  handbook:
+  - CH-33
+  - CH-36
+  - T36-12
+  decisions:
+  - D-CH33-3
+timeout_s: 1800

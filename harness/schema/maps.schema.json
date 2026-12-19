@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "harness/schema/maps.schema.json",
+  "title": "MXIP harness maps: groups.yaml, classes.yaml, coverage.yaml",
+  "$defs": {
+    "groups": {
+      "type": "object", "additionalProperties": false, "required": ["stacks", "groups"],
+      "properties": {
+        "stacks": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": false, "required": ["env", "setup"],
+          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "note": {"type": "string"}}}},
+        "groups": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": false, "required": ["stack", "order", "command"],
+          "properties": {"stack": {"type": "string"}, "order": {"type": "integer", "minimum": 0}, "command": {"type": "string"}, "workdir": {"type": "string"}, "source": {"type": "string"}, "note": {"type": "string"}}}}
+      }
+    },
+    "classes": {
+      "type": "object", "additionalProperties": false, "required": ["always", "classes"],
+      "properties": {
+        "always": {"type": "array", "items": {"type": "string"}},
+        "classes": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": false, "required": ["title", "paths"],
+          "properties": {"title": {"type": "string"}, "paths": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}}
+      }
+    },
+    "coverage": {
+      "type": "object", "additionalProperties": false, "required": ["items"],
+      "properties": {
+        "items": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"title": {"type": "string"}, "scenarios": {"type": "array", "items": {"type": "string"}}, "gap": {"type": "string", "minLength": 8}}}}
+      }
+    }
+  }
+}

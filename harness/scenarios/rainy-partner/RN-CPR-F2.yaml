@@ -1,0 +1,35 @@
+id: RN-CPR-F2
+suite: rainy-partner
+title: 'CPR timeout: CPR_UNKNOWN, no refund releasable, four-eyes resolution REGISTERED'
+aliases:
+- F2
+tags:
+- cpr
+- saga
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: F2
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  saga: REGISTERED
+  refunds: 0
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O11
+no_rerun: true
+refs:
+  handbook:
+  - CH-45
+timeout_s: 300

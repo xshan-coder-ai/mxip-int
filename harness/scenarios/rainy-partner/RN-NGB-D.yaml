@@ -1,0 +1,41 @@
+id: RN-NGB-D
+suite: rainy-partner
+title: 'Documented business fault: FAILED with the bank fault code'
+aliases:
+- D
+- Case D
+tags:
+- ngb
+- case-d
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: fault
+  case: D
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  final_states:
+    FAILED: 1
+  partner_status: FAILED
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - CH-38 Case D
+  decisions:
+  - D-CH38-2
+timeout_s: 300

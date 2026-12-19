@@ -1,0 +1,21 @@
+id: CX-GC-PAUSE
+suite: chaos
+title: 'GC pause injection; G1 versus ZGC: pause p99.9 under 500 ms'
+tags:
+- jvm
+classes:
+- platform
+env: compose
+implemented: false
+gap: no pause injector yet
+profiles:
+- drill
+fault_level: platform
+then:
+  checks: pause p99.9 < 500 ms
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - T52-10
+timeout_s: 1800

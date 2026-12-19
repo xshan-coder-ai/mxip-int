@@ -1,0 +1,25 @@
+id: ST-FEE-20
+suite: stress
+title: 20 fee sagas quoted, paid and REGISTERED with one RegisterFeePaid each
+tags:
+- cpr
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: soak
+  case: '2'
+profiles:
+- nightly
+then:
+  saga: REGISTERED
+  oracle:
+  - O11
+no_rerun: true
+refs:
+  handbook:
+  - CH-45
+timeout_s: 1800

@@ -1,0 +1,32 @@
+id: RN-REC-R3
+suite: rainy-partner
+title: 'Payment missing in the file: RECON_EXCEPTION, MISSING_IN_FILE break'
+aliases:
+- R3
+tags:
+- recon
+- sftp
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: R3
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  breaks:
+  - MISSING_IN_FILE
+  oracle:
+  - O12
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  decisions:
+  - D-CH40-2
+timeout_s: 300

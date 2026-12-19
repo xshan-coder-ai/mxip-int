@@ -1,0 +1,31 @@
+id: RN-WH-W2
+suite: rainy-partner
+title: FAILED payment produces a FAILED webhook the partner accepts
+aliases:
+- W2
+tags:
+- webhook
+classes:
+- mi-flow
+- signer
+- ledger
+env: compose
+implemented: true
+driver:
+  group: webhook
+  case: W2
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  webhook: DELIVERED
+  final_states:
+    FAILED: 1
+  oracle:
+  - O9
+no_rerun: true
+refs:
+  handbook:
+  - CH-27
+timeout_s: 300

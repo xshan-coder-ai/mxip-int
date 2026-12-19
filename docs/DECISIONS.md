@@ -217,3 +217,16 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Revisit trigger:** a move from ESO to a CSI or agent-injected secret mechanism (see P-005), or Helm gaining ordered
   creation of normal resources before hooks.
 
+### P-017 Test harness: one catalogue over the existing drivers; where chaos and DR run (M38) — Proposed
+- **Problem:** about 100 cases live in 20 bash scripts, demo selftests, kind negatives, nightly jobs and ledger ITs,
+  each with its own IDs; nothing lists them together, ties them to the handbook, or says what a change must run.
+- **Choice:** a declarative catalogue (`harness/scenarios`) that wraps the existing drivers instead of rewriting them;
+  the oracle stays the only verdict; coverage gaps are listed, never omitted; the lint runs in every PR.
+- **Why not rewrite the cases into a new framework:** the scripts are proven in CI (e2e green since M1) and carry
+  months of findings; a rewrite would add risk without adding a check.
+- **Open decision (needs the owner):** the build prompt runs chaos and DR only on the self-hosted `mx-dev` runner, but
+  no runner takes `mx-dev` jobs yet (M30). Options: (a) keep the DR drill and MXTL restart in PR CI until `mx-dev` works,
+  and run new chaos scenarios (MI kill, broker loss, NGB down 30 min) on `mx-dev` only; (b) move all chaos and DR to
+  `mx-dev` now and accept no DR coverage until the runner works. Recommendation: (a).
+- **Revisit trigger:** the `mx-dev` runner takes jobs (runner-probe green).
+

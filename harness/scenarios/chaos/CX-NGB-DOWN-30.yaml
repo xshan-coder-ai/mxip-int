@@ -1,0 +1,30 @@
+id: CX-NGB-DOWN-30
+suite: chaos
+title: 'NGB down 30 min under P2: endpoints inactive, nothing dead-lettered, resume within L'
+tags:
+- ngb
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: false
+gap: 30 min outage at P2 needs mx-dev or LE-P
+profiles:
+- drill
+fault_level: tcp
+preset: P6
+then:
+  checks: no dead letters; resume <= L
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O32
+no_rerun: true
+refs:
+  handbook:
+  - T52-07
+timeout_s: 1800

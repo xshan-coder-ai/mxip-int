@@ -1,0 +1,25 @@
+id: RN-SFTP-STALL
+suite: rainy-partner
+title: 'SFTP server stalls after login: alert on 700110, no silent pool lock'
+tags:
+- sftp
+classes:
+- mi-flow
+- ops
+env: compose
+implemented: false
+gap: stall stand-in not built (F22/F23)
+profiles:
+- nightly
+fault_level: tcp
+then:
+  metrics:
+    mx_settlement_pull_faults_total{code="700110"}: '> 0'
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  decisions:
+  - D-CH40-1
+timeout_s: 300

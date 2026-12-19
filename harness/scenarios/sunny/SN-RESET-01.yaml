@@ -1,0 +1,24 @@
+id: SN-RESET-01
+suite: sunny
+title: Demo reset settles payments waiting for a bank file
+aliases:
+- demo:reset_waiting
+tags:
+- demo
+classes:
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: demo-reset-wait
+  case: reset_waiting
+profiles:
+- ci
+- nightly
+then:
+  checks: reset ready; waiting payments settled at the next file sequence
+  oracle:
+  - O12
+no_rerun: true
+timeout_s: 300

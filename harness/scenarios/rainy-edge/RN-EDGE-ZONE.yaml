@@ -1,0 +1,28 @@
+id: RN-EDGE-ZONE
+suite: rainy-edge
+title: 'Zone policies: Z1 cannot reach the ledger; MI refuses TLS without the gateway certificate'
+aliases:
+- NEG-3
+- NEG-3b
+- NEG-3c
+- NEG-4
+tags:
+- security
+- network
+classes:
+- infra
+env: kind
+implemented: true
+driver:
+  group: k8s
+  case: NEG-3
+profiles:
+- ci
+then:
+  checks: Z1 -> ledger blocked; MI :8253 refuses TLS
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-21
+timeout_s: 300

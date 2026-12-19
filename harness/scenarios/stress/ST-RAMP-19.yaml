@@ -1,0 +1,34 @@
+id: ST-RAMP-19
+suite: stress
+title: 'Stepped ramp to the target rate: knee located, completion keeps pace'
+tags:
+- ramp
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: soak
+  case: 1c
+profiles:
+- nightly
+preset: P2
+then:
+  checks: per-step offered, accepted and completed rates; knee
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O32
+no_rerun: true
+refs:
+  handbook:
+  - T52-02
+  decisions:
+  - D-CH52-1
+timeout_s: 1800

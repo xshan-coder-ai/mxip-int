@@ -1,0 +1,23 @@
+id: RN-EDGE-400-SCHEMA
+suite: rainy-edge
+title: Request failing the OpenAPI schema refused before the ledger
+tags:
+- contract
+classes:
+- api-contract
+env: compose
+implemented: false
+gap: no driver yet; add to M2 edge driver
+profiles:
+- nightly
+then:
+  http:
+    POST /payments/v1: 400
+  final_states: {}
+  oracle:
+  - O2
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 300

@@ -1,0 +1,29 @@
+id: RN-EDGE-422-DECIMALS
+suite: rainy-edge
+title: Amounts beyond the partner decimal profile refused (422 too-many-decimals)
+aliases:
+- D1
+- D2
+- D3
+tags:
+- decimals
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: profile
+  case: D1-D3
+profiles:
+- ci
+- nightly
+then:
+  http:
+    POST /v1/accept: 422
+  oracle:
+  - O23
+no_rerun: true
+refs:
+  decisions:
+  - D-CH35-1
+timeout_s: 300

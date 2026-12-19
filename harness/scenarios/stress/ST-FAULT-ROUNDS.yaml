@@ -1,0 +1,33 @@
+id: ST-FAULT-ROUNDS
+suite: stress
+title: Repeated rounds of NGB cases A to D under load
+tags:
+- ngb
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: soak
+  case: '3'
+profiles:
+- nightly
+then:
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - CH-38 Case A
+  - CH-38 Case B
+  - CH-38 Case C
+  - CH-38 Case D
+timeout_s: 1800

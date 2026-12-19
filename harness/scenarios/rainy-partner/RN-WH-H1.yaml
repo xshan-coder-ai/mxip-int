@@ -1,0 +1,35 @@
+id: RN-WH-H1
+suite: rainy-partner
+title: Undeliverable webhook re-delivered four-eyes with the same event_id and sequence
+aliases:
+- H1
+tags:
+- webhook
+- operations
+classes:
+- mi-flow
+- signer
+- ledger
+env: compose
+implemented: true
+driver:
+  group: webhook-ops
+  case: H1
+profiles:
+- ci
+- nightly
+fault_level: tcp
+then:
+  webhook: DELIVERED
+  http:
+    re-deliver one person: 422
+    again: 409
+  oracle:
+  - O9
+  - O25
+no_rerun: true
+refs:
+  handbook:
+  - CH-36
+  - CH-27
+timeout_s: 300

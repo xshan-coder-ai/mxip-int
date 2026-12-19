@@ -1,0 +1,42 @@
+id: RN-NGB-A
+suite: rainy-partner
+title: 'NGB refuses the connection: NOT_SENT, retried with the same e2e_id, COMPLETED'
+aliases:
+- A
+- Case A
+tags:
+- ngb
+- case-a
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: fault
+  case: A
+profiles:
+- ci
+- nightly
+fault_level: tcp
+then:
+  journal:
+  - OUTCOME_NOT_SENT
+  final_states:
+    COMPLETED: 1
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - CH-38 Case A
+  decisions:
+  - D-CH38-2
+timeout_s: 300

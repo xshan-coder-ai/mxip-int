@@ -1,0 +1,33 @@
+id: ST-P5-SPIKE70
+suite: stress
+title: 'P5 spike 50 then 70 POST/s: only 429 and 503 above the limits'
+tags:
+- spike
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: false
+gap: needs a throttled API variant (see RN-EDGE-429)
+profiles:
+- nightly
+preset: P5
+then:
+  http:
+    POST /payments/v1:
+    - 202
+    - 429
+    - 503
+  oracle:
+  - O2
+  - O32
+no_rerun: true
+refs:
+  handbook:
+  - T52-05
+  - T52-16
+  decisions:
+  - D-016
+timeout_s: 1800

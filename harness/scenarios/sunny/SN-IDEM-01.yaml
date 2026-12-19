@@ -1,0 +1,38 @@
+id: SN-IDEM-01
+suite: sunny
+title: Same request sent twice makes one payment (idempotent replay)
+aliases:
+- demo:duplicate
+tags:
+- idempotency
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: demo-basic
+  case: duplicate
+profiles:
+- ci
+- nightly
+then:
+  final_states:
+    COMPLETED: 1
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - CH-37
+  decisions:
+  - D-016
+timeout_s: 300

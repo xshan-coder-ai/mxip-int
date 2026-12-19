@@ -1,0 +1,31 @@
+id: RN-OPS-FOUREYES
+suite: rainy-partner
+title: Bank reports a different amount; two officers fix it (demo four-eyes)
+aliases:
+- demo:four_eyes
+tags:
+- four-eyes
+- demo
+classes:
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: demo-four-eyes
+  case: four_eyes
+profiles:
+- ci
+- nightly
+then:
+  breaks_closed: true
+  oracle:
+  - O14
+  - O15
+  - O17
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-20
+timeout_s: 300

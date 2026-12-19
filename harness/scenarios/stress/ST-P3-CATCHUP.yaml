@@ -1,0 +1,33 @@
+id: ST-P3-CATCHUP
+suite: stress
+title: 'P3 catch-up: NGB at 14 s for 30 min, backlog to the cap, drain'
+tags:
+- catch-up
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: false
+gap: needs LE-P capacity; lab-scale variant not written
+profiles:
+- nightly
+preset: P3
+then:
+  checks: backlog <= cap, 503 above it; drain about 20 min; <= L
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O32
+no_rerun: true
+refs:
+  handbook:
+  - T52-03
+  - T32-09
+  decisions:
+  - D-CH52-1
+timeout_s: 1800

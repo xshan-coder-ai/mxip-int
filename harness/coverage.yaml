@@ -1,0 +1,101 @@
+# Coverage map (handbook failure cases and tests -> scenarios). Scenarios link themselves through refs.handbook;
+# this file registers every item and records known gaps. The lint fails on an unregistered ref, and on an item
+# with no implemented scenario unless it carries `gap:` with a reason (never omitted silently).
+items:
+  C52-06:
+    title: NGB latency within the claim gate
+    gap: 'covered only by planned scenarios: RN-NGB-LAT'
+  C52-14:
+    title: IKEv2 key change
+    gap: 'covered only by planned scenarios: CX-IKEV2'
+  CH-08: {}
+  CH-11:
+    gap: 'covered only by planned scenarios: RN-EDGE-404'
+  CH-18: {}
+  CH-21: {}
+  CH-27: {}
+  CH-31: {}
+  CH-33: {}
+  CH-34: {}
+  CH-36: {}
+  CH-37: {}
+  CH-38: {}
+  CH-38 Case A: {}
+  CH-38 Case B: {}
+  CH-38 Case C: {}
+  CH-38 Case D: {}
+  CH-40: {}
+  CH-41: {}
+  CH-43: {}
+  CH-45: {}
+  CH-47: {}
+  T27-04:
+    title: Webhook 503 sequence
+  T27-08:
+    title: Webhook receiver down beyond the cap
+  T32-05:
+    title: Ledger failover (staging)
+    gap: 'covered only by planned scenarios: CX-PG-FAILOVER'
+  T32-08:
+    title: MI node lost
+    gap: 'covered only by planned scenarios: CX-MI-KILL'
+  T32-09:
+    title: Catch-up after NGB slowness
+    gap: 'covered only by planned scenarios: ST-P3-CATCHUP'
+  T36-12:
+    title: 'DR epoch: claims and sequences never regress'
+  T40-05:
+    title: Labelled corrections
+  T40-12:
+    title: Reversal confirmed by REV record
+  T40-20:
+    title: Closure needs two distinct people
+  T40-24:
+    title: Year sequence; correction staged once
+  T52-01:
+    title: 'P1 normal: service criteria and baseline'
+  T52-02:
+    title: P2 month-end and step ramp to 120 %
+  T52-03:
+    title: 'P3 catch-up: backlog cap, 503 above, drain'
+    gap: 'covered only by planned scenarios: RN-EDGE-503-BACKLOG, ST-P3-CATCHUP'
+  T52-04:
+    title: 'P4 soak: resources flat'
+    gap: 'covered only by planned scenarios: ST-P4-SOAK8H'
+  T52-05:
+    title: 'P5 spike: only 429 and 503 before the idempotency record'
+  T52-06:
+    title: NGB slow 14 s in P2; XML entity bomb rejected
+    gap: no scenario yet; entity-bomb request not written
+  T52-07:
+    title: NGB down 30 min in P2
+    gap: 'covered only by planned scenarios: CX-NGB-DOWN-30'
+  T52-08:
+    title: Broker member lost; consumers detached
+    gap: 'covered only by planned scenarios: CX-BROKER-LOSS'
+  T52-09:
+    title: MI node lost in P2
+    gap: 'covered only by planned scenarios: CX-MI-KILL'
+  T52-10:
+    title: GC pause injection, G1 versus ZGC
+    gap: 'covered only by planned scenarios: CX-GC-PAUSE'
+  T52-11:
+    title: 'MI statistics flags on and off: overhead within 5 %'
+    gap: needs paired P2 runs (M4 presets)
+  T52-12:
+    title: Same-key retry burst in P2
+    gap: 'covered only by planned scenarios: RN-EDGE-409-INFLIGHT'
+  T52-13:
+    title: 2 x P2 connection load
+    gap: 'covered only by planned scenarios: ST-FD-2XP2'
+  T52-14:
+    title: 'Configuration lint: timeout ladder, socket >= endpoint timeouts'
+    gap: config lint not written
+  T52-15:
+    title: 'Concurrency audit: NGB calls <= L at every instant'
+  T52-16:
+    title: Throttling at P5
+    gap: 'covered only by planned scenarios: RN-EDGE-429, ST-P5-SPIKE70'
+  T52-17:
+    title: PostgreSQL 18 versus 19 on P2
+    gap: PostgreSQL 19 image not pinned in the lab

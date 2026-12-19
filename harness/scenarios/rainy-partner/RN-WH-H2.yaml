@@ -1,0 +1,34 @@
+id: RN-WH-H2
+suite: rainy-partner
+title: Partner 503 with Retry-After 20 s parks the delivery; delivered after it, no retry spent
+aliases:
+- H2
+tags:
+- webhook
+- operations
+classes:
+- mi-flow
+- signer
+- ledger
+env: compose
+implemented: true
+driver:
+  group: webhook-ops
+  case: H2
+profiles:
+- ci
+- nightly
+fault_level: http
+then:
+  webhook: DELIVERED
+  journal:
+  - WEBHOOK_NOT_BEFORE
+  oracle:
+  - O9
+  - O25
+no_rerun: true
+refs:
+  handbook:
+  - CH-36
+  - CH-27
+timeout_s: 300

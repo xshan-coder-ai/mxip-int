@@ -1,0 +1,23 @@
+id: SN-RESET-02
+suite: sunny
+title: Demo reset prepares the lab for the next audience
+aliases:
+- demo:reset
+tags:
+- demo
+classes:
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: demo-reset
+  case: reset
+profiles:
+- ci
+- nightly
+then:
+  checks: reset ready
+  oracle: []
+no_rerun: true
+timeout_s: 300

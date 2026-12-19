@@ -1,0 +1,38 @@
+id: CX-MXTL-RESTART
+suite: chaos
+title: 'MXTL restarted mid-burst: lost triggers re-driven, all COMPLETED within 60 s, no second attempt'
+aliases:
+- Q1
+- Q2
+tags:
+- ledger
+- redrive
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: redrive
+  case: Q1-Q2
+profiles:
+- ci
+- drill
+fault_level: platform
+then:
+  final_states:
+    COMPLETED: all
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O9
+  - O32
+no_rerun: true
+refs:
+  decisions:
+  - D-021
+timeout_s: 1800

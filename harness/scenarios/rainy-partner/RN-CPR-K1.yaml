@@ -1,0 +1,38 @@
+id: RN-CPR-K1
+suite: rainy-partner
+title: CPR window calendar changes are four-eyes (401, 422, 201)
+aliases:
+- K1
+tags:
+- cpr
+- window
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: cpr-window
+  case: K1
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  http:
+    no tokens: 401
+    one person: 422
+    two people: 201
+  oracle:
+  - O26
+  - O27
+  - O28
+  - O29
+no_rerun: true
+refs:
+  handbook:
+  - CH-43
+  - CH-45
+  decisions:
+  - D-CH43-2
+timeout_s: 300

@@ -1,0 +1,34 @@
+id: RN-REV-V4
+suite: rainy-partner
+title: 'REV records over SFTP: REVERSED, UNEXPECTED_REVERSAL, BREAK_EVIDENCE, REFUND_AND_REVERSAL'
+aliases:
+- V4
+tags:
+- reversal
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: reversal
+  case: V4
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  breaks:
+  - UNEXPECTED_REVERSAL
+  - BREAK_EVIDENCE
+  - REFUND_AND_REVERSAL
+  oracle:
+  - O13
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-12
+  decisions:
+  - D-CH40-3
+timeout_s: 300

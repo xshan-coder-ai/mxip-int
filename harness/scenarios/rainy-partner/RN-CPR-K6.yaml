@@ -1,0 +1,36 @@
+id: RN-CPR-K6
+suite: rainy-partner
+title: 'Quote cut-off: a window within validity plus the resolution bound refuses new quotes'
+aliases:
+- K6
+tags:
+- cpr
+- window
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: cpr-window
+  case: K6
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  http:
+    GET quote: 503
+  oracle:
+  - O26
+  - O27
+  - O28
+  - O29
+no_rerun: true
+refs:
+  handbook:
+  - CH-43
+  - CH-45
+  decisions:
+  - D-CH43-2
+timeout_s: 300

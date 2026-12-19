@@ -1,0 +1,22 @@
+id: SN-OPS-02
+suite: sunny
+title: Grafana provisioned with the operator dashboards, Prometheus only
+aliases:
+- P5
+tags:
+- observability
+classes:
+- ops
+env: compose
+implemented: true
+driver:
+  group: ops-access
+  case: P5
+profiles:
+- ci
+- nightly
+then:
+  checks: four dashboards; every panel query valid
+  oracle: []
+no_rerun: true
+timeout_s: 300

@@ -1,0 +1,32 @@
+id: RN-EDGE-409-INFLIGHT
+suite: rainy-edge
+title: 'Parallel requests with one key: one record, others replay or 409 in-flight'
+tags:
+- idempotency
+- concurrency
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: false
+gap: 409 in-flight through the gateway not driven; the ledger IT proves one payment (RN-EDGE-PARALLEL-KEY)
+profiles:
+- nightly
+then:
+  http:
+    POST /payments/v1:
+    - 202
+    - 409
+  oracle:
+  - O2
+  - O5
+no_rerun: true
+refs:
+  handbook:
+  - CH-37
+  - T52-12
+  decisions:
+  - D-CH37-1
+timeout_s: 300

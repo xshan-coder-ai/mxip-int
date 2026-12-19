@@ -1,0 +1,38 @@
+id: ST-SPIKE-32
+suite: stress
+title: 'Spike to twice the target for 30 s: recovery measured, NGB in flight within L'
+tags:
+- spike
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: soak
+  case: 1d
+profiles:
+- nightly
+preset: P5
+then:
+  counters:
+    ngb.max_in_flight: <= L
+  checks: error rate below 1 %
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O32
+no_rerun: true
+refs:
+  handbook:
+  - T52-05
+  - T52-15
+  decisions:
+  - D-CH52-1
+  - D-021
+timeout_s: 1800

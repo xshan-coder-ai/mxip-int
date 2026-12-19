@@ -1,0 +1,34 @@
+id: SN-PAY-01
+suite: sunny
+title: Normal payment reaches the bank and completes
+aliases:
+- demo:normal
+tags:
+- payment
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: true
+driver:
+  group: demo-basic
+  case: normal
+profiles:
+- ci
+- nightly
+then:
+  final_states:
+    COMPLETED: 1
+  partner_status: COMPLETED
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+timeout_s: 300

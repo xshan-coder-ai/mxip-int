@@ -1,0 +1,34 @@
+id: RN-CPR-F4
+suite: rainy-partner
+title: 'Quote expired at CPR: late registration, REGISTERED'
+aliases:
+- F4
+tags:
+- cpr
+- saga
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: F4
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  saga: REGISTERED
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O11
+no_rerun: true
+refs:
+  handbook:
+  - CH-45
+timeout_s: 300

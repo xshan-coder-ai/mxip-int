@@ -1,0 +1,29 @@
+id: RN-WH-W4
+suite: rainy-partner
+title: 'Receiver down: retries exhausted, UNDELIVERABLE, GET fallback'
+aliases:
+- W4
+tags:
+- webhook
+classes:
+- mi-flow
+- signer
+- ledger
+env: compose
+implemented: true
+driver:
+  group: webhook
+  case: W4
+profiles:
+- ci
+- nightly
+fault_level: tcp
+then:
+  webhook: UNDELIVERABLE
+  oracle:
+  - O9
+no_rerun: true
+refs:
+  handbook:
+  - T27-08
+timeout_s: 300

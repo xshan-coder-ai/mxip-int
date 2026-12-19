@@ -56,6 +56,27 @@ Defects CI found in the same period (real failures, fixed in code, not flakes): 
 (nightly 49723442636); oracle O24 out-of-order outbox break (nightly 49764666870; fixed in M26, stress-tested in M27);
 demo console settlement-file name regex (ci 50213384317, M32).
 
+## M38 Test harness H1: scenario catalogue, coverage map, lint (2026-12-19)
+
+- **Catalogue.** `harness/scenarios/`: 119 scenarios in five suites (sunny 16, rainy-edge 19, rainy-partner 59,
+  stress 11, chaos 14). 102 wrap the existing drivers: every case of the 20 `scripts/e2e` case scripts, the demo
+  console selftests, the kind negatives (NEG-1 to NEG-4), the soak, order-stress and finality jobs, the DR drill
+  S0-S6 and three ledger integration tests. Each keeps its old ID as an alias. 17 are planned, each with its gap reason.
+- **Maps.** `groups.yaml` (driver group, stack, order: the CI e2e sequence on one shared stack), `classes.yaml`
+  (TBL-CH57-06 adapted to this repository's paths), `coverage.yaml` (49 handbook items; 30 with an implemented
+  scenario, 19 open gaps, mostly CH-52 LAB-5 items that need LE-P, two MI nodes or a three-member broker).
+- **Lint and coverage gate** (`harness/lint/lint.py`, CI job `contracts`, `make harness-lint`): schemas, unique IDs and
+  aliases, driver group and case label present in the driver, oracle checks read from the oracle's own docstring,
+  classes, handbook refs registered, an item with no implemented scenario needs a `gap:`, and lab-only hosts under
+  `harness/`. 17 self-tests, each check proven to fire.
+
+### M38 limits
+- Scenarios still run as their driver groups, in CI order on one stack: a single scenario cannot run alone yet (H2).
+- `then` is declarative: today the driver scripts assert the outcome; the runner checks `then` against the journal
+  and mock counters from H2.
+- The DR drill runs in PR CI on GitHub-hosted runners. The build prompt puts chaos and DR on `mx-dev` only, but no
+  runner takes `mx-dev` jobs yet (M30); moving it now would drop that coverage. Proposal P-017 asks for the decision.
+
 ## M37 First-install migration trap, replica-following PDB, alert test coverage (2026-12-18)
 
 - **First Dev install would have failed (P-016).** The migration Job is a `pre-install,pre-upgrade` hook and reads

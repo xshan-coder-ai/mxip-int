@@ -1,0 +1,28 @@
+id: SN-PROF-01
+suite: sunny
+title: Decimal profiles load from configuration; accepted payments reach NGB once each
+aliases:
+- D4
+tags:
+- decimals
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: profile
+  case: D4
+profiles:
+- ci
+- nightly
+then:
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O23
+no_rerun: true
+refs:
+  decisions:
+  - D-CH35-1
+timeout_s: 300

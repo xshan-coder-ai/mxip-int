@@ -1,0 +1,36 @@
+id: CX-DR-S6
+suite: chaos
+title: 'Resume dispatch: every e2e_id posted exactly once'
+aliases:
+- drill:S6
+tags:
+- dr
+- failover
+classes:
+- ledger
+- platform
+- infra
+env: compose
+implemented: true
+driver:
+  group: dr-drill
+  case: S6
+profiles:
+- ci
+- drill
+fault_level: platform
+then:
+  checks: DC2 oracle clean
+  oracle:
+  - O1
+  - O20
+  - O21
+  - O22
+  - O24
+no_rerun: true
+refs:
+  handbook:
+  - CH-33
+  decisions:
+  - D-CH33-3
+timeout_s: 1800

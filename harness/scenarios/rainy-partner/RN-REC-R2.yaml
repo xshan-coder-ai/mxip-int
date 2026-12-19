@@ -1,0 +1,34 @@
+id: RN-REC-R2
+suite: rainy-partner
+title: 'Amount mismatch in the settlement file: RECON_EXCEPTION, FIELD_MISMATCH break, partner still COMPLETED'
+aliases:
+- R2
+tags:
+- recon
+- sftp
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: R2
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  final_states:
+    RECON_EXCEPTION: 1
+  breaks:
+  - FIELD_MISMATCH
+  oracle:
+  - O12
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  decisions:
+  - D-CH40-2
+timeout_s: 300

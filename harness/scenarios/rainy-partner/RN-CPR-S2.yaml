@@ -1,0 +1,32 @@
+id: RN-CPR-S2
+suite: rainy-partner
+title: Signed CPR request with Body or Timestamp changed refused (wsse:FailedAuthentication)
+aliases:
+- S2
+tags:
+- cpr
+- ws-security
+- security
+classes:
+- mi-flow
+- ledger
+- credentials
+env: compose
+implemented: true
+driver:
+  group: cpr-wssec
+  case: S2
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  soap_fault: wsse:FailedAuthentication
+  oracle:
+  - O11
+  - O30
+no_rerun: true
+refs:
+  handbook:
+  - CH-41
+timeout_s: 300

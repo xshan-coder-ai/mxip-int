@@ -1,0 +1,25 @@
+id: RN-EDGE-429
+suite: rainy-edge
+title: Throttling at the CH-19 limits answers 429 before the idempotency record
+tags:
+- throttling
+classes:
+- api-contract
+- infra
+env: compose
+implemented: false
+gap: lab API uses the Unlimited policy; needs a throttled variant
+profiles:
+- nightly
+then:
+  http:
+    POST /payments/v1: 429
+  oracle:
+  - O2
+no_rerun: true
+refs:
+  handbook:
+  - T52-16
+  decisions:
+  - D-016
+timeout_s: 300

@@ -1,0 +1,34 @@
+id: RN-REV-V1
+suite: rainy-partner
+title: 'Four-eyes reversal request: REVERSAL_PENDING, partner REVERSING'
+aliases:
+- V1
+tags:
+- reversal
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: reversal
+  case: V1
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  final_states:
+    REVERSAL_PENDING: 1
+  http:
+    one name: 422
+  oracle:
+  - O13
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-12
+  decisions:
+  - D-CH40-3
+timeout_s: 300

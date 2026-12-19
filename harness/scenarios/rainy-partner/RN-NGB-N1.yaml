@@ -1,0 +1,37 @@
+id: RN-NGB-N1
+suite: rainy-partner
+title: 'Lost before booking: NOT_FOUND inside the finality window stays UNKNOWN; FAILED after it'
+aliases:
+- N1
+tags:
+- ngb
+- finality
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: finality
+  case: N1
+profiles:
+- nightly
+fault_level: app
+then:
+  final_states:
+    FAILED: 1
+  journal:
+  - NGB_NOT_FOUND_AFTER_FINALITY
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O31
+no_rerun: true
+refs:
+  handbook:
+  - CH-38
+timeout_s: 300

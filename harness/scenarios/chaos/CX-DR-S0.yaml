@@ -1,0 +1,36 @@
+id: CX-DR-S0
+suite: chaos
+title: DC2 starts as a streaming replica of DC1
+aliases:
+- drill:S0
+tags:
+- dr
+- failover
+classes:
+- ledger
+- platform
+- infra
+env: compose
+implemented: true
+driver:
+  group: dr-drill
+  case: S0
+profiles:
+- ci
+- drill
+fault_level: platform
+then:
+  checks: DC2 oracle clean
+  oracle:
+  - O1
+  - O20
+  - O21
+  - O22
+  - O24
+no_rerun: true
+refs:
+  handbook:
+  - CH-33
+  decisions:
+  - D-CH33-3
+timeout_s: 1800

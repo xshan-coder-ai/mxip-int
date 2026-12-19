@@ -1,0 +1,29 @@
+id: ST-P4-SOAK8H
+suite: stress
+title: 'P4 soak: 8 h with one P2 hour; heap, file descriptors and connections flat'
+tags:
+- soak
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+env: compose
+implemented: false
+gap: 8 h exceeds GitHub-hosted job limits; needs LE-P or mx-dev
+profiles:
+- nightly
+preset: P4
+then:
+  checks: resources flat
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - T52-04
+timeout_s: 1800

@@ -1,0 +1,33 @@
+id: CX-MI-KILL
+suite: chaos
+title: 'One MI node lost under P2: 504 only in flight, dispatch halves, invariants hold'
+tags:
+- mi
+classes:
+- mi-flow
+- platform
+env: compose
+implemented: false
+gap: compose runs one MI; needs two MI nodes
+profiles:
+- drill
+fault_level: platform
+then:
+  http:
+    POST /payments/v1:
+    - 202
+    - 504
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - T52-09
+  - T32-08
+  decisions:
+  - D-020
+timeout_s: 1800

@@ -1,0 +1,32 @@
+id: RN-REC-R4
+suite: rainy-partner
+title: 'Unknown record in the file: UNMATCHED_BANK_RECORD break, no transaction created'
+aliases:
+- R4
+tags:
+- recon
+- sftp
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: R4
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  breaks:
+  - UNMATCHED_BANK_RECORD
+  oracle:
+  - O12
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  decisions:
+  - D-CH40-2
+timeout_s: 300

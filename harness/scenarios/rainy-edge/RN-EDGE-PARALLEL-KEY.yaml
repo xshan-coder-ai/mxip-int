@@ -1,0 +1,25 @@
+id: RN-EDGE-PARALLEL-KEY
+suite: rainy-edge
+title: Parallel accepts with one key create exactly one payment (ledger, Testcontainers)
+tags:
+- idempotency
+- concurrency
+classes:
+- ledger
+env: testcontainers
+implemented: true
+driver:
+  group: ledger-it
+  case: parallelSameKeyCreatesExactlyOnePayment
+profiles:
+- ci
+then:
+  checks: one transaction, one idempotency record
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-37
+  decisions:
+  - D-CH37-1
+timeout_s: 300

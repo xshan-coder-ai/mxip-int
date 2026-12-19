@@ -1,0 +1,27 @@
+id: SN-OUTBOX-01
+suite: sunny
+title: Outbox relay publishes every row in both confirm modes
+tags:
+- outbox
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: relay
+  case: bench
+profiles:
+- ci
+- nightly
+then:
+  checks: every payment.received row published; numbers reported, not judged
+  oracle:
+  - O24
+no_rerun: true
+refs:
+  handbook:
+  - CH-08
+  - CH-34
+  decisions:
+  - D-023
+timeout_s: 300

@@ -1,0 +1,30 @@
+id: SN-SMOKE-01
+suite: sunny
+title: k6 smoke through the gateway after the layer probes
+tags:
+- smoke
+- gateway
+classes:
+- mi-flow
+- ledger
+- platform
+- api-contract
+- infra
+env: compose
+implemented: true
+driver:
+  group: baseline
+  case: '6'
+profiles:
+- ci
+- nightly
+then:
+  checks: k6 thresholds pass; ledger 202, MI 401 without JWT, gateway 202
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+timeout_s: 300

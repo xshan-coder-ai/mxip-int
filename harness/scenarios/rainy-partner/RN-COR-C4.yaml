@@ -1,0 +1,32 @@
+id: RN-COR-C4
+suite: rainy-partner
+title: Correction breaks closed four-eyes through mx_resolve
+aliases:
+- C4
+tags:
+- recon
+- correction
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: correction
+  case: C4
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  corrections: as classified
+  oracle:
+  - O16
+  - O17
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  - T40-05
+  - T40-24
+timeout_s: 300

@@ -1,0 +1,36 @@
+id: RN-CPR-K5
+suite: rainy-partner
+title: Future window shortened then cancelled four-eyes; cancel again 409
+aliases:
+- K5
+tags:
+- cpr
+- window
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: cpr-window
+  case: K5
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  http:
+    cancel again: 409
+  oracle:
+  - O26
+  - O27
+  - O28
+  - O29
+no_rerun: true
+refs:
+  handbook:
+  - CH-43
+  - CH-45
+  decisions:
+  - D-CH43-2
+timeout_s: 300

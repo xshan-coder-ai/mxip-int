@@ -1,0 +1,24 @@
+id: CX-PG-FAILOVER
+suite: chaos
+title: Ledger database failover in staging
+tags:
+- database
+classes:
+- ledger
+env: compose
+implemented: false
+gap: staging only (CH-52); not a lab scenario
+profiles:
+- drill
+fault_level: platform
+then:
+  checks: no payment posted twice
+  oracle:
+  - O1
+  - O20
+  - O21
+no_rerun: true
+refs:
+  handbook:
+  - T32-05
+timeout_s: 1800

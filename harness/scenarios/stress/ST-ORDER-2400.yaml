@@ -1,0 +1,24 @@
+id: ST-ORDER-2400
+suite: stress
+title: 'Outbox order stress: gate pumps, quick re-drives and outcomes on the same payments'
+tags:
+- outbox
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: order-stress
+  case: order
+profiles:
+- nightly
+then:
+  checks: every payment COMPLETED with one attempt; rows published in id order per payment
+  oracle:
+  - O24
+  - O32
+no_rerun: true
+refs:
+  decisions:
+  - D-023
+timeout_s: 1800

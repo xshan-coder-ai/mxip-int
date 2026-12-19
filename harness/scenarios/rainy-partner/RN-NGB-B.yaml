@@ -1,0 +1,43 @@
+id: RN-NGB-B
+suite: rainy-partner
+title: 'Posted, reply lost: UNKNOWN, COMPLETED by inquiry, never re-sent'
+aliases:
+- B
+- Case B
+tags:
+- ngb
+- case-b
+classes:
+- mi-flow
+- ledger
+- platform
+env: compose
+implemented: true
+driver:
+  group: fault
+  case: B
+profiles:
+- ci
+- nightly
+fault_level: tcp
+then:
+  journal:
+  - OUTCOME_AMBIGUOUS
+  - INQUIRY_RESOLVED
+  final_states:
+    COMPLETED: 1
+  counters:
+    ngb.submissions_per_e2e: 1
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+no_rerun: true
+refs:
+  handbook:
+  - CH-38 Case B
+  decisions:
+  - D-CH38-2
+timeout_s: 300

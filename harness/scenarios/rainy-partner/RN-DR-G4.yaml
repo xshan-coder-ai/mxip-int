@@ -1,0 +1,30 @@
+id: RN-DR-G4
+suite: rainy-partner
+title: Four-eyes Present and Absent release their holds
+aliases:
+- G4
+tags:
+- dr
+- four-eyes
+classes:
+- ledger
+env: compose
+implemented: true
+driver:
+  group: dr-register
+  case: G4
+profiles:
+- ci
+- nightly
+then:
+  dr_register: as classified
+  oracle:
+  - O17
+  - O19
+no_rerun: true
+refs:
+  handbook:
+  - CH-40
+  decisions:
+  - D-CH33-3
+timeout_s: 300

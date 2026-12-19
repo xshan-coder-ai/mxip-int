@@ -1,0 +1,27 @@
+id: RN-EDGE-400-CA
+suite: rainy-edge
+title: Certificate not issued by a partner CA refused at the edge (400)
+aliases:
+- NEG-2b
+tags:
+- security
+- mtls
+classes:
+- api-contract
+- infra
+env: kind
+implemented: true
+driver:
+  group: k8s
+  case: NEG-2b
+profiles:
+- ci
+then:
+  http:
+    POST /payments/v1: 400
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-31
+timeout_s: 300

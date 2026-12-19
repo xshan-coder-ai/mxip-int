@@ -1,0 +1,41 @@
+# Change classes (D-CH57-1, TBL-CH57-06 adapted to this repository). The class of a change is computed from the paths
+# it touches (M5), never chosen by its author; a change touching several classes takes every matching class.
+# Globs use fnmatch with ** for any depth. `always` lists what every class runs regardless (lint, oracle self-test).
+always: [lint, oracle-self-test]
+classes:
+  mi-flow:
+    title: MI flow (mediation, endpoints, inbound, tasks)
+    paths: ["integration/mi/**", "integration/mi-extensions/**"]
+  api-contract:
+    title: API or contract
+    paths: ["apim/**", ".spectral.yaml"]
+  mi-values:
+    title: MI values only (deployment config)
+    paths: ["deploy/compose/mi/**", "tests/k8s/mi-deployment.toml"]
+  ledger:
+    title: Ledger (MXTL)
+    paths: ["services/mxtl-ledger/**", "deploy/compose/mxtl/**", "deploy/compose/postgres/**"]
+  signer:
+    title: Webhook signer
+    paths: ["services/webhook-signer/**"]
+  platform:
+    title: Platform level or version (images, compose topology)
+    paths: ["deploy/compose/docker-compose.yml", "deploy/compose/dr-site.yml", "**/Dockerfile*", "renovate.json"]
+  infra:
+    title: Network, broker, gateway infrastructure, charts
+    paths: ["deploy/helm/**", "deploy/k8s/**", "deploy/environments/**", "deploy/compose/rabbitmq/**", "deploy/compose/toxiproxy/**", "tests/k8s/**", "scripts/k8s-e2e/**"]
+  ops:
+    title: Alerts, dashboards, runbooks, operator tooling
+    paths: ["deploy/observability/**", "deploy/compose/grafana/**", "tests/alerts/**", "tools/mx-ops/**", "scripts/gen_dashboards.py"]
+  credentials:
+    title: Credential or certificate handling
+    paths: ["scripts/ci/partner-token.sh", "scripts/e2e/approval.sh"]
+  harness:
+    title: Mock, harness, oracle
+    paths: ["harness/**", "mocks/**", "tests/oracle/**", "scripts/e2e/**", "tests/k6/**", "tools/demo-console/**"]
+  pipeline:
+    title: CI and deploy pipeline
+    paths: [".github/**", "scripts/ci/**", "scripts/dev-deploy.sh", "tests/ci/**", "Makefile"]
+  docs:
+    title: Documentation only (lint only)
+    paths: ["docs/**", "*.md"]

@@ -1,0 +1,37 @@
+id: RN-CPR-K4
+suite: rainy-partner
+title: Window cancelled; failing test-permit calls keep the step HELD; an OK call releases it once
+aliases:
+- K4
+tags:
+- cpr
+- window
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: cpr-window
+  case: K4
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  saga: REGISTERED
+  counters:
+    cpr.register_calls: 1
+  oracle:
+  - O26
+  - O27
+  - O28
+  - O29
+no_rerun: true
+refs:
+  handbook:
+  - CH-43
+  - CH-45
+  decisions:
+  - D-CH43-2
+timeout_s: 300

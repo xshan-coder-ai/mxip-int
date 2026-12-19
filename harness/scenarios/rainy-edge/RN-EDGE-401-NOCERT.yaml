@@ -1,0 +1,28 @@
+id: RN-EDGE-401-NOCERT
+suite: rainy-edge
+title: Valid token without client certificate, or a forged certificate header (401)
+aliases:
+- NEG-1
+- NEG-1b
+tags:
+- security
+- mtls
+classes:
+- api-contract
+- infra
+env: kind
+implemented: true
+driver:
+  group: k8s
+  case: NEG-1
+profiles:
+- ci
+then:
+  http:
+    POST /payments/v1: 401
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 300

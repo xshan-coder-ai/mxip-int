@@ -1,0 +1,36 @@
+id: RN-CPR-F5
+suite: rainy-partner
+title: 'Request fails the CPR schema in MI: step DEFECT, nothing sent'
+aliases:
+- F5
+tags:
+- cpr
+- saga
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: F5
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  saga_step: DEFECT
+  counters:
+    cpr.calls: 0
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O11
+no_rerun: true
+refs:
+  handbook:
+  - CH-45
+timeout_s: 300

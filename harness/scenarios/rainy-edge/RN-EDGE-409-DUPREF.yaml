@@ -1,0 +1,22 @@
+id: RN-EDGE-409-DUPREF
+suite: rainy-edge
+title: Second key for the same op_payment_ref is a duplicate (ledger, Testcontainers)
+tags:
+- idempotency
+classes:
+- ledger
+env: testcontainers
+implemented: true
+driver:
+  group: ledger-it
+  case: sameReferenceWithNewKeyIsADuplicate
+profiles:
+- ci
+then:
+  checks: duplicate-business-reference; no second payment
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-37
+timeout_s: 300

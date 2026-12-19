@@ -1,0 +1,29 @@
+id: RN-EDGE-OPS-READ
+suite: rainy-edge
+title: Operations GETs need a valid read token; MI paths unchanged; listener 8081 serves only ops
+aliases:
+- P1
+- P2
+- P3
+tags:
+- security
+- ops
+classes:
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: ops-access
+  case: P1-P3
+profiles:
+- ci
+- nightly
+then:
+  http:
+    GET ops without token: 401
+    GET ops wrong role: 403
+    MI paths on 8081: 404
+  oracle: []
+no_rerun: true
+timeout_s: 300

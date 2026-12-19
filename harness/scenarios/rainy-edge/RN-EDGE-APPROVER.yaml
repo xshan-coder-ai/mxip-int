@@ -1,0 +1,32 @@
+id: RN-EDGE-APPROVER
+suite: rainy-edge
+title: 'Approver token refusals on revalidation: missing, foreign, expired, other target, wrong role, replay'
+aliases:
+- A1
+tags:
+- security
+- four-eyes
+classes:
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: correction
+  case: A1
+profiles:
+- ci
+- nightly
+then:
+  http:
+    revalidate:
+    - 401
+    - 403
+    - 422
+  oracle:
+  - O17
+no_rerun: true
+refs:
+  handbook:
+  - CH-47
+timeout_s: 300

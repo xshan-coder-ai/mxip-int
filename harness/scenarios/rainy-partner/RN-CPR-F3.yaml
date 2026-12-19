@@ -1,0 +1,36 @@
+id: RN-CPR-F3
+suite: rainy-partner
+title: 'Listed CPR refusal: COMPENSATING, two-person refund, REFUNDED'
+aliases:
+- F3
+tags:
+- cpr
+- saga
+classes:
+- mi-flow
+- ledger
+env: compose
+implemented: true
+driver:
+  group: saga-recon
+  case: F3
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  saga: REFUNDED
+  http:
+    one-person release: 422
+  oracle:
+  - O1
+  - O2
+  - O4
+  - O5
+  - O10
+  - O11
+no_rerun: true
+refs:
+  handbook:
+  - CH-45
+timeout_s: 300

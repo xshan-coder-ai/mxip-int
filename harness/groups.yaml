@@ -1,0 +1,37 @@
+# Driver groups: how the catalogue's scenarios are executed today. A group is one existing script (or one demo-console
+# selftest call) that runs several cases in a fixed order on a shared stack. Scenarios point at a group and a case
+# label; M2's runner executes whole groups in `order` within a stack. Order and stacks follow .github/workflows/ci.yml
+# (job e2e), nightly-soak.yml (jobs soak, finality) and ci.yml (job k8s-e2e).
+stacks:
+  e2e-main:   { env: compose,    setup: scripts/e2e/run.sh, note: "one compose stack; state carries from group to group" }
+  soak:       { env: compose,    setup: scripts/e2e/run.sh, note: "fresh stack for the nightly soak" }
+  finality:   { env: compose,    setup: scripts/e2e/run.sh, note: "fresh stack with a 90 s finality window (MXTL_INQUIRY_FINALITYWINDOW=90s)" }
+  kind:       { env: kind,       setup: scripts/k8s-e2e/run.sh, note: "kind cluster, APIM Pattern 3 charts" }
+  ledger-it:  { env: testcontainers, setup: "none (Testcontainers starts PostgreSQL 18 and RabbitMQ 4)", note: "CI job ledger" }
+groups:
+  baseline:        { stack: e2e-main, order: 0,  command: scripts/e2e/run.sh }
+  demo-basic:      { stack: e2e-main, order: 1,  command: "python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token" }
+  demo-reset-wait: { stack: e2e-main, order: 2,  command: "python3 tools/demo-console/server.py --selftest reset_waiting" }
+  fault:           { stack: e2e-main, order: 3,  command: scripts/e2e/fault-cases.sh }
+  webhook:         { stack: e2e-main, order: 4,  command: scripts/e2e/webhook-cases.sh }
+  profile:         { stack: e2e-main, order: 5,  command: scripts/e2e/profile-cases.sh }
+  relay:           { stack: e2e-main, order: 6,  command: scripts/e2e/relay-bench.sh }
+  redrive:         { stack: e2e-main, order: 7,  command: scripts/e2e/redrive-cases.sh }
+  webhook-ops:     { stack: e2e-main, order: 8,  command: scripts/e2e/webhook-ops-cases.sh }
+  cpr-window:      { stack: e2e-main, order: 9,  command: scripts/e2e/cpr-window-cases.sh }
+  cpr-wssec:       { stack: e2e-main, order: 10, command: scripts/e2e/cpr-wssec-cases.sh }
+  saga-recon:      { stack: e2e-main, order: 11, command: scripts/e2e/saga-recon-cases.sh }
+  reversal:        { stack: e2e-main, order: 12, command: scripts/e2e/reversal-cases.sh }
+  break:           { stack: e2e-main, order: 13, command: scripts/e2e/break-cases.sh }
+  correction:      { stack: e2e-main, order: 14, command: scripts/e2e/correction-cases.sh }
+  lost-window:     { stack: e2e-main, order: 15, command: scripts/e2e/lost-window-cases.sh }
+  dr-register:     { stack: e2e-main, order: 16, command: scripts/e2e/dr-cases.sh }
+  ops-access:      { stack: e2e-main, order: 17, command: scripts/e2e/ops-access-cases.sh }
+  demo-four-eyes:  { stack: e2e-main, order: 18, command: "python3 tools/demo-console/server.py --selftest four_eyes" }
+  demo-reset:      { stack: e2e-main, order: 19, command: "python3 tools/demo-console/server.py --selftest reset" }
+  dr-drill:        { stack: e2e-main, order: 21, command: scripts/e2e/dr-drill.sh, note: "after the DC1 oracle; the oracle then runs on DC2" }
+  soak:            { stack: soak,     order: 1,  command: scripts/e2e/soak.sh }
+  order-stress:    { stack: soak,     order: 2,  command: scripts/e2e/order-stress.sh }
+  finality:        { stack: finality, order: 1,  command: scripts/e2e/finality-cases.sh }
+  k8s:             { stack: kind,     order: 0,  command: scripts/k8s-e2e/run.sh }
+  ledger-it:       { stack: ledger-it, order: 0, command: "mvn -B -ntp verify", workdir: services/mxtl-ledger, source: services/mxtl-ledger/src/test }

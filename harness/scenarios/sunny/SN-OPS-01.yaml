@@ -1,0 +1,23 @@
+id: SN-OPS-01
+suite: sunny
+title: Ledger gauges exposed and equal to the ledger
+aliases:
+- P4
+tags:
+- observability
+classes:
+- ledger
+- ops
+env: compose
+implemented: true
+driver:
+  group: ops-access
+  case: P4
+profiles:
+- ci
+- nightly
+then:
+  checks: open breaks and DR holds gauges match the tables
+  oracle: []
+no_rerun: true
+timeout_s: 300

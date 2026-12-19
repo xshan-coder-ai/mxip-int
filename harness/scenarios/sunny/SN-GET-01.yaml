@@ -1,0 +1,24 @@
+id: SN-GET-01
+suite: sunny
+title: GET status of an accepted payment through the gateway
+tags:
+- status
+classes:
+- mi-flow
+- api-contract
+- ledger
+env: compose
+implemented: true
+driver:
+  group: baseline
+  case: 6a
+profiles:
+- ci
+- nightly
+then:
+  http:
+    GET /payments/v1/{id}: 200
+  oracle:
+  - O2
+no_rerun: true
+timeout_s: 300

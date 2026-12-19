@@ -1,0 +1,22 @@
+id: CX-BROKER-LOSS
+suite: chaos
+title: 'Broker member lost; consumers detached: no message loss, no pool exhaustion'
+tags:
+- broker
+classes:
+- infra
+env: compose
+implemented: false
+gap: compose runs one RabbitMQ node; needs the three-member broker
+profiles:
+- drill
+fault_level: platform
+then:
+  checks: no loss
+  oracle:
+  - O24
+no_rerun: true
+refs:
+  handbook:
+  - T52-08
+timeout_s: 1800

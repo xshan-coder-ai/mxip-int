@@ -1,0 +1,32 @@
+id: RN-CPR-S1
+suite: rainy-partner
+title: Unsigned CPR request refused (wsse:InvalidSecurity)
+aliases:
+- S1
+tags:
+- cpr
+- ws-security
+- security
+classes:
+- mi-flow
+- ledger
+- credentials
+env: compose
+implemented: true
+driver:
+  group: cpr-wssec
+  case: S1
+profiles:
+- ci
+- nightly
+fault_level: app
+then:
+  soap_fault: wsse:InvalidSecurity
+  oracle:
+  - O11
+  - O30
+no_rerun: true
+refs:
+  handbook:
+  - CH-41
+timeout_s: 300
