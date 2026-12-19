@@ -1,0 +1,21 @@
+# MXIP target adapter: everything the generic harness core needs to know about the system under test (SUT).
+# The core holds no MXIP names; MXIP holds no reference to the harness. Driver commands, checks and config files are
+# paths inside the SUT, resolved against sut_root (or HARNESS_SUT_ROOT, which wins: set it when the harness lives
+# outside this repository).
+name: mxip
+title: MXIP reference integration platform (WSO2 APIM 4.7 + MI 4.6, MXTL ledger)
+sut_root: ../../..                      # from harness/targets/mxip/ to the repository root
+checks:                                 # the oracle's check IDs, read from its docstring (O1, O20-O22, ...)
+  from_docstring: tests/oracle/check_invariants.py
+config_files:                           # hashed into every manifest; a run on a different hash is void (D-CH52-1)
+  - deploy/compose/docker-compose.yml
+  - deploy/compose/dr-site.yml
+  - "deploy/compose/mxtl/**"
+  - "deploy/compose/mi/**"
+  - "deploy/compose/toxiproxy/**"
+  - "deploy/compose/rabbitmq/**"
+  - "deploy/compose/postgres/**"
+lab_hosts: [postgres, postgres-dc2, mxtl, mxtl-dc2, mi, apim, ngb-mock, cpr-mock, orbitpay-mock, toxiproxy, rabbitmq, sftp,
+            otel-collector, jaeger, prometheus, grafana, webhook-signer]
+owned_files: [.github/workflows/harness.yml]   # SUT-repo files that belong to the harness (removed with it)
+sut_terms: [mxip, mxtl, ngb, cpr, orbitpay, wso2, apim]   # words the core must never contain (seam check)

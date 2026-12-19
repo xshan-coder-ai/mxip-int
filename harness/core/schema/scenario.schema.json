@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "harness/schema/scenario.schema.json",
-  "title": "MXIP harness scenario",
+  "title": "Harness scenario",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "suite", "title", "tags", "classes", "env", "implemented", "profiles", "then", "no_rerun", "timeout_s"],

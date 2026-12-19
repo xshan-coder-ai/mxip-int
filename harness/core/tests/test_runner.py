@@ -1,4 +1,4 @@
-"""Self-test for harness/runner/runner.py on a fake catalogue: selection, prerequisites, case attribution, oracle
+"""Self-test for harness/core/runner.py on a fake target and SUT: selection, prerequisites, case attribution, oracle
 verdict, the D-CH57-1 flaky policy, --repeat, --dry-run and the reports."""
 import json
 import pathlib
@@ -9,9 +9,9 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
-HERE = pathlib.Path(__file__).resolve().parent
-REPO = HERE.parents[1]
-sys.path.insert(0, str(HERE))
+CORE = pathlib.Path(__file__).resolve().parents[1]
+HARNESS = CORE.parent
+sys.path.insert(0, str(CORE))
 import runner  # noqa: E402
 
 
@@ -28,7 +28,8 @@ def sc(id, group, case, oracle=("O1",), suite="rainy-partner", no_rerun=True, im
 
 class RunnerTest(unittest.TestCase):
     def make(self, scripts, scenarios, oracle_out="oracle: PASS\n", oracle_rc=0, setup_rc=0, extra_groups=None):
-        root = pathlib.Path(tempfile.mkdtemp())
+        base = pathlib.Path(tempfile.mkdtemp())
+        root = base / "sut"                          # the SUT: scripts and oracle, no harness files
         (root / "tests/oracle").mkdir(parents=True)
         (root / "tests/oracle/check_invariants.py").write_text('"""\n  O1 x\n  O9 y\n"""\n')
         (root / "s").mkdir()
@@ -40,11 +41,11 @@ class RunnerTest(unittest.TestCase):
         groups.update(extra_groups or {})
         for name, body in scripts.items():
             (root / f"s/{name}.sh").write_text(body)
-        h = root / "harness"
-        (h / "schema").mkdir(parents=True)
-        for f in ("scenario.schema.json", "maps.schema.json"):
-            (h / "schema" / f).write_text((REPO / "harness/schema" / f).read_text())
-        (h / "groups.yaml").write_text(yaml.safe_dump({"config_files": ["s/*.sh"], "stacks": {
+        h = base / "harness" / "targets" / "demo"   # the target adapter, outside the SUT
+        h.mkdir(parents=True)
+        (h / "target.yaml").write_text(yaml.safe_dump({"name": "demo", "sut_root": "../../../sut", "config_files": ["s/*.sh"],
+                                                      "checks": {"from_docstring": "tests/oracle/check_invariants.py"}}))
+        (h / "groups.yaml").write_text(yaml.safe_dump({"stacks": {
             "main": {"env": "compose", "setup": "bash s/setup.sh", "teardown": "echo down"}}, "groups": groups}))
         (h / "classes.yaml").write_text(yaml.safe_dump({"always": ["lint"], "classes": {"ledger": {"title": "L", "paths": ["x/**"]}}}))
         (h / "coverage.yaml").write_text(yaml.safe_dump({"items": {"CH-38": {}}}))
@@ -53,12 +54,12 @@ class RunnerTest(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(yaml.safe_dump(s))
         self.root = root
+        self.target = runner.lint.Target(h)
         return root
 
     def go(self, *argv):
-        args = runner.parse(list(argv) + ["--reports", str(self.root / "reports")])
-        cat = runner.lint.load(self.root)
-        return runner.run(args, cat, self.root)
+        args = runner.parse(list(argv) + ["--reports", str(self.root.parent / "reports")])
+        return runner.run(args, self.target)
 
     def status(self, v, sid):
         return v["results"][sid]["status"]
@@ -188,7 +189,7 @@ class RunnerTest(unittest.TestCase):
         self.make({"g1": self.G_OK, "g2": "exit 0\n"},
                   [sc("RN-A", "g1", "A"), sc("RN-P", None, None, implemented=False)],
                   )
-        (self.root / "harness/coverage.yaml").write_text(yaml.safe_dump({"items": {"CH-38": {}}}))
+        (self.target.dir / "coverage.yaml").write_text(yaml.safe_dump({"items": {"CH-38": {}}}))
         m, v, out = self.go("--profile", "ci")
         self.assertEqual(self.status(v, "RN-P"), "planned")
         self.assertEqual(v["verdict"], "PASS")
@@ -217,10 +218,24 @@ class RunnerTest(unittest.TestCase):
         self.assertNotEqual(h1, h2)
         self.assertIn("s/setup.sh", files)
 
-    def test_repository_ci_plan_matches_the_e2e_order(self):
-        cat = runner.lint.load(REPO)
-        args = runner.parse(["--profile", "ci", "--dry-run", "--reports", tempfile.mkdtemp()])
-        m, v, out = runner.run(args, cat, REPO)
+    def test_sut_untouched_and_reports_outside_it(self):
+        self.make({"g1": self.G_OK, "g2": "exit 0\n"}, [sc("RN-A", "g1", "A")])
+        before = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*"))
+        m, v, out = self.go("--profile", "ci")
+        after = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*"))
+        self.assertEqual(before, after)
+        self.assertNotIn(str(self.root), str(out))
+        self.assertEqual(m["target"], "demo")
+
+    def test_bundled_target_plans_in_order(self):
+        targets = [d for d in (HARNESS / "targets").iterdir() if (d / "target.yaml").exists()]
+        for d in targets:
+            t = runner.lint.Target(d)
+            args = runner.parse(["--profile", "ci", "--dry-run", "--reports", tempfile.mkdtemp()])
+            m, v, out = runner.run(args, t)
+            for p in m["plan"]:
+                orders = [t_ for t_ in p["groups"]]
+                self.assertTrue(orders, p)
         e2e = next(p for p in m["plan"] if p["stack"] == "e2e-main")
         names = [g["group"] for g in e2e["groups"]]
         self.assertEqual(names[0], "baseline")

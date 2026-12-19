@@ -245,21 +245,6 @@ repo.maven.apache.org rate-limits shared CI egress. Change it with the repositor
 (`none` = Maven Central directly). Locally nothing changes: `MAVEN_MIRROR` is empty unless you export one, e.g.
 `MAVEN_MIRROR=https://maven-central.storage-download.googleapis.com/maven2/ make build`.
 
-## Test and stress harness (M38, in progress)
-
-`harness/` holds one catalogue of every scenario (119 today: 102 wrapping existing cases, 17 planned with a gap
-reason), the driver groups that run them, the change classes (D-CH57-1) and the coverage map. See `harness/README.md`.
-
-```bash
-make harness-lint                                   # lint + coverage gate; writes reports/coverage-matrix.md
-./harness/run.sh --profile ci                       # run what a PR runs; reports in reports/<run-id>/
-./harness/run.sh --scenario RN-NGB-B --dry-run      # plan only: groups, commands, config hash
-python3 -m unittest discover -s harness/lint -p 'test_*.py' -v     # lint self-test
-python3 -m unittest discover -s harness/runner -p 'test_*.py' -v   # runner self-test
-```
-
-Trace capture, presets, class-based CI selection and the console follow in H3-H6.
-
 ## Release checklist
 
 Work through it for every release to an environment beyond the lab; record the answers in the release ticket.

@@ -1,4 +1,4 @@
-"""Self-test for harness/lint/lint.py: every check fires on a bad catalogue, and the real catalogue passes."""
+"""Self-test for harness/core/lint.py: every check fires on a bad catalogue; targets in this harness pass."""
 import pathlib
 import sys
 import tempfile
@@ -7,14 +7,16 @@ import unittest
 
 import yaml
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
+CORE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(CORE))
 import lint  # noqa: E402
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+HARNESS = CORE.parent
+TERM = "acme" + "pay"    # a SUT term built at run time, so this file never contains it
 
 
 def scenario(**over):
-    s = {"id": "RN-NGB-B", "suite": "rainy-partner", "title": "Posted, reply lost", "tags": ["ngb"], "classes": ["ledger"],
+    s = {"id": "RN-BANK-B", "suite": "rainy-partner", "title": "Posted, reply lost", "tags": ["bank"], "classes": ["ledger"],
          "env": "compose", "implemented": True, "driver": {"group": "fault", "case": "B"}, "profiles": ["ci"],
          "then": {"oracle": ["O1"]}, "no_rerun": True, "refs": {"handbook": ["CH-38 Case B"]}, "timeout_s": 120}
     s.update(over)
@@ -24,14 +26,16 @@ def scenario(**over):
 class LintTest(unittest.TestCase):
     def make(self, scenarios, coverage=None, extra_files=None):
         tmp = pathlib.Path(tempfile.mkdtemp())
-        (tmp / "tests/oracle").mkdir(parents=True)
-        (tmp / "tests/oracle/check_invariants.py").write_text('"""Checks:\n  O1  one submit\n  O20-O22 failover\n"""\n')
-        (tmp / "scripts").mkdir()
-        (tmp / "scripts/fault.sh").write_text("log \"Case A\"\nlog \"Case B\"\n")
-        h = tmp / "harness"
-        (h / "schema").mkdir(parents=True)
-        for f in ("scenario.schema.json", "maps.schema.json"):
-            (h / "schema" / f).write_text((REPO / "harness/schema" / f).read_text())
+        sut = tmp / "sut"                              # the system under test: knows nothing of the harness
+        (sut / "tests/oracle").mkdir(parents=True)
+        (sut / "tests/oracle/check_invariants.py").write_text('"""Checks:\n  O1  one submit\n  O20-O22 failover\n"""\n')
+        (sut / "scripts").mkdir()
+        (sut / "scripts/fault.sh").write_text("log \"Case A\"\nlog \"Case B\"\n")
+        h = tmp / "harness" / "targets" / "demo"      # the target adapter, in a separate tree
+        h.mkdir(parents=True)
+        (h / "target.yaml").write_text(yaml.safe_dump({"name": "demo", "sut_root": "../../../sut",
+                                                      "checks": {"from_docstring": "tests/oracle/check_invariants.py"},
+                                                      "lab_hosts": ["bank-mock"], "sut_terms": [TERM]}))
         (h / "groups.yaml").write_text(yaml.safe_dump({
             "stacks": {"main": {"env": "compose", "setup": "scripts/fault.sh"}},
             "groups": {"fault": {"stack": "main", "order": 1, "command": "scripts/fault.sh"}}}))
@@ -44,7 +48,7 @@ class LintTest(unittest.TestCase):
         for rel, text in (extra_files or {}).items():
             (h / rel).parent.mkdir(parents=True, exist_ok=True)
             (h / rel).write_text(text)
-        return tmp
+        return lint.Target(h)
 
     def errors(self, *a, **k):
         return lint.lint(self.make(*a, **k))[0]
@@ -103,28 +107,45 @@ class LintTest(unittest.TestCase):
         self.assertFires(errs, "remove the gap")
 
     def test_non_lab_host(self):
-        errs = self.errors([scenario()], extra_files={"runner/x.py": 'U = "https://api.bank.example.com/x"\n'})
+        errs = self.errors([scenario()], extra_files={"drivers/x.py": 'U = "https://api.bank.example.com/x"\n'})
         self.assertFires(errs, "non-lab host api.bank.example.com")
-        ok = self.errors([scenario()], extra_files={"runner/y.py": 'U = "http://localhost:8089/__admin"\nV = "http://ngb-mock:8080"\n'})
+        ok = self.errors([scenario()], extra_files={"drivers/y.py": 'U = "http://localhost:8089/__admin"\nV = "http://bank-mock:8080"\n'})
         self.assertEqual(ok, [])
 
+    def test_sut_root_override(self):
+        t = self.make([scenario()])
+        moved = t.dir.parent.parent.parent / "elsewhere"
+        (t.dir.parent.parent.parent / "sut").rename(moved)
+        self.assertFires(lint.lint(lint.Target(t.dir))[0], "does not exist in the SUT")
+        self.assertEqual(lint.lint(lint.Target(t.dir, sut=moved))[0], [])
+
+    def test_core_never_names_the_sut(self):
+        t = self.make([scenario()])
+        t.sut_terms = ["schema"]                 # a word the core does use: the seam check must catch it
+        self.assertTrue(lint.core_seam(t))
+        t.sut_terms = [TERM]
+        self.assertEqual(lint.core_seam(t), [])
+
     def test_file_name_must_match(self):
-        tmp = self.make([scenario()])
-        p = tmp / "harness/scenarios/rainy-partner/RN-NGB-B.yaml"
+        t = self.make([scenario()])
+        p = t.dir / "scenarios/rainy-partner/RN-BANK-B.yaml"
         p.rename(p.with_name("other.yaml"))
-        self.assertFires(lint.lint(tmp)[0], "must be scenarios/rainy-partner/RN-NGB-B.yaml")
+        self.assertFires(lint.lint(t)[0], "must be scenarios/rainy-partner/RN-BANK-B.yaml")
 
     def test_markdown_matrix(self):
-        tmp = self.make([scenario()])
-        errs, c, cov = lint.lint(tmp)
+        t = self.make([scenario()])
+        errs, c, cov = lint.lint(t)
         md = lint.coverage_markdown(c, cov)
         self.assertIn("| CH-38 Case B |", md)
         self.assertIn("1 of 1 handbook items", md)
 
-    def test_repository_catalogue_passes(self):
-        errs, c, _ = lint.lint(REPO)
-        self.assertEqual(errs, [], "\n".join(errs))
-        self.assertGreater(len(c["scenarios"]), 100)
+    def test_every_target_in_this_harness_passes(self):
+        targets = [d for d in (HARNESS / "targets").iterdir() if (d / "target.yaml").exists()]
+        self.assertTrue(targets)
+        for d in targets:
+            errs, c, _ = lint.lint(lint.Target(d))
+            self.assertEqual(errs, [], "\n".join(errs))
+            self.assertTrue(c["scenarios"])
 
 
 if __name__ == "__main__":

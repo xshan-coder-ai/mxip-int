@@ -7,8 +7,6 @@
 # selftest: demo-console lines "== <title>: PASS|FAIL" (titles in `cases`); whole: the group passes or fails as one.
 # kind: oracle groups run tests/oracle/check_invariants.py; each break (O<n> ...) fails the scenarios it judges that
 # list that check, and the run.
-config_files: [deploy/compose/docker-compose.yml, deploy/compose/dr-site.yml, "deploy/compose/mxtl/**", "deploy/compose/mi/**",
-               "deploy/compose/toxiproxy/**", "deploy/compose/rabbitmq/**", "deploy/compose/postgres/**"]
 stacks:
   e2e-main:   { env: compose,    setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml --profile dr down -v", note: "one compose stack; state carries from group to group" }
   soak:       { env: compose,    setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack for the nightly soak" }

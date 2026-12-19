@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Single entry point for the MXIP test and stress harness (M38). See harness/README.md.
-#   ./harness/run.sh --profile ci                 # what a PR runs
-#   ./harness/run.sh --suite rainy-partner --tag ngb
-#   ./harness/run.sh --scenario RN-NGB-B --dry-run
+# Entry point of the test and stress harness. Works from inside the SUT repository or from a separate checkout:
+#   ./harness/run.sh --profile ci                          # target found under harness/targets (one target: no flag)
+#   HARNESS_SUT_ROOT=/path/to/sut ./run.sh --target mxip   # harness extracted to its own repository
 set -euo pipefail
-cd "$(dirname "$0")/.."
-exec python3 harness/runner/runner.py "$@"
+exec python3 "$(cd "$(dirname "$0")" && pwd)/core/runner.py" "$@"

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Harness runner (M38 H2): selects scenarios from the catalogue, runs their driver groups on the right stack in CI
-order, runs the oracle, and writes the verdict and reports to reports/<run-id>/.
+"""Harness runner: selects scenarios from a target's catalogue, runs their driver groups on the right stack in order,
+runs the target's oracle, and writes the verdict and reports to <harness>/reports/<run-id>/.
+
+Generic core: commands run inside the SUT root given by the target adapter (or HARNESS_SUT_ROOT); the runner never
+writes into the SUT.
 
 Verdict (D-CH52-1, D-CH57-1):
   * a scenario passes only if its driver case passed and no oracle break hit a check listed in its then.oracle;
@@ -26,9 +29,8 @@ import time
 from xml.sax.saxutils import escape
 
 HERE = pathlib.Path(__file__).resolve()
-REPO = HERE.parents[2]
-sys.path.insert(0, str(REPO / "harness" / "lint"))
-import lint  # noqa: E402  (catalogue loading, case labels, coverage matrix)
+sys.path.insert(0, str(HERE.parent))
+import lint  # noqa: E402  (target, catalogue loading, case labels, coverage matrix)
 
 BREAK_RE = re.compile(r"^BREAK (O\d+)\b(.*)$")
 STATUSES = ("passed", "failed", "flaky", "not-run", "planned")
@@ -191,10 +193,12 @@ def git_commit(root):
         return "unknown"
 
 
-def run(args, catalogue, root, executor=default_exec, now=None):
+def run(args, target, executor=default_exec, now=None):
+    catalogue = lint.load(target)
+    root = target.sut
     now = now or dt.datetime.now(dt.timezone.utc)
     run_id = args.run_id or now.strftime("%Y-%m-%dT%H%M%S")
-    out_dir = pathlib.Path(args.reports) / run_id
+    out_dir = pathlib.Path(args.reports or target.harness / "reports") / run_id
     groups = catalogue["groups"]["groups"]
     stacks = catalogue["groups"]["stacks"]
     selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env)
@@ -204,9 +208,10 @@ def run(args, catalogue, root, executor=default_exec, now=None):
         if unknown:
             raise SystemExit(f"unknown scenario id or alias: {', '.join(unknown)}")
     steps = plan(catalogue, selected, prereqs=not args.no_prereqs)
-    chash, cfiles = config_hash(root, catalogue["groups"].get("config_files", []))
+    chash, cfiles = config_hash(root, target.config_files)
     manifest = {
-        "run_id": run_id, "started": now.isoformat(), "commit": git_commit(root), "profile": args.profile,
+        "run_id": run_id, "target": target.name, "sut": str(root), "started": now.isoformat(), "commit": git_commit(root),
+        "profile": args.profile,
         "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env},
         "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs,
         "config_hash": chash, "config_files": cfiles,
@@ -307,12 +312,12 @@ def run(args, catalogue, root, executor=default_exec, now=None):
                          and not any(r["status"] == "failed" for r in results.values())) else "FAIL"
     manifest["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
     verdict_doc = {"verdict": verdict, "results": results, "groups": group_runs, "oracle": oracle_runs}
-    write_reports(out_dir, manifest, verdict_doc, catalogue, selected, root, args)
+    write_reports(out_dir, manifest, verdict_doc, catalogue, selected, target, args)
     return manifest, verdict_doc, out_dir
 
 
 # ------------------------------------------------------------------ reports
-def write_reports(out_dir, manifest, v, catalogue, selected, root, args):
+def write_reports(out_dir, manifest, v, catalogue, selected, target, args):
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest["verdict"] = v["verdict"]
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
@@ -327,7 +332,7 @@ def write_reports(out_dir, manifest, v, catalogue, selected, root, args):
     (out_dir / "results.json").write_text(json.dumps(v["results"], indent=2))
     (out_dir / "junit.xml").write_text(junit(v, catalogue, selected))
     (out_dir / "summary.md").write_text(summary(manifest, v, catalogue, selected, args))
-    errs, cat, cov = lint.lint(root)
+    errs, cat, cov = lint.lint(target)
     (out_dir / "coverage-matrix.md").write_text(lint.coverage_markdown(cat, cov))
     (out_dir / "baseline-diff.md").write_text(baseline_diff(out_dir, manifest, v))
 
@@ -339,7 +344,7 @@ def junit(v, catalogue, selected):
     secs = {}
     for g in v["groups"]:
         secs[g["group"]] = secs.get(g["group"], 0) + g["seconds"]
-    xml = ['<?xml version="1.0" encoding="UTF-8"?>', f'<testsuites name="mxip-harness" verdict="{v["verdict"]}">']
+    xml = ['<?xml version="1.0" encoding="UTF-8"?>', f'<testsuites name="{escape(catalogue["target"].get("name", "harness"))}-harness" verdict="{v["verdict"]}">']
     for suite in sorted(by_suite):
         ss = by_suite[suite]
         rs = [v["results"][s["id"]] for s in ss]
@@ -448,7 +453,9 @@ def parse(argv):
     ap.add_argument("--no-prereqs", action="store_true", help="run only the selected groups (stack already prepared)")
     ap.add_argument("--keep-stack", action="store_true", help="skip stack teardown")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--reports", default=str(REPO / "reports"))
+    ap.add_argument("--reports", help="report directory (default: <harness>/reports)")
+    ap.add_argument("--target", help="target name or directory (default: HARNESS_TARGET or the only target)")
+    ap.add_argument("--sut", help="SUT root (default: HARNESS_SUT_ROOT or the target's sut_root)")
     ap.add_argument("--run-id")
     ap.add_argument("--preset")
     ap.add_argument("--set", action="append", dest="overrides")
@@ -471,14 +478,14 @@ def parse(argv):
 
 def main(argv=None):
     args = parse(argv if argv is not None else sys.argv[1:])
-    catalogue = lint.load(REPO)
-    errs = lint.lint(REPO)[0]
+    target = lint.find_target(args.target, args.sut)
+    errs = lint.lint(target)[0]
     if errs:
-        print("catalogue lint failed; fix it first (make harness-lint):", *errs[:10], sep="\n  ")
+        print("catalogue lint failed; fix it first (harness/core/lint.py):", *errs[:10], sep="\n  ")
         return 2
-    manifest, v, out_dir = run(args, catalogue, REPO)
+    manifest, v, out_dir = run(args, target)
     if args.dry_run:
-        print(f"dry run {manifest['run_id']}: {len(manifest['selected'])} scenarios, config {manifest['config_hash']}, seed {manifest['seed']}")
+        print(f"dry run {manifest['run_id']} (target {target.name}, SUT {target.sut}): {len(manifest['selected'])} scenarios, config {manifest['config_hash']}, seed {manifest['seed']}")
         for p in manifest["plan"]:
             print(f"  stack {p['stack']} ({p['env']}):")
             for g in p["groups"]:

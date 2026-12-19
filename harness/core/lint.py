@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
-"""Harness catalogue lint (M1): schemas, IDs, drivers, oracle checks, change classes, coverage gate and lab-only hosts.
+"""Harness catalogue lint: schemas, IDs, drivers, oracle checks, change classes, coverage gate and lab-only hosts.
+
+Generic core: it knows nothing of the system under test (SUT). A target adapter (targets/<name>/target.yaml plus its
+catalogue) says where the SUT is, which checks its oracle implements and which hosts are lab hosts.
 
 Checks, each an error unless stated:
   schema     every scenario and map file validates against harness/schema (a small built-in validator, no deps)
   ids        unique scenario IDs; file name = <id>.yaml under scenarios/<suite>/; aliases unique and never an ID
   drivers    implemented scenarios name an existing group and case and carry no gap; planned ones carry a gap and no
              driver; the group's stack exists and its env matches the scenario; the group's script exists
-  oracle     every then.oracle entry is a check the oracle implements (read from tests/oracle/check_invariants.py)
+  oracle     every then.oracle entry is a check the target's oracle implements (target.yaml checks)
   classes    every scenario class is defined in classes.yaml
   coverage   every refs.handbook item is registered in coverage.yaml; every item has an implemented scenario or a
              `gap:` with its reason (the coverage gate); listed scenarios exist
-  hosts      any URL in harness/ points at a lab host (localhost, compose service, kind service), never a partner
-Usage: harness/lint/lint.py [--root .] [--markdown reports/coverage-matrix.md] [--quiet]
+  hosts      any URL in the harness points at a lab host (localhost, target lab_hosts, kind service), never a partner
+  seam       the core never names the SUT (target sut_terms); the SUT never references the harness (seam_check)
+Usage: harness/core/lint.py [--target NAME] [--sut DIR] [--markdown reports/coverage-matrix.md] [--quiet]
 """
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
 
 import yaml
 
-LAB_HOSTS = {"localhost", "127.0.0.1", "[::1]", "0.0.0.0", "postgres", "postgres-dc2", "mxtl", "mxtl-dc2", "mi", "apim",
-             "ngb-mock", "cpr-mock", "orbitpay-mock", "toxiproxy", "rabbitmq", "sftp", "otel-collector", "jaeger",
-             "prometheus", "grafana", "webhook-signer", "json-schema.org"}
+CORE = pathlib.Path(__file__).resolve().parent
+HARNESS = CORE.parent
+GENERIC_HOSTS = {"localhost", "127.0.0.1", "[::1]", "0.0.0.0", "json-schema.org"}
 LAB_SUFFIXES = (".localhost", ".test", ".svc", ".svc.cluster.local", ".kind")
 URL_RE = re.compile(r"\bhttps?://([A-Za-z0-9.\-\[\]:]+?)(?::\d+)?(?=[/\s\"'`)>,]|$)")
 TEXT_EXT = {".yaml", ".yml", ".json", ".sh", ".py", ".js", ".ts", ".html", ".css", ".md", ".txt", ".toml"}
@@ -78,37 +83,70 @@ def validate(inst, schema, root, path="$"):
 
 
 # ---------------------------------------------------------------- loading
-def oracle_checks(root: pathlib.Path):
-    """Check IDs the oracle implements, from its docstring (O1, O20-O22, ...)."""
-    src = (root / "tests/oracle/check_invariants.py").read_text()
-    doc = src.split('"""')[1]
-    ids = set()
-    for a, b in re.findall(r"\bO(\d+)(?:-O(\d+))?\b", doc):
-        ids.update(f"O{n}" for n in range(int(a), int(b or a) + 1))
+class Target:
+    """A target adapter: catalogue directory, SUT root and what the core needs to know about the SUT."""
+
+    def __init__(self, directory, sut=None):
+        self.dir = pathlib.Path(directory).resolve()
+        self.cfg = yaml.safe_load((self.dir / "target.yaml").read_text())
+        self.name = self.cfg.get("name", self.dir.name)
+        root = sut or os.environ.get("HARNESS_SUT_ROOT") or (self.dir / self.cfg.get("sut_root", ".")).resolve()
+        self.sut = pathlib.Path(root).resolve()
+        self.harness = self.dir.parent.parent
+        self.lab_hosts = GENERIC_HOSTS | set(self.cfg.get("lab_hosts", []))
+        self.config_files = self.cfg.get("config_files", [])
+        self.sut_terms = [t.lower() for t in self.cfg.get("sut_terms", [])]
+
+
+def find_target(name=None, sut=None, harness=HARNESS):
+    """--target, else HARNESS_TARGET, else the only target under harness/targets."""
+    name = name or os.environ.get("HARNESS_TARGET")
+    if not name:
+        found = sorted(d.name for d in (harness / "targets").iterdir() if (d / "target.yaml").exists())
+        if len(found) != 1:
+            raise SystemExit(f"choose a target with --target or HARNESS_TARGET (found: {', '.join(found) or 'none'})")
+        name = found[0]
+    p = pathlib.Path(name)
+    directory = p if (p / "target.yaml").exists() else harness / "targets" / name
+    if not (directory / "target.yaml").exists():
+        raise SystemExit(f"no target {name!r}: expected {directory / 'target.yaml'}")
+    return Target(directory, sut)
+
+
+def oracle_checks(target: Target):
+    """Check IDs the target's oracle implements: an explicit list, or parsed from a docstring (O1, O20-O22, ...)."""
+    cfg = target.cfg.get("checks", {})
+    ids = set(cfg.get("list", []))
+    if cfg.get("from_docstring"):
+        src = (target.sut / cfg["from_docstring"]).read_text()
+        doc = src.split('"""')[1]
+        for a, b in re.findall(r"\bO(\d+)(?:-O(\d+))?\b", doc):
+            ids.update(f"O{n}" for n in range(int(a), int(b or a) + 1))
     return ids
 
 
-def load(root: pathlib.Path):
-    h = root / "harness"
+def load(target: Target):
     scen = {}
-    for p in sorted((h / "scenarios").glob("*/*.yaml")):
+    for p in sorted((target.dir / "scenarios").glob("*/*.yaml")):
         scen[p] = yaml.safe_load(p.read_text())
     return {
         "scenarios": scen,
-        "groups": yaml.safe_load((h / "groups.yaml").read_text()),
-        "classes": yaml.safe_load((h / "classes.yaml").read_text()),
-        "coverage": yaml.safe_load((h / "coverage.yaml").read_text()),
-        "schema": json.loads((h / "schema/scenario.schema.json").read_text()),
-        "maps": json.loads((h / "schema/maps.schema.json").read_text()),
+        "target": target.cfg,
+        "groups": yaml.safe_load((target.dir / "groups.yaml").read_text()),
+        "classes": yaml.safe_load((target.dir / "classes.yaml").read_text()),
+        "coverage": yaml.safe_load((target.dir / "coverage.yaml").read_text()),
+        "schema": json.loads((CORE / "schema/scenario.schema.json").read_text()),
+        "maps": json.loads((CORE / "schema/maps.schema.json").read_text()),
     }
 
 
 # ---------------------------------------------------------------- checks
-def lint(root: pathlib.Path):
-    c = load(root)
-    errs, rel = [], lambda p: p.relative_to(root).as_posix()
-    for name in ("groups", "classes", "coverage"):
-        errs += [f"harness/{name}.yaml {e}" for e in validate(c[name], {"$ref": f"#/$defs/{name}"}, c["maps"])]
+def lint(target: Target):
+    c = load(target)
+    root = target.sut
+    errs, rel = [], lambda p: p.relative_to(target.harness).as_posix()
+    for name in ("target", "groups", "classes", "coverage"):
+        errs += [f"targets/{target.name}/{name}.yaml {e}" for e in validate(c[name], {"$ref": f"#/$defs/{name}"}, c["maps"])]
     stacks = c["groups"].get("stacks", {})
     groups = c["groups"].get("groups", {})
     for g, d in groups.items():
@@ -117,8 +155,14 @@ def lint(root: pathlib.Path):
         cmd = d.get("command", "").split()
         script = next((x for x in cmd if x.endswith((".sh", ".py"))), None)
         if script and not (root / script).exists():
-            errs.append(f"groups.yaml {g}: {script} does not exist")
-    known_checks = oracle_checks(root)
+            errs.append(f"groups.yaml {g}: {script} does not exist in the SUT ({root})")
+    if not root.is_dir():
+        errs.append(f"SUT root {root} does not exist (set sut_root in target.yaml, --sut or HARNESS_SUT_ROOT)")
+    try:
+        known_checks = oracle_checks(target)
+    except (FileNotFoundError, IndexError) as e:
+        errs.append(f"target checks source missing or unreadable in the SUT: {e}")
+        known_checks = set()
     classes = set(c["classes"].get("classes", {}))
     items = c["coverage"].get("items", {})
     ids, aliases = {}, {}
@@ -162,7 +206,7 @@ def lint(root: pathlib.Path):
                 errs.append(f"{where}: planned scenario needs a gap reason")
         for o in s["then"]["oracle"]:
             if o not in known_checks:
-                errs.append(f"{where}: oracle check {o} is not implemented by tests/oracle/check_invariants.py")
+                errs.append(f"{where}: oracle check {o} is not implemented by the target's oracle")
         for k in s["classes"]:
             if k not in classes:
                 errs.append(f"{where}: unknown class {k}")
@@ -187,7 +231,8 @@ def lint(root: pathlib.Path):
             errs.append(f"coverage gate: {k} has no implemented scenario and no gap reason")
         if implemented_by_item[k] and it.get("gap"):
             errs.append(f"coverage.yaml {k}: gap listed but {implemented_by_item[k][0]} implements it; remove the gap")
-    errs += lint_hosts(root)
+    errs += lint_hosts(target)
+    errs += core_seam(target)
     cov = {"items": items, "implemented": implemented_by_item, "planned": planned_by_item}
     return errs, c, cov
 
@@ -221,17 +266,33 @@ def missing_case(root: pathlib.Path, command: str, case: str, source: str = None
     return None
 
 
-def lint_hosts(root: pathlib.Path):
+def lint_hosts(target: Target):
+    """Every URL in the core and in this target points at a lab host."""
     errs = []
-    for p in sorted((root / "harness").rglob("*")):
-        if not p.is_file() or p.suffix not in TEXT_EXT or "fixtures" in p.parts or p.name == "test_lint.py":
+    for base in (CORE, target.dir):
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix not in TEXT_EXT or "fixtures" in p.parts or p.name.startswith("test_"):
+                continue
+            for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+                for host in URL_RE.findall(line):
+                    h = host.lower().split(":")[0] if not host.startswith("[") else host.lower()
+                    if h in target.lab_hosts or h.endswith(LAB_SUFFIXES):
+                        continue
+                    errs.append(f"{p.relative_to(target.harness).as_posix()}:{n}: non-lab host {host} (lab hosts only)")
+    return errs
+
+
+def core_seam(target: Target):
+    """The generic core must not name the SUT: no target sut_terms in core code, schemas or tests."""
+    errs = []
+    for p in sorted(CORE.rglob("*")):
+        if not p.is_file() or p.suffix not in TEXT_EXT:
             continue
         for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
-            for host in URL_RE.findall(line):
-                h = host.lower().split(":")[0] if not host.startswith("[") else host.lower()
-                if h in LAB_HOSTS or h.endswith(LAB_SUFFIXES):
-                    continue
-                errs.append(f"{p.relative_to(root).as_posix()}:{n}: non-lab host {host} (harness targets lab hosts only)")
+            low = line.lower()
+            for t in target.sut_terms:
+                if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", low):
+                    errs.append(f"core/{p.relative_to(CORE).as_posix()}:{n}: names the SUT ({t!r}); keep SUT knowledge in the target")
     return errs
 
 
@@ -257,12 +318,13 @@ def coverage_markdown(c, cov):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parents[2]))
+    ap.add_argument("--target", help="target name under harness/targets or a target directory (default: HARNESS_TARGET or the only target)")
+    ap.add_argument("--sut", help="SUT root (default: HARNESS_SUT_ROOT or the target's sut_root)")
     ap.add_argument("--markdown", help="write the coverage matrix here")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
-    root = pathlib.Path(a.root)
-    errs, c, cov = lint(root)
+    target = find_target(a.target, a.sut)
+    errs, c, cov = lint(target)
     n = len(c["scenarios"])
     impl = sum(1 for s in c["scenarios"].values() if isinstance(s, dict) and s.get("implemented"))
     items = cov["items"]
@@ -272,8 +334,8 @@ def main(argv=None):
         out = pathlib.Path(a.markdown)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(coverage_markdown(c, cov))
-    print(f"catalogue: {n} scenarios ({impl} implemented, {n - impl} planned); coverage {covered}/{len(items)} "
-          f"handbook items implemented, {len(gaps)} open gaps")
+    print(f"target {target.name} (SUT {target.sut}): {n} scenarios ({impl} implemented, {n - impl} planned); "
+          f"coverage {covered}/{len(items)} items implemented, {len(gaps)} open gaps")
     if not a.quiet and gaps:
         for k in sorted(gaps):
             print(f"  gap {k}: {items[k].get('gap')}")

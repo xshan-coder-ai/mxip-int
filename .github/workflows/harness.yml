@@ -1,0 +1,43 @@
+name: harness
+
+# Test and stress harness (harness/). Owned by the harness, not by MXIP: deleting harness/ and this file removes the
+# harness completely; MXIP's own workflows never reference it (checked by the seam step below).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalogue:
+    name: Harness seam, catalogue lint, coverage gate, self-tests, CI plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+      - name: Seam (MXIP never references the harness; the core never names MXIP)
+        run: python3 harness/core/seam_check.py --target mxip
+      - name: Core self-tests (lint, runner) and target tests
+        run: |
+          python3 -m unittest discover -s harness/core/tests -p 'test_*.py' -v
+          python3 -m unittest discover -s harness/targets/mxip/tests -p 'test_*.py' -v
+      - name: Catalogue lint + coverage gate
+        run: python3 harness/core/lint.py --target mxip --markdown harness-report/coverage-matrix.md
+      - name: Portable (harness copied outside the repository, SUT given by HARNESS_SUT_ROOT)
+        run: |
+          cp -r harness "$RUNNER_TEMP/harness-standalone"
+          HARNESS_SUT_ROOT="$PWD" python3 "$RUNNER_TEMP/harness-standalone/core/lint.py" --target mxip --quiet
+          HARNESS_SUT_ROOT="$PWD" "$RUNNER_TEMP/harness-standalone/run.sh" --target mxip --profile ci --dry-run --reports harness-report --run-id ci-plan-standalone
+      - name: CI plan (dry run)
+        run: ./harness/run.sh --target mxip --profile ci --dry-run --reports harness-report --run-id ci-plan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: harness-report, path: harness-report/, if-no-files-found: ignore }

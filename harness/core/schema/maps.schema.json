@@ -1,12 +1,23 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "harness/schema/maps.schema.json",
-  "title": "MXIP harness maps: groups.yaml, classes.yaml, coverage.yaml",
+  "title": "Harness maps: target.yaml, groups.yaml, classes.yaml, coverage.yaml",
   "$defs": {
+    "target": {
+      "type": "object", "additionalProperties": false, "required": ["name", "sut_root", "checks"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9-]+$"}, "title": {"type": "string"}, "sut_root": {"type": "string"},
+        "checks": {"type": "object", "additionalProperties": false,
+                   "properties": {"from_docstring": {"type": "string"}, "list": {"type": "array", "items": {"type": "string"}}}},
+        "config_files": {"type": "array", "items": {"type": "string"}},
+        "lab_hosts": {"type": "array", "items": {"type": "string"}},
+        "owned_files": {"type": "array", "items": {"type": "string"}},
+        "sut_terms": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "groups": {
       "type": "object", "additionalProperties": false, "required": ["stacks", "groups"],
       "properties": {
-        "config_files": {"type": "array", "items": {"type": "string"}},
         "stacks": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["env"],
           "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "teardown": {"type": "string"}, "note": {"type": "string"}}}},
