@@ -1,0 +1,21 @@
+# Built-in preset (read-only). Durations are CH-52 placeholders (Q-059).
+name: P3
+title: Catch-up
+builtin: true
+source: CH-52 TBL-CH52-02 P3; T52-03
+description: '25 POST/s with NGB at 14 s for 30 min, then NGB recovers: backlog to 20,000, 503 above it, drain about 20 min,
+  never more than L calls.'
+values:
+  post: 25
+  get: 10
+  ramp: 5
+  steady: 30
+  step: 100
+  spike_rate: 10
+  spike_min: 20
+  lat: fixed
+  med: 1200
+  fi: ngb_slow_14s
+  fat: 0
+  fdur: 30
+  flevel: app

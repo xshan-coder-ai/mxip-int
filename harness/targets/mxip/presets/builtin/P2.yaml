@@ -1,0 +1,17 @@
+# Built-in preset (read-only). Durations are CH-52 placeholders (Q-059).
+name: P2
+title: Month-end
+builtin: true
+source: CH-52 TBL-CH52-02 P2; T52-02
+description: 'P1 with 25 POST/s + 10 GET/s for 15 min and a step ramp to 120 %: p95 accept < 2 s, dispatch about 26/s, knee
+  above P2.'
+values:
+  post: 25
+  get: 10
+  ramp: 15
+  steady: 15
+  step: 120
+  spike_rate: 0
+  lat: fixed
+  med: 1200
+  fi: none

@@ -21,6 +21,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - name: Built-in presets are read-only (a PR that changes one needs the label builtin-presets-approved)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'builtin-presets-approved') }}
+        run: |
+          changed=$(git diff --name-only "$BASE"...HEAD -- 'harness/targets/*/presets/builtin/' || true)
+          if [ -n "$changed" ] && [ "$APPROVED" != "true" ]; then
+            echo "Built-in presets changed without the builtin-presets-approved label:"; echo "$changed"; exit 1
+          fi
+          echo "built-in presets: ${changed:-unchanged}"
       - name: PyYAML
         run: python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
       - name: Seam (MXIP never references the harness; the core never names MXIP)
@@ -36,8 +48,10 @@ jobs:
           cp -r harness "$RUNNER_TEMP/harness-standalone"
           HARNESS_SUT_ROOT="$PWD" python3 "$RUNNER_TEMP/harness-standalone/core/lint.py" --target mxip --quiet
           HARNESS_SUT_ROOT="$PWD" "$RUNNER_TEMP/harness-standalone/run.sh" --target mxip --profile ci --dry-run --reports harness-report --run-id ci-plan-standalone
-      - name: CI plan (dry run)
-        run: ./harness/run.sh --target mxip --profile ci --dry-run --reports harness-report --run-id ci-plan
+      - name: CI plan (dry run) and a resolved preset
+        run: |
+          ./harness/run.sh --target mxip --profile ci --dry-run --reports harness-report --run-id ci-plan
+          ./harness/run.sh --target mxip --preset P2 --set med=300 --dry-run --reports harness-report --run-id preset-p2
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: harness-report, path: harness-report/, if-no-files-found: ignore }

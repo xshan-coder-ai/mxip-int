@@ -13,6 +13,16 @@
         "lab_hosts": {"type": "array", "items": {"type": "string"}},
         "owned_files": {"type": "array", "items": {"type": "string"}},
         "sut_terms": {"type": "array", "items": {"type": "string"}},
+        "trace_sample_param": {"type": "string"},
+        "parameters": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": false, "required": ["type", "default"],
+          "properties": {"group": {"type": "string"}, "type": {"type": "string", "enum": ["int", "float", "str", "bool"]},
+                         "min": {"type": "number"}, "max": {"type": "number"}, "options": {"type": "array"},
+                         "unit": {"type": "string"}, "help": {"type": "string"}, "default": {}}}},
+        "limits": {"type": "object", "additionalProperties": {
+          "type": "object", "additionalProperties": false, "required": ["value", "source"],
+          "properties": {"value": {}, "env": {"type": "string"}, "source": {"type": "string"}}}},
+        "env": {"type": "object"},
         "trace": {
           "type": "object", "additionalProperties": false,
           "properties": {

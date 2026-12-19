@@ -1,0 +1,10 @@
+# sha256 of each built-in preset. Changing a built-in needs this file updated on purpose
+# (harness/core/presets.py lock) and the reviewed approval the harness workflow checks.
+{
+  "P1.yaml": "e143858288e2ca854c2d4cbfce09748692a7ba7a17c8546edbb8c6a7bcdcb3bc",
+  "P2.yaml": "73117794a5f3c692c05a20a4c8534af7dffd19b9edb04eae2d94b2f76ffbf443",
+  "P3.yaml": "3a8b844fe566ee4e1658c440ce2fd1d85385c3931fdb8fe5750257e7dc403958",
+  "P4.yaml": "b2cbce085db8ada94245400724d24e03b366fa7c0f86a4a89e8af260a0ecdbc1",
+  "P5.yaml": "6739dc9dddf4833998083d46ed67371c4571dc8382550b66eda7ce803632ba5a",
+  "P6.yaml": "ed19097915308be95c3cce67b515805196430d17ec122268f81757d5cf2f089a"
+}

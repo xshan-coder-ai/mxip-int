@@ -1,0 +1,18 @@
+# Built-in preset (read-only). Durations are CH-52 placeholders (Q-059).
+name: P4
+title: Soak
+builtin: true
+source: CH-52 TBL-CH52-02 P4; T52-04
+description: 'P1 for 8 h with one P2 hour (placeholder): heap after GC, file descriptors, connections and idempotency cleanup
+  flat.'
+values:
+  post: 10
+  get: 10
+  ramp: 15
+  steady: 480
+  step: 100
+  spike_rate: 25
+  spike_min: 60
+  lat: fixed
+  med: 1200
+  fi: none

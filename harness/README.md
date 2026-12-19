@@ -1,7 +1,7 @@
 # Test and stress harness
 
 One catalogue of every sunny-day, rainy-day, stress, chaos and DR scenario for a system under test (SUT), judged by
-the SUT's own oracle. Built in milestones (H1 catalogue, H2 runner and H3 trace capture done; H4 presets, H5 CI by
+the SUT's own oracle. Built in milestones (H1 catalogue, H2 runner, H3 trace capture and H4 presets done; H5 CI by
 change class and H6 console next): see `docs/STATUS.md` and `docs/DECISIONS.md`.
 
 ## Separation from the system under test
@@ -58,6 +58,33 @@ it), `selftest` (`== <title>: PASS|FAIL` lines) and `whole` (the group passes or
 trace stats), `trace.jsonl`, `junit.xml`, `oracle.json`, `results.json`, `summary.md` (verdict, suites, oracle, failures with a repro command,
 groups), `coverage-matrix.md`, `baseline-diff.md` and `logs/`.
 
+## Presets
+
+Stress and load parameters, declared by the target (`parameters:` in `target.yaml`: type, range or options, default,
+group, unit) with its read-only platform `limits:` and the `env:` templates that pass resolved values to its drivers.
+
+```bash
+python3 harness/core/presets.py list                         # P1-P6 built-in (CH-52 TBL-CH52-02) and saved presets
+python3 harness/core/presets.py show P2 --set med=300        # every value with its origin, and the driver env
+python3 harness/core/presets.py save "P2 · NGB 300 ms" --base P2 --set med=300 --description "faster bank"
+./harness/run.sh --preset P2                                 # alone: runs the scenarios that declare P2
+./harness/run.sh --preset "P2 · NGB 300 ms" --set post=30 --dry-run
+```
+
+- **Resolution:** parameter defaults, then the built-in base, then the saved preset's overrides, then `--set`. Each
+  value records its origin (`default`, `base:P2`, `preset:<name>`, `set`) in the manifest.
+- **Checks before anything runs:** unknown keys (with a suggestion), wrong types, out-of-range values and options; any
+  platform limit, by name or by its driver variable (for MXIP `L` and `NGB_L`), is refused.
+- **Drivers:** the env templates (MXIP: `OPEN_RATE`, `OPEN_GET_RATE`, `OPEN_DURATION`, `RAMP_TARGET`, `SPIKE_RATE`,
+  `PAYMENTS`, `VUS`, `FEE_SAGAS`, `FAULT_ROUNDS`, `NGB_LATENCY`, `HARNESS_SEED`) plus `HARNESS_PARAM_<KEY>` for every
+  parameter. Without `--preset` or `--set` nothing is exported, so drivers keep their own defaults.
+- **Built-ins are read-only:** their hashes are pinned in `presets/builtin/builtin.lock`; the lint fails on any change
+  that does not update it (`presets.py lock`), and the harness workflow fails a PR that changes a built-in without
+  the label `builtin-presets-approved`.
+- **Saved presets** keep only the keys that differ from their base, plus base, author, time and the config hash. A run
+  of a preset saved on another configuration is **VOID** (exit 3), never PASS (D-CH52-1).
+- `trace_sample_param` lets a parameter (MXIP: `trace`) set the trace's payment sampling.
+
 ## Trace (`trace.jsonl`)
 
 One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `iteration`, `stack`, `source`,
@@ -88,10 +115,11 @@ One JSON event per line (`core/schema/trace-event.schema.json`): `ts`, `run`, `i
 | `core/lint.py` | Target loading, catalogue lint, coverage gate, core seam |
 | `core/runner.py` | Runner, verdict, reports |
 | `core/tracer.py` | Trace collector, redaction, sampling, size bound, trace lint |
+| `core/presets.py` | Preset engine: resolution, checks, env, save, built-in lock |
 | `core/seam_check.py` | SUT-independence check |
 | `core/schema/` | JSON Schemas: scenario, trace event; target (incl. trace sources), groups, classes, coverage |
 | `core/tests/` | Core self-tests on fake targets and SUTs (no SUT names) |
-| `targets/mxip/` | The MXIP adapter: `target.yaml`, `scenarios/<suite>/<ID>.yaml`, `groups.yaml`, `classes.yaml`, `coverage.yaml`, `tests/` |
+| `targets/mxip/` | The MXIP adapter: `target.yaml`, `scenarios/<suite>/<ID>.yaml`, `groups.yaml`, `classes.yaml`, `coverage.yaml`, `presets/`, `tests/` |
 | `docs/` | Status, limits and decisions of the harness |
 
 ## Scenario file

@@ -31,3 +31,14 @@
   verdict rests on.
 - **Costs:** journal rows appear at checkpoints, not live; a fault proxy change shorter than the poll interval (1 s) can
   be missed (the driver output and the oracle still judge it).
+
+### H-004 Presets resolve in the harness and reach the SUT only through environment variables — Final (2026-12-19)
+- **Problem:** stress runs need named, reviewable parameter sets that can be overridden per run, without the harness
+  editing SUT files and without any way to raise a platform limit.
+- **Choice:** the target declares parameters, limits and env templates; presets are YAML in the target; the core
+  resolves defaults -> built-in -> saved -> `--set`, checks everything before a run, and exports only env variables.
+  Built-ins are pinned by hash and gated by a PR label; a saved preset carries the config hash it was made on.
+- **Why not pass values by rewriting SUT config or k6 scripts:** it would break H-002, and a run would no longer be
+  reproducible from its manifest alone.
+- **Costs:** a parameter has effect only where a SUT driver reads its variable; the rest is recorded but inert until
+  the SUT's drivers read it (listed in STATUS).

@@ -1,0 +1,16 @@
+# Built-in preset (read-only). Durations are CH-52 placeholders (Q-059).
+name: P1
+title: Normal
+builtin: true
+source: CH-52 TBL-CH52-02 P1; T52-01
+description: 'Ramp 15 min, steady 60 min: 10 POST/s + 10 GET/s; NGB mean 1.2 s. Proves the S1-S3 baseline.'
+values:
+  post: 10
+  get: 10
+  ramp: 15
+  steady: 60
+  step: 100
+  spike_rate: 0
+  lat: fixed
+  med: 1200
+  fi: none

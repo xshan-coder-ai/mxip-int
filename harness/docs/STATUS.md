@@ -46,6 +46,24 @@
   them through the adapter (bank call with e2e and transaction id and no body copied, inquiry, in-flight sample, CPR
   call, signed webhook), plus journal and proxy record shapes.
 
+## H4 Presets (2026-12-19)
+
+- `core/presets.py` (generic): parameters, read-only limits and env templates from the target; resolution defaults ->
+  built-in base -> saved preset -> `--set` with per-value origins; type, range and option checks; limits refused by
+  name and by driver variable; save (only differing keys, base, author, time, config hash); `list`, `show`, `save`,
+  `lock`.
+- MXIP: 35 parameters in six groups, 7 limits (L, C, R, backlog cap, timeout ladder), env templates onto the variables
+  `soak.sh` reads; built-ins P1-P6 from CH-52 TBL-CH52-02 pinned in `builtin.lock`.
+- Runner: `--preset`, `--set` (alone, `--preset` selects the scenarios that declare it); env exported only when a
+  preset or `--set` is given; seed and trace sampling from the preset; VOID verdict (exit 3) when a saved preset's
+  config hash differs from the run's.
+- Guards: lint (built-ins against the lock, every preset resolves, no env template sets a limit); harness workflow
+  fails a PR changing a built-in without the label `builtin-presets-approved`.
+- Tests: 12 preset self-tests (order and origins, types, ranges, options, limits by name and env, env templates, save,
+  lock, runner env and selection, driver defaults kept without a preset, VOID, errors before running, trace sampling)
+  and 4 MXIP tests (P1-P6 present and clean, CH-52 values, env only onto variables soak.sh reads and never NGB_L,
+  stress scenarios name existing presets).
+
 ## Limits
 
 - The runner executes whole driver groups; a single case cannot run alone, and a later case needs its prerequisites.
@@ -56,6 +74,10 @@
   were exercised here only through their record shapes; the HTTP sources ran against the real mocks.
 - `--seed` is recorded and exported as `HARNESS_SEED`, but MXIP's drivers still generate random keys and references,
   so a seed does not yet reproduce the same data set.
+- Preset parameters reach MXIP only where its drivers read a variable (load rates, durations, counts, NGB latency).
+  Ramp, step, warm-up, fault timing, mock fault shares, pass thresholds and environment choices are resolved,
+  recorded and exported as `HARNESS_PARAM_*`, but no MXIP driver reads them yet; P3 and P6 injections are recorded,
+  not injected by `soak.sh`. Wiring them means changing MXIP's drivers, which this work leaves untouched.
 - No Docker in the build workspace: the runner has not executed MXIP's real stack yet. MXIP's own `ci.yml` keeps
   running its e2e scripts directly; the harness workflow runs the lint, self-tests and the planned CI run. H5 adds
   harness-driven execution in the harness workflow (never in MXIP's).

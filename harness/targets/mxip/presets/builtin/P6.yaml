@@ -1,0 +1,20 @@
+# Built-in preset (read-only). Durations are CH-52 placeholders (Q-059).
+name: P6
+title: Faults
+builtin: true
+source: CH-52 TBL-CH52-02 P6; T52-06 to T52-09
+description: 'P2 load with one injection per run (NGB down shown; NGB slow, broker member lost, consumers detached, MI node
+  lost, DC2 lag): recovery to baseline, every invariant holds.'
+values:
+  post: 25
+  get: 10
+  ramp: 15
+  steady: 30
+  step: 100
+  spike_rate: 0
+  lat: fixed
+  med: 1200
+  fi: ngb_down
+  fat: 20
+  fdur: 30
+  flevel: app

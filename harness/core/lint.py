@@ -15,6 +15,7 @@ Checks, each an error unless stated:
              `gap:` with its reason (the coverage gate); listed scenarios exist
   hosts      any URL in the harness points at a lab host (localhost, target lab_hosts, kind service), never a partner
   seam       the core never names the SUT (target sut_terms); the SUT never references the harness (seam_check)
+  presets    parameters valid; built-ins unchanged against builtin.lock; every preset resolves (core/presets.py)
 Usage: harness/core/lint.py [--target NAME] [--sut DIR] [--markdown reports/coverage-matrix.md] [--quiet]
 """
 import argparse
@@ -233,6 +234,8 @@ def lint(target: Target):
             errs.append(f"coverage.yaml {k}: gap listed but {implemented_by_item[k][0]} implements it; remove the gap")
     errs += lint_hosts(target)
     errs += core_seam(target)
+    import presets  # noqa: E402  (imports this module; loaded here to avoid a cycle)
+    errs += [f"targets/{target.name}/{e}" for e in presets.lint_presets(target)]
     cov = {"items": items, "implemented": implemented_by_item, "planned": planned_by_item}
     return errs, c, cov
 

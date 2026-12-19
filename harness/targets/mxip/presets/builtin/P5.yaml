@@ -1,0 +1,18 @@
+# Built-in preset (read-only). Durations are CH-52 placeholders (Q-059).
+name: P5
+title: Spike
+builtin: true
+source: CH-52 TBL-CH52-02 P5; T52-05, T52-16
+description: '50 POST/s for 5 min, then 70 POST/s for 2 min: above the limits only 429 and 503, both before the idempotency
+  record.'
+values:
+  post: 50
+  get: 10
+  ramp: 1
+  steady: 5
+  step: 100
+  spike_rate: 70
+  spike_min: 2
+  lat: fixed
+  med: 1200
+  fi: none

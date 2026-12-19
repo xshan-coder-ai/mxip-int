@@ -33,14 +33,16 @@ HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent))
 import lint  # noqa: E402  (target, catalogue loading, case labels, coverage matrix)
 import tracer as tracing  # noqa: E402
+import presets  # noqa: E402
 
 BREAK_RE = re.compile(r"^BREAK (O\d+)\b(.*)$")
 STATUSES = ("passed", "failed", "flaky", "not-run", "planned")
 
 
 # ------------------------------------------------------------------ selection
-def select(catalogue, profile=None, suites=None, tags=None, ids=None, env=None):
-    """Scenarios matching every given filter. --scenario ids also match aliases; they bypass the profile filter."""
+def select(catalogue, profile=None, suites=None, tags=None, ids=None, env=None, preset_base=None):
+    """Scenarios matching every given filter. --scenario ids also match aliases; they bypass the profile filter.
+    With only --preset given, the scenarios that declare that built-in preset are selected."""
     out = []
     want_ids = set(ids or [])
     for s in catalogue["scenarios"].values():
@@ -50,6 +52,8 @@ def select(catalogue, profile=None, suites=None, tags=None, ids=None, env=None):
             if s["id"] not in want_ids and not want_ids & set(s.get("aliases", [])):
                 continue
         elif profile and profile not in s["profiles"]:
+            continue
+        elif preset_base and not (profile or suites or tags) and s.get("preset") != preset_base:
             continue
         if suites and s["suite"] not in suites:
             continue
@@ -215,7 +219,15 @@ def run(args, target, executor=default_exec, now=None):
     out_dir = pathlib.Path(args.reports or target.harness / "reports") / run_id
     groups = catalogue["groups"]["groups"]
     stacks = catalogue["groups"]["stacks"]
-    selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env)
+    try:
+        resolved = presets.resolve(target, args.preset, presets.parse_sets(args.overrides)) \
+            if (args.preset or args.overrides) else None
+    except presets.PresetError as e:
+        raise SystemExit(f"preset error: {e}")
+    selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env,
+                      resolved["base"] if resolved else None)
+    if not selected:
+        raise SystemExit("nothing selected: check --profile, --suite, --tag, --scenario or --preset")
     if args.scenario:
         found = {s["id"] for s in selected} | {a for s in selected for a in s.get("aliases", [])}
         unknown = [x for x in args.scenario if x not in found]
@@ -234,12 +246,33 @@ def run(args, target, executor=default_exec, now=None):
                  for st, gs in steps],
         "preset": None,
     }
+    void = None
+    if resolved:
+        seed_from_preset = args.seed is None and "seed" in resolved["values"]
+        manifest["preset"] = {"name": resolved["name"], "base": resolved["base"], "values": resolved["values"],
+                              "origins": resolved["origins"], "env": {k: v for k, v in resolved["env"].items()
+                                                                     if not k.startswith("HARNESS_PARAM_")},
+                              "config_hash": resolved["config_hash"]}
+        if seed_from_preset:
+            manifest["seed"] = resolved["values"]["seed"]
+        if resolved["config_hash"] and resolved["config_hash"] != chash:
+            void = (f"preset {resolved['name']!r} was saved on config {resolved['config_hash']}, this run is on {chash}: "
+                    "the run is void (D-CH52-1); re-save the preset on the current configuration")
+            manifest["void"] = void
+    if manifest["seed"] is None:
+        manifest["seed"] = 4711
     if args.dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
         return manifest, None, out_dir
 
-    env = dict(os.environ, HARNESS_RUN_ID=run_id, HARNESS_SEED=str(args.seed), HARNESS_REPORTS=str(out_dir))
+    env = dict(os.environ, HARNESS_RUN_ID=run_id, HARNESS_SEED=str(manifest["seed"]), HARNESS_REPORTS=str(out_dir))
+    if resolved:                       # only with --preset or --set: otherwise the drivers keep their own defaults
+        env.update(resolved["env"])
+        env["HARNESS_SEED"] = str(manifest["seed"])
+    trace_param = catalogue["target"].get("trace_sample_param")
+    if args.trace_sample is None and resolved and trace_param in resolved["values"]:
+        args.trace_sample = resolved["values"][trace_param]
     results = {}           # scenario id -> {status, reason, group, case, iterations: [...]}
     group_runs = []        # [{iteration, stack, group, rc, seconds, rerun}]
     oracle_runs = []       # [{iteration, stack, group, breaks, rc, judges: [scenario ids]}]
@@ -381,6 +414,8 @@ def run(args, target, executor=default_exec, now=None):
     tstats["lint"] = "PASS" if not problems else problems[:10]
     if problems:
         verdict = "FAIL"           # a trace that breaks its schema or leaks a secret is a harness defect
+    if void:
+        verdict = "VOID"
     manifest["trace"] = tstats
     manifest["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
     verdict_doc = {"verdict": verdict, "results": results, "groups": group_runs, "oracle": oracle_runs, "trace": tstats}
@@ -531,7 +566,7 @@ def parse(argv):
     ap.add_argument("--tag", action="append")
     ap.add_argument("--scenario", action="append", help="scenario id or alias (repeat or comma list)")
     ap.add_argument("--env", choices=["compose", "kind", "dr-compose", "testcontainers"])
-    ap.add_argument("--seed", type=int, default=4711)
+    ap.add_argument("--seed", type=int, help="data seed (default: the preset's seed, else 4711)")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--timeout", type=int, default=5400, help="seconds per group")
     ap.add_argument("--no-prereqs", action="store_true", help="run only the selected groups (stack already prepared)")
@@ -543,22 +578,20 @@ def parse(argv):
     ap.add_argument("--run-id")
     ap.add_argument("--trace-sample", type=int, help="keep payment events for 1 in N transactions (default: target's)")
     ap.add_argument("--no-trace", action="store_true", help="write no trace sources (runner events only)")
-    ap.add_argument("--preset")
-    ap.add_argument("--set", action="append", dest="overrides")
+    ap.add_argument("--preset", help="built-in (P1-P6) or saved preset; alone, it selects the scenarios that declare it")
+    ap.add_argument("--set", action="append", dest="overrides", metavar="KEY=VALUE", help="override one parameter (repeat)")
     ap.add_argument("--watch", action="store_true")
     a = ap.parse_args(argv)
     for k in ("suite", "tag", "scenario"):
         v = getattr(a, k)
         if v:
             setattr(a, k, [x for item in v for x in item.split(",") if x])
-    if a.preset or a.overrides:
-        ap.error("--preset and --set arrive with presets (H4)")
     if a.watch:
         ap.error("--watch arrives with the console (H6)")
     if a.repeat < 1:
         ap.error("--repeat must be at least 1")
-    if not (a.profile or a.suite or a.tag or a.scenario):
-        ap.error("choose what to run: --profile, --suite, --tag or --scenario")
+    if not (a.profile or a.suite or a.tag or a.scenario or a.preset):
+        ap.error("choose what to run: --profile, --suite, --tag, --scenario or --preset")
     return a
 
 
@@ -572,6 +605,10 @@ def main(argv=None):
     manifest, v, out_dir = run(args, target)
     if args.dry_run:
         print(f"dry run {manifest['run_id']} (target {target.name}, SUT {target.sut}): {len(manifest['selected'])} scenarios, config {manifest['config_hash']}, seed {manifest['seed']}")
+        if manifest.get("preset"):
+            print(presets.table(presets.resolve(target, args.preset, presets.parse_sets(args.overrides))))
+        if manifest.get("void"):
+            print("VOID:", manifest["void"])
         for p in manifest["plan"]:
             print(f"  stack {p['stack']} ({p['env']}):")
             for g in p["groups"]:
@@ -580,7 +617,7 @@ def main(argv=None):
         return 0
     print((out_dir / "summary.md").read_text())
     print(f"reports: {out_dir}")
-    return 0 if v["verdict"] == "PASS" else 1
+    return 0 if v["verdict"] == "PASS" else (3 if v["verdict"] == "VOID" else 1)
 
 
 if __name__ == "__main__":

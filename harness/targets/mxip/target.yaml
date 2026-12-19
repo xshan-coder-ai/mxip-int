@@ -135,3 +135,61 @@ trace:                                  # sources the harness reads for trace.js
         kind: {const: sample}
         event: {const: queue_depth}
         detail: [name, messages]
+# ---------------------------------------------------------------- presets (core/presets.py)
+trace_sample_param: trace               # the resolved `trace` parameter sets the trace's payment sampling
+parameters:                             # type, range or options, default, group, unit; exported as HARNESS_PARAM_<KEY>
+  model:       {group: load, type: str, options: [open, closed], default: open, help: open = arrival-rate model (no coordinated omission)}
+  post:        {group: load, type: int, min: 1, max: 200, default: 10, unit: req/s, help: POST arrival rate (open) and ramp target}
+  get:         {group: load, type: int, min: 0, max: 200, default: 5, unit: req/s, help: GET status arrival rate}
+  ramp:        {group: load, type: int, min: 0, max: 120, default: 1, unit: min}
+  steady:      {group: load, type: int, min: 1, max: 600, default: 3, unit: min, help: open-model duration}
+  step:        {group: load, type: int, min: 100, max: 200, default: 120, unit: "% of post", help: step ramp top}
+  spike_rate:  {group: load, type: int, min: 0, max: 500, default: 32, unit: req/s, help: 0 = no spike}
+  spike_min:   {group: load, type: int, min: 0, max: 120, default: 1, unit: min}
+  payments:    {group: load, type: int, min: 1, max: 100000, default: 1000, help: closed-model payments}
+  vus:         {group: load, type: int, min: 1, max: 400, default: 10, help: closed-model virtual users}
+  warm:        {group: load, type: int, min: 0, max: 600, default: 60, unit: s, help: warm-up discarded per step}
+  lat:         {group: mocks, type: str, options: [lognormal, fixed, none], default: lognormal, help: NGB mock latency model}
+  med:         {group: mocks, type: int, min: 0, max: 8000, default: 150, unit: ms, help: NGB median (lognormal) or fixed latency; mock cap 8000}
+  nfail:       {group: mocks, type: float, min: 0, max: 50, default: 0, unit: "%", help: NGB business faults (not consumed by MXIP drivers yet)}
+  cpr:         {group: mocks, type: int, min: 0, max: 20000, default: 400, unit: ms, help: CPR latency (not consumed yet)}
+  wh:          {group: mocks, type: int, min: 0, max: 100, default: 0, unit: "%", help: webhook receiver 503 share (not consumed yet)}
+  seed:        {group: data, type: int, min: 0, max: 2147483647, default: 4711}
+  fee_sagas:   {group: data, type: int, min: 0, max: 10000, default: 20}
+  fault_rounds: {group: data, type: int, min: 0, max: 100, default: 5, help: rounds of NGB cases A-D}
+  retry:       {group: data, type: int, min: 0, max: 50, default: 5, unit: "%", help: same-key retries (not consumed yet)}
+  invalid:     {group: data, type: int, min: 0, max: 50, default: 2, unit: "%", help: invalid requests (not consumed yet)}
+  fi:          {group: fault, type: str, options: [none, ngb_slow_14s, ngb_down, broker_member_lost, consumers_detached, mi_node_lost, dc2_standby_lag, gc_pause], default: none}
+  fat:         {group: fault, type: int, min: 0, max: 600, default: 20, unit: min}
+  fdur:        {group: fault, type: int, min: 0, max: 600, default: 30, unit: min}
+  flevel:      {group: fault, type: str, options: [app, http, tcp, platform], default: app}
+  ach:         {group: pass, type: float, min: 0, max: 10, default: 2, unit: "%", help: achieved rate within (D-CH52-1)}
+  p95:         {group: pass, type: int, min: 1, max: 30000, default: 2000, unit: ms, help: accept p95 below}
+  s2:          {group: pass, type: float, min: 50, max: 100, default: 99, unit: "%", help: accepted within 2 s at least}
+  drain:       {group: pass, type: int, min: 0, max: 200, default: 20, unit: "% of baseline"}
+  sat:         {group: pass, type: int, min: 1, max: 60, default: 5, unit: min, help: saturation sustained over}
+  tier:        {group: env, type: str, options: [LE-S compose, LE-S kind, LE-P], default: LE-S compose}
+  runner:      {group: env, type: str, options: [github-hosted, mx-dev], default: github-hosted}
+  mi:          {group: env, type: int, min: 1, max: 4, default: 1, help: MI nodes (compose runs one)}
+  trace:       {group: env, type: int, min: 1, max: 1000, default: 1, unit: "1 in N", help: trace payment sampling}
+  scrape:      {group: env, type: int, min: 1, max: 60, default: 5, unit: s}
+limits:                                 # read-only platform limits: shown, never set by a preset or --set
+  L:               {value: 8, env: NGB_L, source: "compose MXTL_DISPATCH_MAXINFLIGHT (lab); production TBC (CH-32)"}
+  C:               {value: 2, source: "MI dispatch consumers (CH-32 2 x C + R <= L)"}
+  R:               {value: 2, source: "re-drive concurrency (CH-32)"}
+  backlog_cap:     {value: 20000, source: "CH-32 TBL-CH32-05; 503 above it"}
+  timeout_client:  {value: 30, source: "CH-05 ladder (s)"}
+  timeout_lb:      {value: 28, source: "CH-05 ladder (s)"}
+  timeout_gateway: {value: 25, source: "CH-05 ladder (s)"}
+env:                                    # how resolved parameters reach MXIP's existing drivers (soak.sh reads these)
+  OPEN_RATE: "{post}"
+  OPEN_GET_RATE: "{get}"
+  OPEN_DURATION: "{steady}m"
+  RAMP_TARGET: "{post}"
+  SPIKE_RATE: "{spike_rate}"
+  PAYMENTS: "{payments}"
+  VUS: "{vus}"
+  FEE_SAGAS: "{fee_sagas}"
+  FAULT_ROUNDS: "{fault_rounds}"
+  NGB_LATENCY: {choose: lat, templates: {lognormal: "lognormal:{med}:0.6", fixed: "fixed:{med}", none: none}}
+  HARNESS_SEED: "{seed}"
