@@ -222,3 +222,14 @@ check, limit or drain time was changed.
   - Checkpoint sources were read at stack end only when the stack passed, so a failed run had no journal at all
     (that run: "journal 0 events" with no error). They are now read at the end of every stack the harness started.
   - Target helpers run through `HARNESS_TARGET_DIR`, so they work from a harness copied out of the repository.
+
+## Local run 2026-12-20T200014 (commit cd207ad): FAIL, RabbitMQ exited at start
+
+- Preflight passed (no stack up), then `docker compose up` in run.sh failed: `container mxip-rabbitmq-1 exited (1)`,
+  so MXTL's migrations never ran (journal: `relation "mx_journal" does not exist`). The user's `rabbitmq.conf` and
+  `definitions.json` are byte-identical to the repository (LF), so line endings are not the cause. The container's own
+  log, which names the reason, was removed by the teardown.
+- **Harness change:** stacks take `on_failure`, run after any failed group and before teardown; MXIP's compose stacks
+  run `bin/stack-diagnostics.sh` (container states, host CPU, memory and disk, full logs of exited or unhealthy
+  containers, tails of the rest) into `logs/<i>-<stack>-diagnostics.log`. The console lists a run's logs on the
+  Results screen and serves them (`/api/runs/<id>/log/<name>`), and CI prints the diagnostics into the job log.

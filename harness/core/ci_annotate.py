@@ -37,7 +37,7 @@ def tails(run_dir, manifest, n=80):
     """Log tails of the groups that failed, as collapsible blocks for the job log (readable without artifacts)."""
     out = []
     for g in manifest.get("group_runs") or []:
-        if g.get("rc") == 0:
+        if g.get("rc") == 0 and g.get("group") != "(diagnostics)":
             continue
         p = run_dir / g.get("log", "")
         try:

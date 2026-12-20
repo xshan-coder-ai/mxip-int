@@ -485,6 +485,12 @@ def run(args, target, executor=default_exec, now=None):
             col.stop_polling()
             col.emit(ctx, "meta", "stack_finished", detail={"ok": stack_ok})
             preflight_refused = stack_reason.startswith("preflight:")
+            any_failed = any(x["rc"] != 0 for x in group_runs if x["iteration"] == it and x["stack"] == stack
+                             and x["group"] not in ("(preflight)", "(teardown)", "(diagnostics)"))
+            if (not stack_ok or any_failed) and st.get("on_failure") and not preflight_refused:
+                # diagnostics of a failed stack (container states and logs) before teardown removes them
+                rc, out, secs = executor(st["on_failure"], root, env, 180, out_dir / "logs" / f"{it}-{stack}-diagnostics.log")
+                group_runs.append({"iteration": it, "stack": stack, "group": "(diagnostics)", "rc": rc, "seconds": secs, "rerun": False})
             if st.get("teardown") and not args.keep_stack and not preflight_refused:   # never tear down a stack we did not start
                 rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})

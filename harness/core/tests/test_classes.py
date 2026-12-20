@@ -166,6 +166,20 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(v["verdict"], "PASS")
         self.assertTrue((out / "setup-ran").exists() and (out / "teardown-ran").exists())
 
+    def test_on_failure_diagnostics_before_teardown(self):
+        h = self.target.dir
+        g = yaml.safe_load((h / "groups.yaml").read_text())
+        g["stacks"]["main"]["on_failure"] = 'echo "container rabbitmq exited (1)"; test ! -e "$HARNESS_REPORTS/teardown-ran"'
+        g["stacks"]["main"]["teardown"] = 'touch "$HARNESS_REPORTS/teardown-ran"'
+        (h / "groups.yaml").write_text(yaml.safe_dump(g))
+        (self.root / "s/g1.sh").write_text("echo '== Case A'; exit 1\n")
+        self.target = runner.lint.Target(h)
+        m, v, out = self.go("--scenario", "RN-A", "--run-id", "diag", "--no-prereqs")
+        diag = [x for x in m["group_runs"] if x["group"] == "(diagnostics)"]
+        self.assertEqual(len(diag), 1)
+        self.assertEqual(diag[0]["rc"], 0)                    # ran before the teardown
+        self.assertIn("rabbitmq exited", (out / diag[0]["log"]).read_text())
+
     def test_run_always(self):
         self.assertEqual(classes.run_always(self.target, CLASSES), [])
         (self.root / "s/self.sh").write_text("exit 3\n")

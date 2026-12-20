@@ -158,6 +158,11 @@ class ConsoleTest(unittest.TestCase):
         st, raw = self.req("GET", "/api/runs/r1/file/junit.xml")
         self.assertEqual(st, 200)
         self.assertEqual(self.req("GET", "/api/runs/r1/file/logs")[0], 404)
+        self.assertIn("1-g1.log", doc["logs"])
+        st, raw = self.req("GET", "/api/runs/r1/log/1-g1.log")
+        self.assertEqual(st, 200)
+        self.assertIn(b"Case A", raw)
+        self.assertEqual(self.req("GET", "/api/runs/r1/log/..%2Fmanifest.json")[0], 404)
         self.assertEqual(self.req("GET", "/api/runs/nope")[0], 404)
 
     def test_live_follow(self):

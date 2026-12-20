@@ -8,11 +8,12 @@
 # kind: oracle groups run tests/oracle/check_invariants.py; each break (O<n> ...) fails the scenarios it judges that
 # list that check, and the run.
 # preflight: runs before setup; a non-zero exit fails the stack with its output as the reason (here: refuse a stack
-# left up by an earlier run, which MXIP's run.sh cannot reuse).
+# left up by an earlier run, which MXIP's run.sh cannot reuse). on_failure: runs when the stack failed, before teardown;
+# its output is kept as logs/<i>-<stack>-diagnostics.log (container states and the logs of every container).
 stacks:
-  e2e-main:   { env: compose,    preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\"", setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml --profile dr down -v", note: "one compose stack; state carries from group to group" }
-  soak:       { env: compose,    preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\"", setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack for the nightly soak" }
-  finality:   { env: compose,    preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\"", setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack with a 90 s finality window, configured as nightly-soak.yml's finality job",
+  e2e-main:   { env: compose,    on_failure: "bash \"$HARNESS_TARGET_DIR/bin/stack-diagnostics.sh\"", preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\"", setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml --profile dr down -v", note: "one compose stack; state carries from group to group" }
+  soak:       { env: compose,    on_failure: "bash \"$HARNESS_TARGET_DIR/bin/stack-diagnostics.sh\"", preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\"", setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack for the nightly soak" }
+  finality:   { env: compose,    on_failure: "bash \"$HARNESS_TARGET_DIR/bin/stack-diagnostics.sh\"", preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\"", setup: scripts/e2e/run.sh, teardown: "docker compose -f deploy/compose/docker-compose.yml down -v", note: "fresh stack with a 90 s finality window, configured as nightly-soak.yml's finality job",
                 vars: { MXTL_INQUIRY_FINALITYWINDOW: "90s", MXTL_INQUIRY_FIRSTDELAY: "20s", MXTL_INQUIRY_BACKOFFMAX: "20s", FINALITY_S: "90" } }
   kind:       { env: kind,       preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\" kind", setup: scripts/k8s-e2e/run.sh, teardown: "kind delete cluster --name mxip", note: "kind cluster, APIM Pattern 3 charts" }
   ledger-it:  { env: testcontainers, note: "CI job ledger; Testcontainers starts PostgreSQL 18 and RabbitMQ 4" }

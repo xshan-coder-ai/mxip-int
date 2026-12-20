@@ -13,6 +13,7 @@ Generic core: every label, the topology and the metrics come from the target's `
   GET  /api/runs/<id>/trace       events of trace.jsonl (or of the live file while running) for replay
   GET  /api/runs/<id>/events      Server-Sent Events: the run's events as they arrive, then `end`
   GET  /api/runs/<id>/file/<f>    a report file (whitelisted names only)
+  GET  /api/runs/<id>/log/<f>     a driver or stack log (logs/*.log)
   POST /api/runs                  start run.sh with validated options (one run at a time)
   POST /api/runs/<id>/stop        stop a run this console started
 POST needs the header X-Harness-Token (the token in /api/meta), and every request a loopback Host header.
@@ -255,7 +256,8 @@ class Console:
                 "summary": (d / "summary.md").read_text() if (d / "summary.md").exists() else None,
                 "baseline": (d / "baseline-diff.md").read_text() if (d / "baseline-diff.md").exists() else None,
                 "live": (d / "live.jsonl").exists(),
-                "files": sorted(f.name for f in d.iterdir() if f.name in REPORT_FILES)}
+                "files": sorted(f.name for f in d.iterdir() if f.name in REPORT_FILES),
+                "logs": sorted(f.name for f in (d / "logs").glob("*.log")) if (d / "logs").is_dir() else []}
 
     # ---------------------------------------------------------------- starting runs
     def start_run(self, body):
@@ -373,7 +375,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, c.resolve_doc((q.get("preset") or [""])[0], q.get("set", [])))
             if path == "/api/runs":
                 return self._send(200, c.runs())
-            m = re.match(r"^/api/runs/([^/]+)(?:/(trace|events|file)(?:/([^/]+))?)?$", path)
+            m = re.match(r"^/api/runs/([^/]+)(?:/(trace|events|file|log)(?:/([^/]+))?)?$", path)
             if m:
                 d = c.run_dir(urllib.parse.unquote(m.group(1)))
                 if not d:
@@ -384,6 +386,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     src = d / "live.jsonl" if (d / "live.jsonl").exists() else d / "trace.jsonl"
                     evs = read_events(src)
                     return self._send(200, {"source": src.name, "events": evs, "truncated": len(evs) >= MAX_TRACE})
+                if m.group(2) == "log":   # driver and stack logs: logs/<name>.log only
+                    name = urllib.parse.unquote(m.group(3) or "")
+                    if not re.match(r"^[A-Za-z0-9._-]+\.log$", name) or not (d / "logs" / name).is_file():
+                        return self._send(404, {"error": "no such log"})
+                    return self._send(200, (d / "logs" / name).read_bytes(), "text/plain; charset=utf-8")
                 if m.group(2) == "file":
                     name = m.group(3) or ""
                     if name not in REPORT_FILES or not (d / name).exists():
