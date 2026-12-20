@@ -64,3 +64,13 @@
 - **Why not a JavaScript framework and a bundler, or WebSockets:** a build step and a package tree for one local tool,
   and a two-way channel the console does not need; SSE reconnects by itself and works with the stdlib server.
 - **Costs:** the page is hand-written DOM code; charts are simple SVG; one run at a time from the console.
+
+### H-007 P5 runs only on the mx-dev runner — Final (2026-12-20, the user's choice)
+- **Problem:** the first nightly's p5-soak failed because a GitHub-hosted runner cannot carry 50 POST/s with a 70/s
+  spike (payments left RECEIVED and webhooks pending after the drain, O9), not because of the harness or the platform.
+- **Choice:** `preset_runners: {P5: mx-dev}` in `target.yaml`. The runner refuses P5 (and saved presets based on it)
+  unless `HARNESS_RUNNER=mx-dev`; the nightly matrix leaves it out; the workflow's `lab` job (manual dispatch,
+  `mode=lab`) runs it on `[self-hosted, mx-dev]` behind the same runner guard as the drill. P1 and P2 stay hosted.
+- **Why:** CH-52 and CH-57 place the load profiles on LAB-5; a shared runner's limit is not the platform's.
+- **Costs:** P5 runs only when someone dispatches it and the mx-dev runner is online; the job does not set up Docker,
+  Java or the images on mx-dev.

@@ -153,6 +153,10 @@ duration_params: [warm, ramp, steady, spike_min]
 # harness workflow's drill job on [self-hosted, mx-dev]) and leaves out what PR CI already runs (DR drill, MXTL restart).
 profiles:
   drill: { runner: mx-dev, exclude_profiles: [ci] }
+# Load presets pinned to a runner (H-007): P5 needs more capacity than a GitHub-hosted runner (first nightly: the
+# platform fell behind at 50/s); CH-52 and CH-57 place P1 to P6 on LAB-5. Refused elsewhere, left out of the nightly
+# matrix, run by the workflow's lab job (dispatch mode=lab) on [self-hosted, mx-dev].
+preset_runners: { P5: mx-dev }
 trace_sample_param: trace               # the resolved `trace` parameter sets the trace's payment sampling
 parameters:                             # type, range or options, default, group, unit; exported as HARNESS_PARAM_<KEY>
   model:       {group: load, type: str, options: [open, closed], default: open, help: open = arrival-rate model (no coordinated omission)}

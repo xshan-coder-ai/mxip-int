@@ -6,6 +6,7 @@ stacks or scenario lists.
   pr       --base REF                     change classes of the diff (D-CH57-1); stacks of the selected scenarios
   nightly  [--suite S,...] [--preset P]   the given suites (all profiles, so the full rainy set) and one job per preset
   drill                                   the drill profile (guarded to its runner by the target, see runner_guard)
+Presets the target pins to a runner (preset_runners) are left out of the nightly matrix; the lab job runs them.
 Output: JSON {"count": n, "include": [{"id", "stack", "env", "args", "timeout"}], "notes": [...]}; with --github-output
 also matrix=<json> and count=<n> in $GITHUB_OUTPUT. Entries whose selection has no implemented scenario are dropped.
 """
@@ -72,7 +73,11 @@ def plan_nightly(target, suites, presets):
         sel = runner.select(catalogue, None, suites)
         inc += [entry(catalogue, "nightly", st, f"--suite {','.join(suites)}", sel) for st in stacks_of(catalogue, sel)]
         notes.append(f"suites {', '.join(suites)}: {sum(s['implemented'] for s in sel)} implemented of {len(sel)}")
+    pinned = catalogue["target"].get("preset_runners") or {}
     for p in presets:
+        if p in pinned:            # placed on a lab runner: not on hosted runners (see the target's preset_runners)
+            notes.append(f"preset {p}: runs only on the {pinned[p]} runner (dispatch mode=lab), not in this matrix")
+            continue
         sel = runner.select(catalogue, preset_base=p)
         sts = stacks_of(catalogue, sel)
         extra = run_minutes(target, catalogue, p)

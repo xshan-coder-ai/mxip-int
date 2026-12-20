@@ -66,6 +66,15 @@ def select(catalogue, profile=None, suites=None, tags=None, ids=None, env=None, 
     return sorted(out, key=lambda s: s["id"])
 
 
+def preset_guard(target_cfg, base):
+    """Refusal message when the target pins this preset (or the built-in a saved preset is based on) to a runner."""
+    want = (target_cfg.get("preset_runners") or {}).get(base)
+    if want and os.environ.get("HARNESS_RUNNER") != want:
+        return (f"preset {base!r} runs only on the {want!r} runner (HARNESS_RUNNER={os.environ.get('HARNESS_RUNNER') or 'unset'}); "
+                "refusing to run it here")
+    return None
+
+
 def runner_guard(target_cfg, profile):
     """Refusal message when the target pins this profile to a runner and HARNESS_RUNNER is not that runner."""
     want = ((target_cfg.get("profiles") or {}).get(profile) or {}).get("runner")
@@ -267,7 +276,7 @@ def run(args, target, executor=default_exec, now=None):
             if (args.preset or args.overrides) else None
     except presets.PresetError as e:
         raise SystemExit(f"preset error: {e}")
-    guard = runner_guard(catalogue["target"], args.profile)
+    guard = runner_guard(catalogue["target"], args.profile) or (preset_guard(catalogue["target"], resolved["base"]) if resolved else None)
     if guard and not args.dry_run:
         raise SystemExit(guard)
     selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env,

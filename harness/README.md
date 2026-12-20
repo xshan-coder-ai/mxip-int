@@ -91,8 +91,8 @@ python3 harness/core/presets.py save "P2 · NGB 300 ms" --base P2 --set med=300 
 |---|---|
 | Pull request | `catalogue` (seam, self-tests, lint and coverage gate, the `always` items, the PR's change class, plans), then one `run` job per stack for the ci scenarios of the change classes (D-CH57-1, TBL-CH57-06) |
 | Push to `main` | `catalogue` |
-| Nightly (05:43 PKT) | `catalogue`, then the full sunny and rainy suites (every profile, one job per stack) and one job each for P1, P2 and P5 |
-| Manual: `mode=nightly` / `drill` / `plan` | the nightly set; the chaos drill on `[self-hosted, mx-dev]` only; `catalogue` only |
+| Nightly (05:43 PKT) | `catalogue`, then the full sunny and rainy suites (every profile, one job per stack) and one job each for P1 and P2 |
+| Manual: `mode=nightly` / `drill` / `lab` / `plan` | the nightly set; the chaos drill on `[self-hosted, mx-dev]` only; P5 (presets pinned in `preset_runners`) on `[self-hosted, mx-dev]` only; `catalogue` only |
 
 ```bash
 python3 harness/core/classes.py --base origin/main           # classes of a diff and the scenarios they select

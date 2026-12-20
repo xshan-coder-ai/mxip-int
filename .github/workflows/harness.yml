@@ -6,7 +6,8 @@ name: harness
 #   pull_request  catalogue checks, then the ci scenarios of the change classes of the diff (D-CH57-1, TBL-CH57-06),
 #                 one job per stack; a docs-only change runs the catalogue job only
 #   schedule      nightly: the full sunny and rainy suites (every profile) and the P1, P2 and P5 load presets
-#   dispatch      mode nightly | drill | plan; drill runs only on [self-hosted, mx-dev] behind a runner guard
+#   dispatch      mode nightly | drill | lab | plan; drill and lab run only on [self-hosted, mx-dev] behind a runner guard
+#                 (lab: the load presets the target pins to mx-dev, H-007: P5)
 #                 (H-001 option (a): the DR drill and MXTL restart stay in MXIP's own CI and in the PR selection)
 on:
   pull_request:
@@ -17,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "nightly: full sunny + rainy and P1, P2, P5; drill: chaos drill on mx-dev; plan: catalogue only"
+        description: "nightly: full sunny + rainy and P1, P2; drill: chaos drill on mx-dev; lab: P5 on mx-dev; plan: catalogue only"
         type: choice
-        options: [nightly, drill, plan]
+        options: [nightly, drill, lab, plan]
         default: plan
 
 permissions:
@@ -221,3 +222,41 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: harness-report-drill, path: harness-report/, if-no-files-found: ignore }
+
+  lab:
+    name: Harness lab load presets (mx-dev only)
+    needs: [catalogue]
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'lab'
+    runs-on: [self-hosted, mx-dev]
+    timeout-minutes: 240
+    steps:
+      - name: Runner guard (self-hosted mx-dev runner, manual dispatch only)
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "runner=$RUNNER_NAME environment=$RUNNER_KIND event=$EVENT"
+          if [ "$RUNNER_KIND" != self-hosted ] || [ "$EVENT" != workflow_dispatch ]; then
+            echo "refusing: lab presets run only on the self-hosted mx-dev runner from a manual dispatch"; exit 1
+          fi
+      - uses: actions/checkout@v5
+      - name: PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || pip install --quiet --user pyyaml
+      - name: Lab presets pinned to mx-dev (the harness refuses them unless HARNESS_RUNNER=mx-dev)
+        env: { HARNESS_RUNNER: mx-dev }
+        run: |
+          rc=0
+          for p in $(python3 -c 'import yaml; print(" ".join(k for k, v in (yaml.safe_load(open("harness/targets/mxip/target.yaml")).get("preset_runners") or {}).items() if v == "mx-dev"))'); do
+            ./harness/run.sh --target mxip --preset "$p" --reports harness-report --run-id "lab-$p-${{ github.run_id }}" || rc=1
+          done
+          exit $rc
+      - name: Annotations and job summary
+        if: always()
+        run: |
+          for d in harness-report/lab-*; do
+            python3 harness/core/ci_annotate.py "$d"
+            cat "$d/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: harness-report-lab, path: harness-report/, if-no-files-found: ignore }

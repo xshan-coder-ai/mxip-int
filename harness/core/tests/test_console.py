@@ -180,6 +180,25 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual([e["data"]["event"] for e in got if e["event"] == "trace"], ["e1", "e2", "e3"])
         self.assertEqual(got[-1], {"event": "end", "data": {"verdict": "FAIL", "state": "finished"}})
 
+    def test_preset_pinned_to_a_runner(self):
+        import ci_plan
+        h = self.target.dir
+        t = yaml.safe_load((h / "target.yaml").read_text())
+        t["preset_runners"] = {"B1": "lab"}
+        (h / "target.yaml").write_text(yaml.safe_dump(t))
+        self.target = runner.lint.Target(h)
+        self.assertEqual(runner.lint.lint(self.target)[0], [])
+        os.environ.pop("HARNESS_RUNNER", None)
+        with self.assertRaises(SystemExit) as e:
+            self.go("--preset", "B1", "--scenario", "RN-A", "--run-id", "pin1")
+        self.assertIn("runs only on the 'lab' runner", str(e.exception))
+        inc, notes = ci_plan.plan_nightly(self.target, [], ["B1"])
+        self.assertEqual(inc, [])
+        self.assertIn("only on the lab runner", notes[0])
+        t["preset_runners"] = {"NOPE": "lab"}
+        (h / "target.yaml").write_text(yaml.safe_dump(t))
+        self.assertTrue(any("NOPE" in x for x in runner.lint.lint(runner.lint.Target(h))[0]))
+
     def test_start_run(self):
         self.assertEqual(self.req("POST", "/api/runs", {"profile": "prod"})[0], 400)
         self.assertEqual(self.req("POST", "/api/runs", {"scenarios": ["NOPE"]})[0], 400)

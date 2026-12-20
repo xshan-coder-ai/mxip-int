@@ -203,3 +203,5 @@ check, limit or drain time was changed.
   iterations, latency or errors); MXIP's own soak runs the same model for 3 min. The preset's NGB latency only applies
   from the ramp phase on, so it did not cause it. The next nightly prints the k6 tail; no threshold was changed.
 - Both runs: trace lint PASS, oracle clean, trace capped by its size bound (about 167,000 events, payments kept).
+- **P5 moved to mx-dev (H-007, the user's choice):** refused on other runners, out of the nightly matrix, run by
+  the `lab` job (dispatch `mode=lab`). Not run yet: it needs the mx-dev runner online.

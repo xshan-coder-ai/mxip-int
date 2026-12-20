@@ -225,6 +225,9 @@ def lint_presets(target):
     params = parameters(target)
     if not params:
         return errs
+    known = load_presets(target)
+    errs += [f"target.yaml preset_runners: {n!r} is not a built-in preset" for n in (target.cfg.get("preset_runners") or {})
+             if n not in known or not known[n]["_builtin"]]
     for k, spec in params.items():
         try:
             coerce(k, spec, spec.get("default"), "default")

@@ -15,6 +15,7 @@
         "sut_terms": {"type": "array", "items": {"type": "string"}},
         "trace_sample_param": {"type": "string"},
         "duration_params": {"type": "array", "items": {"type": "string"}},
+        "preset_runners": {"type": "object", "additionalProperties": {"type": "string"}},
         "console": {
           "type": "object", "additionalProperties": false,
           "properties": {
