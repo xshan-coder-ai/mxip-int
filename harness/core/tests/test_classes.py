@@ -187,6 +187,28 @@ class AnnotateTest(unittest.TestCase):
         self.assertIn("queues: exit 1", out[2][2])
         self.assertEqual(ci_annotate.lines({"verdict": "FAIL", "state": "finished"})[0][0], "error")
 
+    def test_tails_of_failed_groups(self):
+        import ci_annotate
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "logs").mkdir()
+        (d / "logs/1-soak.log").write_text("\n".join(f"line {i}" for i in range(200)))
+        m = {"group_runs": [{"stack": "s", "group": "(setup)", "rc": 0, "log": "logs/1-s-setup.log"},
+                            {"stack": "s", "group": "soak", "rc": 1, "log": "logs/1-soak.log"}]}
+        out = ci_annotate.tails(d, m, 5)
+        self.assertEqual(out[0], "::group::s/soak exit 1: last 5 lines of logs/1-soak.log")
+        self.assertEqual(out[1:6], [f"line {i}" for i in range(195, 200)])
+        self.assertEqual(out[-1], "::endgroup::")
+
+    def test_env_omit_if(self):
+        import presets
+
+        class T:
+            cfg = {"env": {"SPIKE": {"value": "{spike}", "omit_if": ["0"]}, "RATE": "{rate}"}, "limits": {}}
+        self.assertEqual({k: v for k, v in presets.env_for(T, {"spike": 0, "rate": 5}).items() if not k.startswith("HARNESS_")},
+                         {"RATE": "5"})
+        self.assertEqual(presets.env_for(T, {"spike": 70, "rate": 5})["SPIKE"], "70")
+
 
 if __name__ == "__main__":
     unittest.main()

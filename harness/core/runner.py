@@ -496,6 +496,9 @@ def run(args, target, executor=default_exec, now=None):
         verdict = "VOID"
     manifest["trace"] = tstats
     manifest["finished"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    manifest["group_runs"] = [g | {"log": f"logs/{g['iteration']}-"
+                                    + (f"{g['stack']}-{g['group'].strip('()')}" if g["group"].startswith("(") else g["group"])
+                                    + ("-rerun" if g.get("rerun") else "") + ".log"} for g in group_runs]
     verdict_doc = {"verdict": verdict, "results": results, "groups": group_runs, "oracle": oracle_runs, "trace": tstats}
     write_reports(out_dir, manifest, verdict_doc, catalogue, selected, target, args)
     return manifest, verdict_doc, out_dir

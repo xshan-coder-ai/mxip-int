@@ -161,16 +161,24 @@ def env_for(target, values):
     for name, spec in (target.cfg.get("env") or {}).items():
         if name.upper() in lim_names:
             raise PresetError(f"env {name} would set a platform limit; remove it from target.yaml env")
+        omit = []
         if isinstance(spec, dict) and "choose" in spec:
             tmpl = spec["templates"].get(str(values.get(spec["choose"])))
             if tmpl is None:
                 continue
+        elif isinstance(spec, dict) and "value" in spec:
+            # {value: TEMPLATE, omit_if: [..]}: leave the variable unset for these rendered values, so the driver
+            # keeps its own default (e.g. a rate of 0 that the driver would treat as a real rate, not as "none")
+            tmpl, omit = spec["value"], [str(x) for x in spec.get("omit_if", [])]
         else:
             tmpl = spec
         try:
-            env[name] = str(tmpl).format_map(values)
+            rendered = str(tmpl).format_map(values)
         except KeyError as e:
             raise PresetError(f"env {name}: unknown parameter {e} in its template")
+        if rendered in omit:
+            continue
+        env[name] = rendered
     return env
 
 

@@ -203,7 +203,7 @@ env:                                    # how resolved parameters reach MXIP's e
   OPEN_GET_RATE: "{get}"
   OPEN_DURATION: "{steady}m"
   RAMP_TARGET: "{post}"
-  SPIKE_RATE: "{spike_rate}"
+  SPIKE_RATE: {value: "{spike_rate}", omit_if: ["0"]}   # soak.sh always runs its spike phase: 0 would mean a 0/s spike, so unset keeps its 2 x target
   PAYMENTS: "{payments}"
   VUS: "{vus}"
   FEE_SAGAS: "{fee_sagas}"

@@ -168,7 +168,8 @@ night). Job logs turned out to be readable without a token.
 | nightly-ledger-it (3) | PASS | none (Testcontainers; compose sources read for nothing) |
 | nightly-finality (2) | **FAIL** | journal 218 · NGB calls 57 · webhooks 53 |
 | p5-soak (P5: 50/s, spike 70) | **FAIL**, oracle 2,535 O9 breaks | journal 97,557 · NGB calls 23,807 · webhooks 21,116 |
-| p1-soak, p2-soak | still running at 06:17 UTC | — |
+| p1-soak (P1: 10/s for 60 min) | **FAIL**: open-model k6 thresholds after 62 min; oracle clean | journal 148,208 · NGB calls 37,052 · webhooks 37,052 · in-flight 1,856; queues 0 (vhost bug) |
+| p2-soak (P2: 25/s, step to 120 %) | **FAIL**: spike phase error rate (open and ramp phases passed); oracle clean | journal 119,792 · NGB calls 29,948 · webhooks 29,948; queues 0 (vhost bug) |
 
 Trace lint passed on every job. Journal, mock and fault proxy events are confirmed on the real stack.
 
@@ -189,3 +190,16 @@ Trace lint passed on every job. Journal, mock and fault proxy events are confirm
 2 min). On a GitHub-hosted runner the platform fell behind: 5,988 ramp payments still RECEIVED and webhook deliveries
 pending after the drain (O9). CH-52 and CH-57 place P1–P6 on LAB-5, not a shared runner; the run is honest and no
 check, limit or drain time was changed.
+
+**From p1-soak and p2-soak (08:05 UTC):**
+- **Harness defect, fixed: P1 to P4 exported `SPIKE_RATE=0`.** `soak.sh` always runs its spike phase after the ramp and
+  has no "no spike" value, so 0 meant a 0/s spike and k6 failed on errors; that is P2's failure. Env templates take
+  `{value, omit_if}`; `SPIKE_RATE` is left unset when the preset has no spike, so `soak.sh` uses its own 2 × target.
+  The harness cannot switch the spike phase off: that needs an MXIP change.
+- **Driver output was not readable from outside.** The reason inside k6 lives in the run's logs, which only the
+  artifact holds. The manifest now records each group run with its log file, and the annotation step prints the last
+  80 lines of every failed group's log into the job log (collapsible), which the public API serves.
+- **P1 open-model failure: cause not visible yet.** 10 POST/s + 10 GET/s for 60 min failed k6's thresholds (dropped
+  iterations, latency or errors); MXIP's own soak runs the same model for 3 min. The preset's NGB latency only applies
+  from the ramp phase on, so it did not cause it. The next nightly prints the k6 tail; no threshold was changed.
+- Both runs: trace lint PASS, oracle clean, trace capped by its size bound (about 167,000 events, payments kept).

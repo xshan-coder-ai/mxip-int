@@ -33,6 +33,23 @@ def lines(manifest):
     return out
 
 
+def tails(run_dir, manifest, n=80):
+    """Log tails of the groups that failed, as collapsible blocks for the job log (readable without artifacts)."""
+    out = []
+    for g in manifest.get("group_runs") or []:
+        if g.get("rc") == 0:
+            continue
+        p = run_dir / g.get("log", "")
+        try:
+            lines = p.read_text(errors="replace").splitlines()[-n:]
+        except OSError:
+            lines = [f"(no log at {p})"]
+        out.append(f"::group::{g['stack']}/{g['group']} exit {g['rc']}: last {len(lines)} lines of {g.get('log')}")
+        out += lines
+        out.append("::endgroup::")
+    return out
+
+
 def esc(s):
     return str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -45,8 +62,11 @@ def main(argv):
     if not mf.exists():
         print(f"::warning title=Harness verdict::no manifest at {mf} (the run did not start)")
         return 0
-    for level, title, msg in lines(json.loads(mf.read_text())):
+    manifest = json.loads(mf.read_text())
+    for level, title, msg in lines(manifest):
         print(f"::{level} title={esc(title).replace(',', '%2C').replace(':', '%3A')}::{esc(msg)}")
+    for ln in tails(mf.parent, manifest):
+        print(ln)
     return 0
 
 
