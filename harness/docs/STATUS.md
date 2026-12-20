@@ -205,3 +205,20 @@ check, limit or drain time was changed.
 - Both runs: trace lint PASS, oracle clean, trace capped by its size bound (about 167,000 events, payments kept).
 - **P5 moved to mx-dev (H-007, the user's choice):** refused on other runners, out of the nightly matrix, run by
   the `lab` job (dispatch `mode=lab`). Not run yet: it needs the mx-dev runner online.
+
+## Local run 2026-12-20T195348 (user's machine, WSL, commit 8e1e5dd): FAIL in 62 s
+
+- **What failed:** the `baseline` group (MXIP's `scripts/e2e/run.sh`) exited 22 at "5. DevPortal app, subscription,
+  token", 32 s in; the other 81 scenarios did not run. Exit 22 is `curl -f` on an HTTP error.
+- **Why:** a compose stack from an earlier run was still up (run.sh finished steps 1 to 4, normally several minutes of
+  waiting for MI and APIM, in seconds; the mocks held records from 90 min before). On that stack the DevPortal
+  application `orbit-pay-e2e` already exists, so creating it returns no id and the subscription call with
+  `applicationId: null` fails. MXIP's run.sh expects an empty Docker host; GitHub runners always start empty.
+- **Harness fixes:**
+  - Stacks take a `preflight` command, run before setup; a non-zero exit fails the stack with its output as every
+    scenario's reason. MXIP's compose and kind stacks run `bin/no-stack-up.sh`, which refuses when containers of the
+    compose project (or the `mxip` kind cluster) are already up and prints the command that clears them. It never
+    deletes anything, and after a refusal the harness neither reads from nor tears down a stack it did not start.
+  - Checkpoint sources were read at stack end only when the stack passed, so a failed run had no journal at all
+    (that run: "journal 0 events" with no error). They are now read at the end of every stack the harness started.
+  - Target helpers run through `HARNESS_TARGET_DIR`, so they work from a harness copied out of the repository.

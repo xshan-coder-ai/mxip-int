@@ -69,7 +69,7 @@
       "properties": {
         "stacks": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["env"],
-          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "teardown": {"type": "string"}, "note": {"type": "string"},
+          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "teardown": {"type": "string"}, "note": {"type": "string"}, "preflight": {"type": "string"},
                          "vars": {"type": "object", "additionalProperties": {"type": "string"}}}}},
         "groups": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["stack", "order", "command"],

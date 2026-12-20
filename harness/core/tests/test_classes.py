@@ -144,6 +144,28 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual([x["name"] for x in col.sources("checkpoint", "kind")], ["b"])
         self.assertEqual([x["name"] for x in col.sources("checkpoint", "compose")], ["a", "b"])
 
+    def test_preflight_refusal_skips_setup_and_teardown(self):
+        h = self.target.dir
+        g = yaml.safe_load((h / "groups.yaml").read_text())
+        g["stacks"]["main"]["preflight"] = 'echo "an old stack is still up"; exit 1'
+        g["stacks"]["main"]["setup"] = 'touch "$HARNESS_REPORTS/setup-ran"'
+        g["stacks"]["main"]["teardown"] = 'touch "$HARNESS_REPORTS/teardown-ran"'
+        (h / "groups.yaml").write_text(yaml.safe_dump(g))
+        self.target = runner.lint.Target(h)
+        m, v, out = self.go("--scenario", "RN-A", "--run-id", "pre1")
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertEqual(v["results"]["RN-A"]["status"], "not-run")
+        self.assertIn("preflight: an old stack is still up", v["results"]["RN-A"]["reason"])
+        self.assertFalse((out / "setup-ran").exists())
+        self.assertFalse((out / "teardown-ran").exists())
+        self.assertEqual(m["group_runs"][0]["group"], "(preflight)")
+        g["stacks"]["main"]["preflight"] = "true"
+        (h / "groups.yaml").write_text(yaml.safe_dump(g))
+        self.target = runner.lint.Target(h)
+        m, v, out = self.go("--scenario", "RN-A", "--run-id", "pre2")
+        self.assertEqual(v["verdict"], "PASS")
+        self.assertTrue((out / "setup-ran").exists() and (out / "teardown-ran").exists())
+
     def test_run_always(self):
         self.assertEqual(classes.run_always(self.target, CLASSES), [])
         (self.root / "s/self.sh").write_text("exit 3\n")

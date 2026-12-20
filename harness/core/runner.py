@@ -337,7 +337,8 @@ def run(args, target, executor=default_exec, now=None):
         (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
         return manifest, None, out_dir
 
-    env = dict(os.environ, HARNESS_RUN_ID=run_id, HARNESS_SEED=str(manifest["seed"]), HARNESS_REPORTS=str(out_dir))
+    env = dict(os.environ, HARNESS_RUN_ID=run_id, HARNESS_SEED=str(manifest["seed"]), HARNESS_REPORTS=str(out_dir),
+               HARNESS_TARGET_DIR=str(target.dir))   # target-owned helpers, wherever the harness was copied
     if resolved:                       # only with --preset or --set: otherwise the drivers keep their own defaults
         env.update(resolved["env"])
         env["HARNESS_SEED"] = str(manifest["seed"])
@@ -394,7 +395,16 @@ def run(args, target, executor=default_exec, now=None):
             ctx = {"run": run_id, "iteration": it, "stack": stack, "env": st.get("env")}
             col.emit(ctx, "meta", "stack_started", detail={"env": st.get("env"), "groups": gs,
                                                             "vars": sorted(st.get("vars") or {})})
-            if setup and not any(groups[g]["command"] == setup for g in gs):
+            stack_reason = "stack setup failed"
+            pre = st.get("preflight")
+            if pre:   # e.g. no stack left up by an earlier run: refuse early with the reason instead of failing later
+                rc, out, secs = executor(pre, root, env, 120, out_dir / "logs" / f"{it}-{stack}-preflight.log")
+                group_runs.append({"iteration": it, "stack": stack, "group": "(preflight)", "rc": rc, "seconds": secs, "rerun": False})
+                if rc != 0:
+                    stack_ok = False
+                    stack_reason = "preflight: " + " ".join((out or "").split())[:300]
+                    col.emit(ctx, "meta", "preflight_failed", detail={"reason": stack_reason[:200]})
+            if stack_ok and setup and not any(groups[g]["command"] == setup for g in gs):
                 rc, out, secs = executor(setup, root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-setup.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(setup)", "rc": rc, "seconds": secs, "rerun": False})
                 stack_ok = rc == 0
@@ -429,7 +439,7 @@ def run(args, target, executor=default_exec, now=None):
                     continue
                 if not stack_ok:
                     for s in members:
-                        results.setdefault(s["id"], {}).update(status="not-run", reason="stack setup failed", group=g,
+                        results.setdefault(s["id"], {}).update(status="not-run", reason=stack_reason, group=g,
                                                                case=s["driver"]["case"])
                     continue
                 cases = sorted({s["driver"]["case"] for s in members}) or ["(group)"]
@@ -470,11 +480,12 @@ def run(args, target, executor=default_exec, now=None):
                         col.emit(ctx, "step", f"case_{status}", group=g, case=s["driver"]["case"], scenario=s["id"],
                                  detail={"reason": why[:200]} if status != "passed" else None)
                     pending.append(s)
-            if stack_ok:
-                col.checkpoint(ctx)
+            if not stack_reason.startswith("preflight:"):   # a refused stack is not ours: read nothing from it
+                col.checkpoint(ctx)   # always otherwise: a failed stack's journal and mock records are the evidence most needed
             col.stop_polling()
             col.emit(ctx, "meta", "stack_finished", detail={"ok": stack_ok})
-            if st.get("teardown") and not args.keep_stack:
+            preflight_refused = stack_reason.startswith("preflight:")
+            if st.get("teardown") and not args.keep_stack and not preflight_refused:   # never tear down a stack we did not start
                 rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})
     for s in selected:
