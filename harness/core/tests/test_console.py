@@ -249,5 +249,19 @@ class LiveFileTest(unittest.TestCase):
         self.assertEqual(len([e for e in col.events if e["source"] == "calls"]), 2)
 
 
+    def test_source_recovers_after_startup_errors(self):
+        flag = pathlib.Path(__import__("tempfile").mkdtemp()) / "up"
+        src = {"name": "mock", "type": "command", "command": f"test -e {flag} && echo '[]' || exit 7", "map": {}}
+        col = tracer.Collector({"sources": [src]}, pathlib.Path("."), [], "r")
+        ctx = {"run": "r", "iteration": 0, "stack": "s"}
+        col.read(src, ctx)                       # still starting
+        flag.write_text("")
+        col.read(src, ctx)                       # readable now, nothing recorded yet
+        names = [e["event"] for e in col.events]
+        self.assertEqual(names, ["source_error", "source_ok"])
+        st = col.stats["mock"]
+        self.assertEqual((st["reads"], st["failed_reads"], st["last"], st["events"]), (1, 1, "ok", 0))
+
+
 if __name__ == "__main__":
     unittest.main()

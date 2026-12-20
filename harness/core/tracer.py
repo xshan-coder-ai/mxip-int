@@ -265,7 +265,7 @@ class Collector:
         self.add(ev)
 
     def _stat(self, name):
-        return self.stats.setdefault(name, {"events": 0, "errors": []})
+        return self.stats.setdefault(name, {"events": 0, "errors": [], "reads": 0, "failed_reads": 0, "last": None})
 
     def read(self, source, ctx, diff=False):
         st = self._stat(source["name"])
@@ -273,11 +273,18 @@ class Collector:
             records = fetch(source, self.sut, self.lab_hosts)
         except Exception as e:  # a source that cannot be read never stops the run; it is recorded
             msg = f"{type(e).__name__}: {str(e)[:160]}"
+            st["failed_reads"] += 1
+            st["last"] = "error"
             if msg not in st["errors"]:
                 st["errors"].append(msg)
                 if not source.get("optional"):
                     self.emit(ctx, "meta", "source_error", detail={"source": source["name"], "error": msg})
             return
+        st["reads"] += 1
+        if st["last"] == "error" and not source.get("optional"):
+            # readable again (typically a service that was still starting): the earlier error is history, not state
+            self.emit(ctx, "meta", "source_ok", detail={"source": source["name"], "after_errors": st["failed_reads"]})
+        st["last"] = "ok"
         t = now_ms()
         if diff:
             prev = self._poll_state.setdefault(source["name"], {})

@@ -387,28 +387,32 @@ function sourceStatus() {
      events counted by source and source_error events. A source that cannot be read never fails the run, so the
      console says so instead of showing an empty panel as "nothing happened". */
   const stats = S.runDoc?.manifest?.trace?.sources || {};
-  const counts = {}, errors = {};
+  const counts = {}, errors = {}, ok = {};
   for (const e of S.events) {
     counts[e.source] = (counts[e.source] || 0) + 1;
-    if (e.event === "source_error" && e.detail?.source) errors[e.detail.source] = e.detail.error;
+    if (e.event === "source_error" && e.detail?.source) { errors[e.detail.source] = e.detail.error; ok[e.detail.source] = false; }
+    if (e.event === "source_ok" && e.detail?.source) ok[e.detail.source] = true;
   }
   return (S.meta.sources || []).map((src) => {
     const st = stats[src.name];
     const n = st ? st.events : counts[src.name] || 0;
-    const err = st ? (st.errors || [])[0] : errors[src.name];
-    return {...src, events: n, error: n ? null : err || null};
+    // the latest read decides: an error from while the stack was starting is history once a read succeeds
+    const readable = st ? st.last === "ok" || (st.reads > 0 && st.last == null) : ok[src.name] === true;
+    const err = st ? (st.errors || [])[(st.errors || []).length - 1] : errors[src.name];
+    return {...src, events: n, readable, error: n || readable ? null : err || null, recovered: !n && readable && !!err};
   });
 }
 
 function sourcesCard() {
   const rows = sourceStatus();
   if (!rows.length) return "";
-  const bad = rows.filter((r) => r.error && !r.optional).length;
+  const bad = rows.filter((r) => r.error && !r.optional).length;  // only sources whose latest read failed
   return `<div class="card flush"><div class="card-h"><h2>Trace sources</h2>${bad ? badge(`${bad} not readable`, "b-warn") : badge("all read", "b-ok")}
     <span class="r dim" style="font-size:12px">${S.live ? "checkpoint sources fill in at each oracle checkpoint; live ones every few seconds" : "what this run's trace could read"}</span></div>
     <table class="t"><thead><tr><th>Source</th><th>Read</th><th>Events</th><th>Status</th></tr></thead><tbody>${rows.map((r) =>
       `<tr><td class="mono">${esc(r.name)}</td><td class="dim">${esc(r.when)}${r.live ? " + live" : ""}${r.optional ? " · optional" : ""}</td><td>${fmt(r.events)}</td>
-       <td>${r.events ? badge("ok", "b-ok") : r.error ? `${badge(r.optional ? "absent" : "not readable", r.optional ? "b-dim" : "b-warn")} <span class="dim" style="font-size:12px">${esc(String(r.error).slice(0, 120))}</span>` : badge(S.live ? "waiting" : "no events", "b-dim")}</td></tr>`).join("")}</tbody></table></div>`;
+       <td>${r.events ? badge("ok", "b-ok") : r.readable ? `${badge("readable, no records yet", "b-dim")}${r.recovered ? ' <span class="dim" style="font-size:12px">failed while the stack was starting</span>' : ""}`
+         : r.error ? `${badge(r.optional ? "absent" : S.live ? "not readable yet" : "not readable", r.optional ? "b-dim" : "b-warn")} <span class="dim" style="font-size:12px">${esc(String(r.error).slice(0, 120))}</span>` : badge(S.live ? "waiting" : "no events", "b-dim")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function faultList(d) {

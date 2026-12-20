@@ -233,3 +233,14 @@ check, limit or drain time was changed.
   run `bin/stack-diagnostics.sh` (container states, host CPU, memory and disk, full logs of exited or unhealthy
   containers, tails of the rest) into `logs/<i>-<stack>-diagnostics.log`. The console lists a run's logs on the
   Results screen and serves them (`/api/runs/<id>/log/<name>`), and CI prints the diagnostics into the job log.
+
+## Local run 2026-12-20T200604: stack starting normally; console showed stale errors
+
+- RabbitMQ started this time (queue samples from 54 s on); run.sh was still waiting for MI and APIM after 3.5 min,
+  which is normal. In the first 31 s, while containers were starting, the mock, fault proxy and broker sources failed
+  to read (timeouts, connection resets, "rabbit app not running"); the console kept showing those first errors as
+  "not readable" even after later reads succeeded, because a mock with no payments yet returns no records.
+- **Harness change:** each source's stats count reads and failed reads and keep the latest outcome; a source that
+  reads again after errors emits `source_ok`. The console decides a source's status by its latest read ("readable, no
+  records yet", with a note that it failed while the stack was starting), counts only sources whose latest read
+  failed as not readable, and says "not readable yet" while a run is live. CI annotations do the same.

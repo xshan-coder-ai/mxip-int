@@ -25,7 +25,8 @@ def lines(manifest):
     srcs = tr.get("sources") or {}
     if srcs:
         ok = [f"{k} {v.get('events', 0)}" for k, v in sorted(srcs.items()) if v.get("events")]
-        bad = [f"{k}: {(v.get('errors') or ['no events'])[0][:140]}" for k, v in sorted(srcs.items()) if not v.get("events")]
+        bad = [f"{k}: " + ("readable, no records" if v.get("last") == "ok" else (v.get("errors") or ["no events"])[-1][:140])
+               for k, v in sorted(srcs.items()) if not v.get("events")]
         out.append(("notice", "Trace sources",
                     f"events by source: {', '.join(ok) or 'none'}; trace {tr.get('events', 0)} events, lint {tr.get('lint')}"))
         if bad:
