@@ -1,0 +1,9 @@
+# Keep LF in every checkout, including Git for Windows with core.autocrlf=true: scripts, Dockerfiles and configs
+# run inside Linux containers and WSL, where CRLF breaks shebangs ("env: 'bash\r'") and YAML/TOML parsing.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jar binary
+*.zip binary
+*.p12 binary
+*.jks binary
