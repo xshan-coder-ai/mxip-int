@@ -154,3 +154,38 @@
 - **Readable from outside:** each `run` and `drill` job now writes GitHub annotations (`core/ci_annotate.py`): the
   verdict, events per trace source with the trace lint, and a warning naming every source that produced no events
   with its read error. The public check-runs API serves annotations without a token, unlike artifacts and logs.
+
+## First nightly on GitHub (scheduled run 50586821886, 2026-12-20, commit 301c37a)
+
+GitHub started the 00:43 UTC schedule at 05:36 UTC (about 5 h late; MXIP's own nightly soak was 2.5 h late the same
+night). Job logs turned out to be readable without a token.
+
+| Job | Result | Trace sources |
+|---|---|---|
+| catalogue, plan | pass | — |
+| nightly-e2e-main (77 scenarios) | **PASS** | journal 6,031 · NGB calls 1,193 · webhooks 1,197 · CPR calls 31 · **fault proxy 8** · in-flight 604; **queues 0** |
+| nightly-kind (5) | PASS | webhooks 52; compose sources read on a kind cluster (noise) |
+| nightly-ledger-it (3) | PASS | none (Testcontainers; compose sources read for nothing) |
+| nightly-finality (2) | **FAIL** | journal 218 · NGB calls 57 · webhooks 53 |
+| p5-soak (P5: 50/s, spike 70) | **FAIL**, oracle 2,535 O9 breaks | journal 97,557 · NGB calls 23,807 · webhooks 21,116 |
+| p1-soak, p2-soak | still running at 06:17 UTC | — |
+
+Trace lint passed on every job. Journal, mock and fault proxy events are confirmed on the real stack.
+
+**Harness defects found and fixed:**
+- **Finality ran with the production window.** RN-NGB-N1 failed ("not FAILED within 270 s") because the harness
+  started the finality stack without the variables MXIP's own finality job sets (`MXTL_INQUIRY_FINALITYWINDOW=90s`,
+  first delay and back-off 20 s, `FINALITY_S=90`), so MXTL used its 10 min default. MXIP's own finality job passed the
+  same night. Stacks now take `vars` (applied to that stack's setup, groups and teardown only; a preset's driver
+  variables win on overlap), the finality stack carries those four, and a target test fails if they drift from
+  `nightly-soak.yml`'s finality job.
+- **Queue depth always empty.** `rabbitmqctl list_queues` listed vhost `/`; MXIP's seven queues live in vhost `mx`.
+  The source now passes `-p mx`.
+- **Compose sources read on every stack.** kind and Testcontainers jobs reported connection-refused warnings for
+  compose services they never start. Sources take `envs`; MXIP's sources are limited to `compose` and `dr-compose`
+  stacks, and a source a stack does not use no longer appears in its stats or annotations.
+
+**Not a harness defect, needs a decision:** p5-soak drives P5 as CH-52 defines it (`RAMP_TARGET=50`, spike 70/s for
+2 min). On a GitHub-hosted runner the platform fell behind: 5,988 ramp payments still RECEIVED and webhook deliveries
+pending after the drain (O9). CH-52 and CH-57 place P1–P6 on LAB-5, not a shared runner; the run is honest and no
+check, limit or drain time was changed.

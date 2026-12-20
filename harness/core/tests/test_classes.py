@@ -124,6 +124,26 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(v["results"]["CX-Z"]["status"], "passed")
         self.assertNotIn("CX-Y", m["selected"])
 
+    def test_stack_vars_apply_to_their_stack_only(self):
+        h = self.target.dir
+        g = yaml.safe_load((h / "groups.yaml").read_text())
+        g["stacks"]["other"]["vars"] = {"WINDOW": "90s"}
+        (h / "groups.yaml").write_text(yaml.safe_dump(g))
+        (self.root / "s/g3.sh").write_text('echo "${WINDOW:-unset}" > "$HARNESS_REPORTS/g3.txt"; echo "== Z"; exit 0\n')
+        (self.root / "s/g1.sh").write_text('echo "${WINDOW:-unset}" > "$HARNESS_REPORTS/g1.txt"; echo "== Case A"; echo "== Case B"; exit 0\n')
+        self.target = runner.lint.Target(h)
+        os.environ["HARNESS_RUNNER"] = "lab-runner"
+        m, v, out = self.go("--scenario", "CX-Z,RN-A", "--run-id", "vars")
+        self.assertEqual((out / "g3.txt").read_text().strip(), "90s")
+        self.assertEqual((out / "g1.txt").read_text().strip(), "unset")
+
+    def test_sources_scoped_to_stack_env(self):
+        import tracer
+        col = tracer.Collector({"sources": [{"name": "a", "type": "command", "command": "true", "envs": ["compose"], "map": {}},
+                                            {"name": "b", "type": "command", "command": "true", "map": {}}]}, self.root, [], "r")
+        self.assertEqual([x["name"] for x in col.sources("checkpoint", "kind")], ["b"])
+        self.assertEqual([x["name"] for x in col.sources("checkpoint", "compose")], ["a", "b"])
+
     def test_run_always(self):
         self.assertEqual(classes.run_always(self.target, CLASSES), [])
         (self.root / "s/self.sh").write_text("exit 3\n")

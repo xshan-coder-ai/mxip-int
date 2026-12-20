@@ -25,6 +25,7 @@ trace:                                  # sources the harness reads for trace.js
   max_bytes: 52428800
   sources:
     - name: journal                     # ledger state transitions (DC1); read at every oracle checkpoint
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       type: command
       key: id
       command: >-
@@ -41,6 +42,7 @@ trace:                                  # sources the harness reads for trace.js
         state: {field: to_state}
         detail: [from_state, claim_version]
     - name: journal-dc2                 # the same on DC2 after the DR drill (absent otherwise)
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       type: command
       key: id
       optional: true
@@ -59,6 +61,7 @@ trace:                                  # sources the harness reads for trace.js
         state: {field: to_state}
         detail: [from_state, claim_version]
     - name: ngb-calls                   # every call the bank mock received (bodies never copied)
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       live: true                        # also polled every 5 s while groups run (console live view)
       type: http
       url: http://localhost:8089/__admin/requests
@@ -74,6 +77,7 @@ trace:                                  # sources the harness reads for trace.js
         event: {field: request.body, rules: [{regex: SubmitTransferRequest, value: SubmitTransfer}], default: Inquiry}
         detail: [response.status]
     - name: cpr-calls
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       live: true                        # also polled every 5 s while groups run (console live view)
       type: http
       url: http://localhost:8091/__admin/calls
@@ -87,6 +91,7 @@ trace:                                  # sources the harness reads for trace.js
         event: {field: op}
         detail: [status, signature_valid, permit_id, business_ref, lab_direct]
     - name: webhooks                    # deliveries the partner receiver saw
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       live: true                        # also polled every 5 s while groups run (console live view)
       type: http
       url: http://localhost:8090/__admin/webhooks
@@ -103,6 +108,7 @@ trace:                                  # sources the harness reads for trace.js
         state: {field: payment_status}
         detail: [status, signature_ok, reason, sequence, event_id]
     - name: faults                      # toxics added, changed or removed on the fault proxy while groups run
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       type: http
       url: http://localhost:8474/proxies
       when: poll
@@ -116,6 +122,7 @@ trace:                                  # sources the harness reads for trace.js
         to: {field: name}
         detail: [name, enabled, toxics]
     - name: ngb-in-flight               # bank mock concurrency (O32 evidence), sampled
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       type: http
       url: http://localhost:8089/__admin/stats
       when: poll
@@ -128,11 +135,12 @@ trace:                                  # sources the harness reads for trace.js
         event: {const: in_flight}
         detail: [in_flight, max_in_flight, submits]
     - name: queues                      # broker queue depth, sampled
+      envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       type: command
       when: poll
       interval_s: 5
       samples: true
-      command: cd deploy/compose && docker compose exec -T rabbitmq rabbitmqctl list_queues name messages --formatter json -q
+      command: cd deploy/compose && docker compose exec -T rabbitmq rabbitmqctl list_queues -p mx name messages --formatter json -q   # MXIP queues live in vhost mx
       map:
         component: {const: rabbitmq}
         kind: {const: sample}

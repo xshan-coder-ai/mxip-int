@@ -371,14 +371,20 @@ def run(args, target, executor=default_exec, now=None):
     for s in catalogue["scenarios"].values():
         if isinstance(s, dict) and s["implemented"]:
             by_group.setdefault(s["driver"]["group"], []).append(s)
+    base_env = env
+    preset_keys = set((resolved or {}).get("env") or {})
     for it in range(1, args.repeat + 1):
         for stack, gs in steps:
             st = stacks[stack]
+            # The stack's own configuration (`vars`) (e.g. a short finality window), as the SUT's CI sets it for that job;
+            # applied to setup, groups and teardown of this stack only. A preset's driver variables win on overlap.
+            env = dict(base_env, **{k: str(v) for k, v in (st.get("vars") or {}).items() if k not in preset_keys})
             setup = st.get("setup")
             pending = []          # scenarios waiting for the next oracle on this stack
             stack_ok = True
-            ctx = {"run": run_id, "iteration": it, "stack": stack}
-            col.emit(ctx, "meta", "stack_started", detail={"env": st.get("env"), "groups": gs})
+            ctx = {"run": run_id, "iteration": it, "stack": stack, "env": st.get("env")}
+            col.emit(ctx, "meta", "stack_started", detail={"env": st.get("env"), "groups": gs,
+                                                            "vars": sorted(st.get("vars") or {})})
             if setup and not any(groups[g]["command"] == setup for g in gs):
                 rc, out, secs = executor(setup, root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-setup.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(setup)", "rc": rc, "seconds": secs, "rerun": False})

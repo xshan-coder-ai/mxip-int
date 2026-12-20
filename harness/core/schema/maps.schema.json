@@ -54,7 +54,7 @@
               "properties": {
                 "name": {"type": "string", "pattern": "^[a-z0-9-]+$"}, "type": {"type": "string", "enum": ["command", "http"]},
                 "command": {"type": "string"}, "url": {"type": "string"}, "select": {"type": "string"}, "key": {"type": "string"},
-                "when": {"type": "string", "enum": ["checkpoint", "poll"]}, "live": {"type": "boolean"}, "interval_s": {"type": "number", "minimum": 0.2},
+                "when": {"type": "string", "enum": ["checkpoint", "poll"]}, "live": {"type": "boolean"}, "envs": {"type": "array", "items": {"type": "string"}}, "interval_s": {"type": "number", "minimum": 0.2},
                 "diff": {"type": "boolean"}, "samples": {"type": "boolean"}, "single": {"type": "boolean"}, "optional": {"type": "boolean"},
                 "emit_initial": {"type": "boolean"}, "kind": {"type": "string", "enum": ["state", "call", "fault", "oracle", "step", "sample", "meta"]},
                 "map": {"type": "object"}
@@ -68,7 +68,8 @@
       "properties": {
         "stacks": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["env"],
-          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "teardown": {"type": "string"}, "note": {"type": "string"}}}},
+          "properties": {"env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]}, "setup": {"type": "string"}, "teardown": {"type": "string"}, "note": {"type": "string"},
+                         "vars": {"type": "object", "additionalProperties": {"type": "string"}}}}},
         "groups": {"type": "object", "additionalProperties": {
           "type": "object", "additionalProperties": false, "required": ["stack", "order", "command"],
           "properties": {"stack": {"type": "string"}, "order": {"type": "integer", "minimum": 0}, "command": {"type": "string"}, "workdir": {"type": "string"}, "source": {"type": "string"}, "note": {"type": "string"},

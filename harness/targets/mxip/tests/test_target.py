@@ -37,3 +37,16 @@ class MxipTargetTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StackVarsMatchSutCi(unittest.TestCase):
+    """The finality stack's vars copy the env of the SUT's own finality job; a drift would run another window."""
+    def test_finality_vars(self):
+        import yaml
+        sut = pathlib.Path(__file__).resolve().parents[4]
+        wf = sut / ".github/workflows/nightly-soak.yml"
+        if not wf.exists():
+            self.skipTest("SUT workflow not present (harness copied out)")
+        job_env = yaml.safe_load(wf.read_text())["jobs"]["finality"]["env"]
+        vars_ = yaml.safe_load((pathlib.Path(__file__).resolve().parents[1] / "groups.yaml").read_text())["stacks"]["finality"]["vars"]
+        self.assertEqual({k: str(v) for k, v in job_env.items()}, vars_)

@@ -229,12 +229,14 @@ class Collector:
         self.live_path = path
         self.live = open(path, "w", buffering=1)
 
-    def sources(self, when):
+    def sources(self, when, env=None):
         """Sources read at checkpoints, or polled while groups run. A checkpoint source with `live: true` is also
         polled (records de-duplicated by key), so its events reach the live file during a group, not only at the
         next checkpoint."""
         out = []
         for s in self.cfg.get("sources", []):
+            if env and s.get("envs") and env not in s["envs"]:
+                continue           # a source of another kind of stack (e.g. compose services on a kind cluster)
             w = s.get("when", "checkpoint")
             if w == when or (when == "poll" and w == "checkpoint" and s.get("live")):
                 out.append(s)
@@ -307,14 +309,14 @@ class Collector:
     def checkpoint(self, ctx):
         if not self.enabled:
             return
-        for s in self.sources("checkpoint"):
+        for s in self.sources("checkpoint", ctx.get("env")):
             self.read(s, ctx)
 
     def start_polling(self, ctx):
-        if not self.enabled or not self.sources("poll"):
+        if not self.enabled or not self.sources("poll", ctx.get("env")):
             return
         self._poll_stop = threading.Event()
-        for s in self.sources("poll"):
+        for s in self.sources("poll", ctx.get("env")):
             th = threading.Thread(target=self._poll, args=(s, dict(ctx), self._poll_stop), daemon=True)
             th.start()
             self._poll_threads.append(th)
