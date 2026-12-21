@@ -196,6 +196,8 @@ def markdown_table(md):
     return {"header": cells(rows[0]), "rows": [cells(r) for r in rows[2:]]}
 
 
+OUTSIDE_FRESH_S = 120  # a live file written within this many seconds is a run still going
+STAMP_TTL_S = 2.0     # the target's files are fingerprinted at most this often (see Console._stamp)
 LAB_IDLE_S = 1200     # a warm lab with nothing played for this long cleans up by itself
 LAB_TICK_S = 30       # how often a Ready lab checks the system is still up
 
@@ -226,14 +228,20 @@ class Console:
     # ---------------------------------------------------------------- data
     def _stamp(self):
         """A fingerprint of the target's files: the catalogue, plain words and coverage are rebuilt only when one
-        changes (rebuilding took 0.1-0.4 s, on every page load and run opened)."""
+        changes (rebuilding took 0.1-0.4 s, on every page load and run opened). Taken at most once every
+        STAMP_TTL_S: walking the files costs ~1 ms per file on Windows, and one request may ask many times."""
+        now = time.monotonic()
+        last = getattr(self, "_stamp_last", None)
+        if last and now - last[0] < STAMP_TTL_S:
+            return last[1]
         h = []
-        for p in sorted(self.target.dir.rglob("*")):
-            if "fixtures" in p.parts or "__pycache__" in p.parts or not p.is_file():
+        for p in sorted(x for x in self.target.dir.rglob("*") if "fixtures" not in x.parts and "__pycache__" not in x.parts):
+            if not p.is_file():
                 continue
             st = p.stat()
             h.append((str(p), st.st_mtime_ns, st.st_size))
-        return hash(tuple(h))
+        self._stamp_last = (now, hash(tuple(h)))
+        return self._stamp_last[1]
 
     def _cached(self, name, build):
         stamp = self._stamp()
@@ -473,12 +481,17 @@ class Console:
 
     def default_stack(self):
         """The stack most checks run on: Prep warms this one."""
+        return self._cached("default_stack", self._default_stack)
+
+    def _default_stack(self):
+        c = self.catalogue()
+        groups, stacks = c["groups"]["groups"], list(c["groups"]["stacks"])
         count = {}
-        for s in self.catalogue()["scenarios"].values():
+        for s in c["scenarios"].values():
             if isinstance(s, dict) and s.get("implemented"):
-                st = self.catalogue()["groups"]["groups"][s["driver"]["group"]]["stack"]
+                st = groups[s["driver"]["group"]]["stack"]
                 count[st] = count.get(st, 0) + 1
-        return max(count, key=lambda k: (count[k], -list(self._stacks()).index(k))) if count else None
+        return max(count, key=lambda k: (count[k], -stacks.index(k))) if count else None
 
     def _set(self, state, message, **kw):
         self.lab.update(state=state, message=message, since=time.time(), **kw)
@@ -636,6 +649,17 @@ class Console:
             self.job = None
             self.last_activity = time.time()
 
+    def outside_run(self):
+        """A run going that the lab did not start (run.sh --watch with a selection, or another terminal): its live
+        file is being written. The lab must not prepare or clean up under it."""
+        mine = set(self.session) | {self.proc_run}
+        now = time.time()
+        for d in sorted(self.reports.glob("*/live.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:5]:
+            rid = d.parent.name
+            if rid not in mine and now - d.stat().st_mtime < OUTSIDE_FRESH_S:
+                return rid
+        return None
+
     def lab_action(self, kind, body):
         """prep | clean | play {scenarios, seed?, preset?} | all {scenarios} | stop. One job at a time."""
         if kind == "stop":
@@ -645,6 +669,9 @@ class Console:
             if self.proc and self.proc.poll() is None:
                 self.stop_run(self.proc_run)
             return 200, {"stopping": True}
+        other = self.outside_run()
+        if other:
+            return 409, {"error": f"a test started outside the lab is running ({other}); wait for it to finish", "run": other}
         with self.lock:
             if self.job or (self.proc and self.proc.poll() is None):
                 return 409, {"error": "something is already running; wait for it, or press Stop"}
@@ -758,7 +785,7 @@ class Console:
         active = self.proc_run if self.proc and self.proc.poll() is None else None
         live = self._live_cases(active) if active else {"open": [], "done": {}}
         return dict(self.lab, busy=bool(self.job), job=(self.job or {}).get("kind"), active=active, session=list(self.session),
-                    running=list(live["open"]), live_done=dict(live["done"]),
+                    running=list(live["open"]), live_done=dict(live["done"]), outside=self.outside_run(),
                     results=results, default_stack=self.default_stack(), idle_s=self.lab_idle_s)
 
     def lab_evidence(self):

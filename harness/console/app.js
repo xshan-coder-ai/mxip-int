@@ -1072,9 +1072,9 @@ function renderLabBar() {
   const el = $("#labbar"), L = S.lab; if (!el || !L) return;
   const [, ink, bg, spin] = LAB_LOOK[L.state] || LAB_LOOK.cold, secs = Math.max(0, Math.round(Date.now() / 1000 - L.since));
   const clock = spin ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
-  const busy = L.busy, title = L.error ? `${L.message} ${L.error}` : L.message;
+  const busy = L.busy || !!L.outside, title = L.error ? `${L.message} ${L.error}` : L.message;
   el.innerHTML = `<span class="labchip" style="color:${ink};background:${bg}" title="${esc(title)}">${spin ? '<span class="spin" aria-hidden="true"></span>' : `<span class="dot" style="background:${ink}"></span>`}${esc(labWord())}${clock}${L.state === "cold" && L.leftover ? " · leftovers found" : ""}</span>
-    ${busy ? `<button type="button" class="btn sm" data-lab="stop">Stop</button>` : `<button type="button" class="btn sm pri" data-lab="prep" title="Clean up, then start the system and load its settings">${L.state === "ready" ? "Prep again" : "Prep"}</button>`}
+    ${L.outside ? `<a class="btn sm" href="#/run?run=${encodeURIComponent(L.outside)}">Running outside the lab</a>` : busy ? `<button type="button" class="btn sm" data-lab="stop">Stop</button>` : `<button type="button" class="btn sm pri" data-lab="prep" title="Clean up, then start the system and load its settings">${L.state === "ready" ? "Prep again" : "Prep"}</button>`}
     <button type="button" class="btn sm" data-lab="clean" ${busy || (L.state === "cold" && !L.leftover) ? "disabled" : ""} title="Switch the system off and remove its pretend data">Clean up</button>`;
 }
 setInterval(() => { if (S.lab && LAB_LOOK[S.lab.state]?.[3]) renderLabBar(); }, 1000);   // the warm-up clock
@@ -1119,7 +1119,7 @@ async function labOpen(run, sel) {
 }
 function viewLab() {
   const L = S.lab;
-  if (!L) return '<p class="muted">Loading…</p>';
+  if (!L) return '<section class="card labtop"><span class="spin" style="color:#4F46E5" aria-hidden="true"></span><div>Asking the lab what is running… <span class="dim">(if this stays, the console server may be busy or need a restart)</span></div></section>';
   const k = labKind(), order = labChecks(k);
   const following = L.active && !S.selPinned;   // something runs and no other check was picked: show it live
   if (following) { const cur = L.running[L.running.length - 1]; if (cur && order.includes(cur)) S.sel = cur; }
@@ -1128,13 +1128,14 @@ function viewLab() {
   const want = following || (L.active && (L.running.includes(S.sel) || L.live_done[S.sel])) ? L.active : (L.results[S.sel]?.run || null);
   if (want !== S.run && !labOpen.busy) labOpen(want, S.sel);
   const states = Object.fromEntries(order.map((id) => [id, labState(id)]));
-  const busy = L.busy, failed = order.filter((id) => states[id] === "bad"), played = order.filter((id) => ["ok", "bad"].includes(states[id]));
+  const busy = L.busy || !!L.outside, failed = order.filter((id) => states[id] === "bad"), played = order.filter((id) => ["ok", "bad"].includes(states[id]));
   const off = (x) => (x ? "disabled" : "");
   const evLink = (id) => (L.results[id]?.evidence ? `/api/runs/${encodeURIComponent(L.results[id].run)}/evidence/${encodeURIComponent(id)}` : null);
   const hint = L.error ? (S.meta.stop_hints || []).find((h) => { try { return new RegExp(h.match, "i").test(L.error); } catch (_) { return false; } }) : null;
   const [, ink, bg] = LAB_LOOK[L.state] || LAB_LOOK.cold;
-  const msg = L.state === "error" ? `<div class="lab-err"><b>${esc(hint ? hint.title : L.message)}</b> ${esc(hint ? hint.plain : "")}<div class="dim mono" style="font-size:11.5px;margin-top:4px">${esc(brief(L.error || "", 300))}</div>${hint?.try ? `<div style="font-size:13px;margin-top:4px">Try: ${hint.try.map(esc).join(" · ")}</div>` : ""}</div>`
-    : `<div style="font-size:14px">${esc(L.message)}</div>`;
+  const outside = L.outside ? `<div class="lab-err" style="background:#EEF2FF;border-color:#C7D2FE"><b>A test started outside the lab is running.</b> The lab waits for it before it prepares, plays or cleans up anything. <a href="#/run?run=${encodeURIComponent(L.outside)}">Watch it live</a></div>` : "";
+  const msg = outside + (L.state === "error" ? `<div class="lab-err"><b>${esc(hint ? hint.title : L.message)}</b> ${esc(hint ? hint.plain : "")}<div class="dim mono" style="font-size:11.5px;margin-top:4px">${esc(brief(L.error || "", 300))}</div>${hint?.try ? `<div style="font-size:13px;margin-top:4px">Try: ${hint.try.map(esc).join(" · ")}</div>` : ""}</div>`
+    : `<div style="font-size:14px">${esc(L.message)}</div>`);
   const top = `<section class="card labtop">
     <div class="grow stack" style="gap:8px;min-width:280px">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="labchip" style="color:${ink};background:${bg}">${LAB_LOOK[L.state]?.[3] ? '<span class="spin" aria-hidden="true"></span>' : `<span class="dot" style="background:${ink}"></span>`}${esc(labWord())}</span>
@@ -1247,7 +1248,7 @@ async function init() {
   await loadRuns();
   window.addEventListener("hashchange", onRoute);
   const r = route(); S.screen = r.screen; if (r.txn) S.follow.txn = r.txn;
-  await pollLab();
+  pollLab();   // not awaited: the page is drawn at once and the lab's state fills in when it arrives
   if (r.run && S.screen !== "now") { await openRun(r.run); $("#runpick").value = r.run; } else render();   // the lab starts with nothing open
   setInterval(() => { if (!S.live) loadRuns().catch(() => {}); }, 6000);
 }

@@ -524,3 +524,14 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   lint, seam; browser walk-through on a delayed fake lab (warming → playing → ready → a failed check → evidence).
   Not yet run against MXIP's real Docker stack: Docker Hub is not reachable from the build workspace.
 
+## Fix: the lab page stayed on "Loading…" (user, Windows, 2026-12-21)
+- Cause: each `/api/lab` asked for the target's fingerprint ~108 times (`default_stack` called `catalogue()` once per
+  scenario), and each fingerprint walks ~185 files. Cheap on Linux (0.2 s), tens of seconds on Windows; the page asks
+  every 1-5 s, so requests piled up and the page waited for the lab before drawing anything (no tabs, no lab bar).
+- Fix: the default stack is cached with the catalogue; the fingerprint is taken at most every 2 s (`STAMP_TTL_S`) and
+  no longer walks the fixtures folder; the page draws at once and fills the lab state in when it arrives. Test: three
+  lab requests take at most one walk.
+- Also: a run started outside the lab (`run.sh --watch` with a selection, as the user did) is noticed (`outside`): the
+  lab shows it with a "Watch it live" link and refuses Prep, Play and Clean up until it ends, so it never tears a
+  stack down under a running test. A stale live file (older than 2 min) does not block.
+

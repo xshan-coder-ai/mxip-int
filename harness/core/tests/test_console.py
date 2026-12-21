@@ -267,12 +267,27 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual([e["data"]["event"] for e in evs if e["event"] == "trace"], ["e60005", "e60006"])
         self.assertEqual(evs[-1]["event"], "end")
 
+    def test_lab_state_walks_the_target_files_at_most_once(self):
+        calls = []
+        orig = console.Console._stamp.__get__(self.con)
+        def counting():
+            if not (self.con._stamp_last and time.monotonic() - self.con._stamp_last[0] < console.STAMP_TTL_S):
+                calls.append(1)
+            return orig()
+        self.con._stamp_last = None
+        self.con._stamp = counting
+        for _ in range(3):
+            self.req("GET", "/api/lab")
+        self.assertLessEqual(len(calls), 1)    # it was 100+ walks per request: tens of seconds on Windows
+
     def test_catalogue_is_cached_until_a_target_file_changes(self):
         first = self.con.catalogue_doc()
         self.assertIs(self.con.catalogue_doc(), first)
         p = self.con.target.dir / "plain.yaml"
         p.write_text(p.read_text() + "\n# touched\n")
         os.utime(p, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))
+        self.assertIs(self.con.catalogue_doc(), first)          # the files are looked at most every STAMP_TTL_S
+        self.con._stamp_last = (self.con._stamp_last[0] - console.STAMP_TTL_S, self.con._stamp_last[1])
         self.assertIsNot(self.con.catalogue_doc(), first)
 
     def test_stop_is_sent_once(self):
@@ -468,6 +483,18 @@ class LabTest(unittest.TestCase):
         self.assertIn('id="SN-W1"', page)
         self.assertEqual(self.req("POST", "/api/lab/clean", {})[0], 200)
         self.assertEqual(self.settle()["state"], "cold")
+
+    def test_a_run_started_outside_the_lab_blocks_prep_and_clean_up(self):
+        d = self.reports / "2026-12-21T000000"
+        d.mkdir(parents=True)
+        (d / "manifest.json").write_text(json.dumps({"run_id": d.name, "state": "running", "selected": []}))
+        (d / "live.jsonl").write_text("")
+        self.assertEqual(self.lab()["outside"], d.name)
+        for what in ("prep", "clean"):
+            st, r = self.req("POST", f"/api/lab/{what}", {})
+            self.assertEqual((st, r.get("run")), (409, d.name))
+        os.utime(d / "live.jsonl", (time.time() - 600, time.time() - 600))   # a crashed run's old file does not block
+        self.assertIsNone(self.lab()["outside"])
 
     def test_run_all_cleans_up_after_and_idle_cleans_up(self):
         self.assertEqual(self.req("POST", "/api/lab/all", {"scenarios": ["SN-BASE", "RN-A", "RN-B", "SN-W1"]})[0], 200)

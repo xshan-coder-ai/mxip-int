@@ -151,7 +151,8 @@ test("a run started a moment ago (no plan written yet) shows as starting, not as
 
 test("the lab on launch: nothing running, Prep offered, every check not played, Play enabled for each", async () => {
   const { T, text, html } = await open("", "now");
-  clearTimeout(T.pollLab.t);
+  assert.doesNotMatch(text(), /could not be drawn/);         // drawn before the lab answers
+  await T.pollLab(); clearTimeout(T.pollLab.t); T.render();
   assert.equal(T.S.lab.state, "cold");
   assert.equal(T.S.lab.active, null);
   assert.equal(T.S.run, null);                       // nothing is opened or started on launch
