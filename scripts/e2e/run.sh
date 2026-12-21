@@ -102,10 +102,11 @@ wait_for mi "[ \"\$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8290
 wait_for apim "curl -skf $APIM/services/Version" 600 apim
 
 log "4. Import local variants of the Payments and Permit Fees APIs"
+source "$ROOT/scripts/ci/apictl-retry.sh"   # apim_import / apim_publish with retries (M35, shared with k8s-e2e, dev-deploy)
 apictl add env e2e --apim "$APIM" >/dev/null 2>&1 || true
 apictl login e2e -u admin -p admin -k
 import_local() {  # project-dir api-name
-  local src="$ROOT/apim/$1" variant="$OUT/$1" out=""
+  local src="$ROOT/apim/$1" variant="$OUT/$1"
   rm -rf "$variant"; cp -r "$src" "$variant"
   python3 - "$variant/api.yaml" "$variant/Definitions/swagger.yaml" <<'PY'
 import sys, yaml
@@ -127,15 +128,10 @@ for path in spec.get("paths", {}).values():
         if isinstance(op, dict): op.pop("security", None)
 yaml.safe_dump(spec, open(o, "w"), sort_keys=False)
 PY
-  apictl import api -f "$variant" -e e2e --params "$src/Params/api_params.yaml" --update --rotate-revision -k \
-    || apictl import api -f "$variant" -e e2e --params "$src/Params/api_params.yaml" -k
-  # The Publisher indexes a fresh import asynchronously: retry until it can be found and published.
-  for _ in $(seq 1 24); do
-    out=$(apictl change-status api -a Publish -n "$2" -v v1 -e e2e -k 2>&1) && break
-    grep -qiE 'already|PUBLISHED|not allowed|invalid' <<<"$out" && break
-    sleep 5
-  done
-  echo "$2: $(echo "$out" | tail -1)"   # already PUBLISHED is fine
+  # Shared retries (M35): a slow first import can time out on the client while APIM still creates the API; the
+  # retry then updates it instead of answering 409 "The API already exists" (seen on Docker Desktop, 4 CPUs).
+  apim_import "$variant" e2e "$src/Params/api_params.yaml"
+  apim_publish "$2" v1 e2e || true   # already PUBLISHED is fine; Publish waits for the Publisher to index it
 }
 import_local payments-api PaymentsAPI
 import_local permit-fees-api PermitFeesAPI

@@ -442,3 +442,11 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
 - Not changed: the journal source still reads the whole ledger table at each checkpoint (a few times a run); the mocks
   ignore a `since` filter, so incremental reads there would need an MXIP change.
 
+## MXIP change, approved by the user: compose e2e uses the shared apictl retries (2026-12-21)
+- Local run `2026-12-21T130110` (commit d72dd5f): RabbitMQ healthy (the -setcookie fix holds), but step 4 of
+  `scripts/e2e/run.sh` stopped the baseline: the first `apictl import` timed out on the client while APIM was still
+  creating PaymentsAPI (it went live seconds later), and the plain fallback import got 409 "The API already exists".
+- Fix: `scripts/e2e/run.sh` now sources `scripts/ci/apictl-retry.sh` (M35, already used by k8s-e2e and dev-deploy) and
+  calls `apim_import` / `apim_publish`; a retry imports with `--update`, so it updates instead of colliding.
+- Checked: `bash -n`, `tests/ci/test_apictl_retry.sh` all pass. Full compose run: MXIP CI e2e job, then a local run.
+
