@@ -21,6 +21,7 @@ POST needs the header X-Harness-Token (the token in /api/meta), and every reques
 Usage: harness/core/console.py [--target NAME] [--port 8765] [--reports DIR]   (or harness/run.sh --watch)
 """
 import argparse
+import gzip
 import http.server
 import json
 import os
@@ -50,7 +51,7 @@ REPORT_FILES = {"manifest.json", "results.json", "oracle.json", "junit.xml", "su
                 "baseline-diff.md", "trace.jsonl", "console.log"}
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
-MAX_TRACE = 50000
+MAX_TRACE = 500000   # events sent to the browser for one run (a 1 h soak is ~170k); past it, the latest are kept
 
 
 def load_plain(target, cfg=None):
@@ -132,11 +133,21 @@ def read_events(path, limit=MAX_TRACE):
                         out.append(json.loads(line))
                     except ValueError:
                         continue
-                if len(out) >= limit:
-                    break
     except OSError:
         pass
-    return out
+    return out[-limit:]
+
+
+def trace_lines(path, limit=MAX_TRACE):
+    """The trace as raw JSON lines, for the browser: no parse and re-encode per event (the runner wrote them as JSON).
+    A line that is not a whole object (a live file caught mid-write) is left out. Past `limit`, the latest are kept."""
+    try:
+        with open(path, "rb") as f:
+            lines = [ln.strip() for ln in f]
+    except OSError:
+        return [], False
+    lines = [ln for ln in lines if ln.startswith(b"{") and ln.endswith(b"}")]
+    return lines[-limit:], len(lines) > limit
 
 
 def junit_summary(path):
@@ -183,12 +194,36 @@ class Console:
         self.stopping = None      # the run a Stop was sent to: a second Stop is not sent again (it would cut the teardown)
         self.cleaning = None      # {"run", "state": running|done|failed, "stacks"}: one clean-up at a time
         self.lock = threading.Lock()
+        self._cache = {}
 
     # ---------------------------------------------------------------- data
+    def _stamp(self):
+        """A fingerprint of the target's files: the catalogue, plain words and coverage are rebuilt only when one
+        changes (rebuilding took 0.1-0.4 s, on every page load and run opened)."""
+        h = []
+        for p in sorted(self.target.dir.rglob("*")):
+            if "fixtures" in p.parts or "__pycache__" in p.parts or not p.is_file():
+                continue
+            st = p.stat()
+            h.append((str(p), st.st_mtime_ns, st.st_size))
+        return hash(tuple(h))
+
+    def _cached(self, name, build):
+        stamp = self._stamp()
+        hit = self._cache.get(name)
+        if hit and hit[0] == stamp:
+            return hit[1]
+        val = build()
+        self._cache[name] = (stamp, val)
+        return val
+
     def catalogue(self):
-        return lint.load(self.target)
+        return self._cached("catalogue", lambda: lint.load(self.target))
 
     def plain(self):
+        return self._cached("plain", self._plain)
+
+    def _plain(self):
         try:
             return load_plain(self.target)
         except Exception:  # noqa: BLE001  (the lint reports it; the console falls back to the engineer titles)
@@ -215,6 +250,9 @@ class Console:
                 "active": self.proc_run if self.proc and self.proc.poll() is None else None}
 
     def catalogue_doc(self):
+        return self._cached("catalogue_doc", self._catalogue_doc)
+
+    def _catalogue_doc(self):
         c = self.catalogue()
         groups = c["groups"]["groups"]
         scen = []
@@ -446,9 +484,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return host in LOOPBACK
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
-        data = body if isinstance(body, bytes) else (json.dumps(body, default=str).encode() if ctype.startswith("application/json") else body.encode())
+        data = body if isinstance(body, bytes) else (json.dumps(body, default=str, separators=(",", ":")).encode()
+                                                     if ctype.startswith("application/json") else body.encode())
+        zipped = len(data) > 16384 and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if zipped:   # traces and the catalogue shrink about 10x; level 5 keeps it fast
+            data = gzip.compress(data, compresslevel=5)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if zipped:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -493,8 +538,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._send(200, c.run_doc(d))
                 if m.group(2) == "trace":
                     src = d / "live.jsonl" if (d / "live.jsonl").exists() else d / "trace.jsonl"
-                    evs = read_events(src)
-                    return self._send(200, {"source": src.name, "events": evs, "truncated": len(evs) >= MAX_TRACE})
+                    lines, cut = trace_lines(src)
+                    body = b'{"source":' + json.dumps(src.name).encode() + b',"truncated":' + (b"true" if cut else b"false") + \
+                        b',"events":[' + b",".join(lines) + b"]}"
+                    return self._send(200, body)
                 if m.group(2) == "log":   # driver and stack logs: logs/<name>.log only
                     name = urllib.parse.unquote(m.group(3) or "")
                     if not re.match(r"^[A-Za-z0-9._-]+\.log$", name) or not (d / "logs" / name).is_file():
@@ -514,40 +561,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
 
     def stream(self, d, start):
-        """SSE: replays the live file (or the trace) from line `start`, then follows it until the run finishes."""
+        """SSE: replays the live file from line `start`, then follows it until the run finishes. The file is read from
+        where the last read stopped (it was read whole twice a second, 60 MB in a soak), and each tick is one write."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
-        sent, idle = start, 0
+        live = d / "live.jsonl"
+        pos, skip, partial, idle = 0, start, b"", 0
         try:
             while True:
-                live = d / "live.jsonl"
-                src = live if live.exists() else d / "trace.jsonl"
-                lines = []
-                try:
-                    with open(src) as f:
-                        lines = f.read().splitlines()
-                except OSError:
-                    pass
-                if src == live:
-                    for ln in lines[sent:]:
-                        if ln.strip():
-                            self.wfile.write(f"event: trace\ndata: {ln}\n\n".encode())
-                    sent = max(sent, len(lines))
-                    self.wfile.flush()
+                out = []
+                if live.exists():
+                    try:
+                        with open(live, "rb") as f:
+                            if os.fstat(f.fileno()).st_size < pos:    # a new file: start over
+                                pos, partial = 0, b""
+                            f.seek(pos)
+                            chunk = f.read(8 << 20)
+                            pos = f.tell()
+                    except OSError:
+                        chunk = b""
+                    lines = (partial + chunk).split(b"\n")
+                    partial = lines.pop()                             # an unfinished last line waits for the next tick
+                    for ln in lines:
+                        ln = ln.strip()
+                        if not (ln.startswith(b"{") and ln.endswith(b"}")):   # same lines as /trace, so `from` lines up
+                            continue
+                        if skip:
+                            skip -= 1
+                            continue
+                        out.append(b"event: trace\ndata: " + ln + b"\n\n")
                 m = read_json(d / "manifest.json", {})
                 if not live.exists() and (m.get("state") == "finished" or m.get("verdict") or idle > 20):
-                    if src != live and sent == 0:          # a finished run: send its trace once
-                        for ln in lines:
-                            if ln.strip():
-                                self.wfile.write(f"event: trace\ndata: {ln}\n\n".encode())
-                    self.wfile.write(f"event: end\ndata: {json.dumps({'verdict': m.get('verdict'), 'state': m.get('state')})}\n\n".encode())
+                    if pos == 0 and (d / "trace.jsonl").exists():   # a finished run never seen live: send its trace once
+                        lines, _ = trace_lines(d / "trace.jsonl")
+                        out.extend(b"event: trace\ndata: " + ln + b"\n\n" for ln in lines[start:])
+                    out.append(f"event: end\ndata: {json.dumps({'verdict': m.get('verdict'), 'state': m.get('state')})}\n\n".encode())
+                    self.wfile.write(b"".join(out))
                     self.wfile.flush()
                     return
                 idle = 0 if live.exists() else idle + 1
-                self.wfile.write(b": keep-alive\n\n")
+                out.append(b": keep-alive\n\n")
+                self.wfile.write(b"".join(out))
                 self.wfile.flush()
                 time.sleep(0.5)
         except (BrokenPipeError, ConnectionResetError):

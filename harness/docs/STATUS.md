@@ -419,3 +419,23 @@ hint now names this cause in plain words and offers Clean up and Start again.
   creates `/var/lib/rabbitmq/.erlang.cookie` and the start-up race behind "`.erlang.cookie: eacces`" / "rabbitmq
   exited (1)" cannot happen. The only MXIP change of the harness work so far, made at the user's request.
 - To verify: MXIP's CI e2e job on main starts this compose file; then the next harness nightly e2e-main.
+
+## Performance review (2026-12-21)
+Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on live runs against the real mocks.
+
+| # | Issue | Before | After |
+|---|---|---|---|
+| 1 | Live tail re-read the whole live file twice a second for every open page | 1.8 s server CPU per 10 s per page (60 MB file) | ~0 s (reads from where it stopped) |
+| 2 | Catalogue, plain words and coverage rebuilt on every request | 0.14-0.37 s per page load / run opened | < 10 ms (cached until a target file changes) |
+| 3 | `/trace` parsed and re-encoded every event, sent uncompressed, and **stopped at the first 50,000 events** (a soak showed its first 30 %) | 1.0 s, 63 MB, 50k events | 0.2 s, 0.7 MB gzip, all 167k (latest kept past 500k) |
+| 4 | Opening a live run replayed every event over SSE, one message each | 4.6 s to show 167k | 1.4 s (one trace request, then follow from its end) |
+| 5 | Tracer attribution tried every window for every event | 2.7 s (167k x 330) | 0.06 s (binary search, same result, tested against the old loop) |
+| 6 | Live mock logs were fetched and re-keyed whole on every 5 s poll (grows with the run) | ~0.2 s per poll at 32k calls | 0.001 s (`append_only`: only new records) |
+| 7 | Console recomputed everything from all events on every redraw; the map ran a path search per event; Details described every event of a check | redraw 43-320 ms | redraw 15-55 ms; live redraw median 12-19 ms at 50 events/s |
+
+- Same results: event counts of a real-mock run equal the earlier run (ngb 306, cpr 36, webhooks 255); the console sweep
+  over 17 saved runs has no errors; 119 Python and 7 console tests pass (new: trace whole + gzip + SSE from an offset,
+  catalogue cache, attribution equivalence, append-only reads with a reset).
+- Not changed: the journal source still reads the whole ledger table at each checkpoint (a few times a run); the mocks
+  ignore a `since` filter, so incremental reads there would need an MXIP change.
+

@@ -304,6 +304,13 @@ class Collector:
                 st["events"] += 1
             self._poll_state[source["name"]] = cur
             return
+        order = source.get("append_only")
+        if order:   # an append-only log: only the records added since the last read are new (no re-keying of all)
+            n, prev = len(records), st.get("seen_n", 0)
+            if n < prev:
+                prev = 0           # the log was reset
+            st["seen_n"] = n
+            records = records[:n - prev] if order == "newest_first" else records[prev:]
         for r in records:
             if not isinstance(r, dict):
                 continue
@@ -346,16 +353,25 @@ class Collector:
     # -------------------------------------------------------------- attribution, sampling, budget, writing
     def attribute(self, windows):
         """windows: [(start_ms, end_ms, stack, iteration, scenario, group, case)] from the runner, case windows first
-        (they win), then whole-group windows. An event inside one gets its group, and its case and scenario if known."""
-        for ev in self.events:
-            for start, end, stack, it, sid, group, case in windows:
-                if ev["stack"] == stack and ev["iteration"] == it and start <= ev["ts_ms"] <= end:
-                    ev.setdefault("group", group)
-                    if case:
-                        ev.setdefault("case", case)
-                    if sid:
-                        ev.setdefault("scenario", sid)
-                    break
+        (they win), then whole-group windows. An event inside one gets its group, and its case and scenario if known.
+        Events are looked up by time with a binary search per window (it tried every window for every event:
+        events x windows, seconds on a soak)."""
+        import bisect
+        evs = sorted(self.events, key=lambda e: e["ts_ms"])
+        times = [e["ts_ms"] for e in evs]
+        done = set()
+        for start, end, stack, it, sid, group, case in windows:
+            lo, hi = bisect.bisect_left(times, start), bisect.bisect_right(times, end)
+            for k in range(lo, hi):
+                ev = evs[k]
+                if k in done or ev["stack"] != stack or ev["iteration"] != it:
+                    continue       # the first window that covers an event wins, as before
+                done.add(k)
+                ev.setdefault("group", group)
+                if case:
+                    ev.setdefault("case", case)
+                if sid:
+                    ev.setdefault("scenario", sid)
 
     def keep(self, ev):
         if ev["kind"] in ALWAYS_KEEP or self.sample <= 1 or "txn" not in ev:

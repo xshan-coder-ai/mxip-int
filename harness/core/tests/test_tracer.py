@@ -151,6 +151,55 @@ class CollectorTest(unittest.TestCase):
         self.assertNotIn("faults_added", [e for e, _ in events])      # the initial state is a baseline, not an event
 
 
+class PerformanceTest(unittest.TestCase):
+    def test_attribute_matches_the_first_covering_window(self):
+        import random
+        rnd = random.Random(7)
+        c = tracer.Collector({}, ".", [], "r")
+        for i in range(3000):
+            ev = {"ts_ms": rnd.randrange(0, 100000), "stack": rnd.choice("ab"), "iteration": rnd.choice((1, 2)), "kind": "call"}
+            if i % 50 == 0:
+                ev["group"] = "preset"          # an event that already names its group keeps it
+            c.events.append(ev)
+        wins = [(s, s + rnd.randrange(100, 9000), rnd.choice("ab"), rnd.choice((1, 2)), rnd.choice((None, f"S{k}")),
+                 f"g{k}", rnd.choice((None, f"c{k}"))) for k, s in enumerate(rnd.randrange(0, 100000) for _ in range(120))]
+        want = []
+        for ev in c.events:                     # the earlier events x windows loop, as the reference
+            out = dict(ev)
+            for start, end, stack, it, sid, group, case in wins:
+                if out["stack"] == stack and out["iteration"] == it and start <= out["ts_ms"] <= end:
+                    out.setdefault("group", group)
+                    if case:
+                        out.setdefault("case", case)
+                    if sid:
+                        out.setdefault("scenario", sid)
+                    break
+            want.append(out)
+        c.attribute(wins)
+        self.assertEqual(c.events, want)
+
+    def test_append_only_log_reads_only_new_records_and_survives_a_reset(self):
+        log = []
+        src = {"name": "calls", "type": "http", "url": "http://localhost:1/x", "append_only": "newest_first",
+               "map": {"component": {"const": "m"}, "kind": {"const": "call"}, "event": {"field": "op"}}}
+        ctx = {"iteration": 1, "stack": "s", "run": "r"}
+        c = tracer.Collector({}, ".", [], "r")
+        orig = tracer.fetch
+        tracer.fetch = lambda source, sut, hosts: list(reversed(log))
+        try:
+            log += [{"op": f"a{i}"} for i in range(5)]
+            c.read(src, ctx)
+            log += [{"op": "b"}]
+            c.read(src, ctx)
+            self.assertEqual([e["event"] for e in c.events], ["a4", "a3", "a2", "a1", "a0", "b"])
+            log.clear()
+            log += [{"op": "after-reset"}]
+            c.read(src, ctx)
+            self.assertEqual(c.events[-1]["event"], "after-reset")
+        finally:
+            tracer.fetch = orig
+
+
 class LintTest(unittest.TestCase):
     def test_lint_catches_schema_and_secrets(self):
         p = pathlib.Path(tempfile.mkdtemp()) / "t.jsonl"

@@ -238,6 +238,43 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(self.req("POST", f"/api/runs/{r['run']}/stop", {})[0], 404)       # finished: nothing to stop
 
 
+    def test_trace_is_whole_compressed_and_follows_from_an_offset(self):
+        import gzip as gz
+        d = self.reports / "big-1"
+        (d / "logs").mkdir(parents=True)
+        (d / "manifest.json").write_text(json.dumps({"run_id": "big-1", "state": "running", "selected": []}))
+        line = lambda i: json.dumps({"ts": f"2026-12-21T00:00:{i % 60:02d}Z", "kind": "call", "event": f"e{i}", "component": "x"})
+        (d / "live.jsonl").write_text("\n".join(line(i) for i in range(60005)) + "\n" + '{"ts": "partial')
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        c.request("GET", "/api/runs/big-1/trace", headers={"Host": f"127.0.0.1:{self.port}", "Accept-Encoding": "gzip"})
+        r = c.getresponse()
+        self.assertEqual(r.getheader("Content-Encoding"), "gzip")
+        body = json.loads(gz.decompress(r.read()))
+        self.assertEqual(len(body["events"]), 60005)              # all of them (the old cap stopped at 50,000)
+        self.assertEqual(body["events"][-1]["event"], "e60004")     # the line caught mid-write is left out
+        self.assertFalse(body["truncated"])
+        # follow from where the trace ended: only what comes next, then the end
+        import threading
+        def finish():
+            time.sleep(1.2)
+            with open(d / "live.jsonl", "w") as f:
+                f.write("\n".join(line(i) for i in range(60007)) + "\n")   # the partial line completed, one more
+            time.sleep(1.2)
+            (d / "live.jsonl").unlink()
+            (d / "manifest.json").write_text(json.dumps({"run_id": "big-1", "state": "finished", "verdict": "PASS"}))
+        threading.Thread(target=finish, daemon=True).start()
+        evs = self.sse("/api/runs/big-1/events?from=60005", timeout=30)
+        self.assertEqual([e["data"]["event"] for e in evs if e["event"] == "trace"], ["e60005", "e60006"])
+        self.assertEqual(evs[-1]["event"], "end")
+
+    def test_catalogue_is_cached_until_a_target_file_changes(self):
+        first = self.con.catalogue_doc()
+        self.assertIs(self.con.catalogue_doc(), first)
+        p = self.con.target.dir / "plain.yaml"
+        p.write_text(p.read_text() + "\n# touched\n")
+        os.utime(p, ns=(time.time_ns() + 10**9, time.time_ns() + 10**9))
+        self.assertIsNot(self.con.catalogue_doc(), first)
+
     def test_stop_is_sent_once(self):
         (self.root / "s/g1.sh").write_text("echo '== Case A'; sleep 20; echo '== Case B'\n")
         st, r = self.req("POST", "/api/runs", {"scenarios": ["RN-A"]})

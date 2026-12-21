@@ -114,3 +114,11 @@
 - **Why:** one screen answers "what is running, what should happen, what is the system doing, what went wrong".
 - **Costs:** the page is denser than v2; on narrow screens the columns stack.
 
+### H-012 Performance: incremental everywhere a run grows — Final (2026-12-21)
+- **Choice:** the server tails live files from an offset, caches target-derived documents by file fingerprint, sends
+  traces as raw lines with gzip; the browser loads a live run once and follows from its end, and derives state
+  incrementally; the tracer attributes by binary search and reads append-only mock logs from where it stopped
+  (`append_only` on a source, declared per target).
+- **Why:** soaks run for an hour and produce ~170k events; costs that grow with the run must not be paid per tick.
+- **Costs:** `append_only` trusts the target's statement that a log only grows (a shrink is read as a reset).
+

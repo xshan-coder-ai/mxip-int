@@ -64,6 +64,7 @@ trace:                                  # sources the harness reads for trace.js
       envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       live: true                        # also polled every 5 s while groups run (console live view)
       type: http
+      append_only: newest_first             # the mock only appends to its log (and clears it on reset)
       url: http://localhost:8089/__admin/requests
       select: requests
       map:
@@ -80,6 +81,7 @@ trace:                                  # sources the harness reads for trace.js
       envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       live: true                        # also polled every 5 s while groups run (console live view)
       type: http
+      append_only: oldest_first             # the mock only appends to its log (and clears it on reset)
       url: http://localhost:8091/__admin/calls
       select: calls
       map:
@@ -94,6 +96,7 @@ trace:                                  # sources the harness reads for trace.js
       envs: [compose, dr-compose]        # compose services and ports; not on kind or Testcontainers stacks
       live: true                        # also polled every 5 s while groups run (console live view)
       type: http
+      append_only: oldest_first             # the mock only appends to its log (and clears it on reset)
       url: http://localhost:8090/__admin/webhooks
       select: attempts
       map:

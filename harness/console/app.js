@@ -77,23 +77,32 @@ function say(e) {
 }
 
 /* ------------------------------------------------------------------ derived state */
+// Everything the screens need from the events, built once per change. While a run is live, events are only ever
+// appended to S.events, so only the new ones are read (it re-read all of them on every redraw: ~25 ms at 170k events).
 function derive() {
   if (derive.rev === S.rev && derive.run === S.run) return derive.d;
-  const ev = S.events, d = {byNode: {}, lastNode: {}, txns: new Map(), cases: {}, order: [], oracle: [], breaks: [], faults: [], samples: {},
-                           t0: ev.length ? ms(ev[0]) : null, t1: ev.length ? ms(ev[ev.length - 1]) : null, preflight: null, finished: null};
-  let running = null;
-  for (const e of ev) {
-    const n = nodeOf(e.component);
-    if (e.event === "case_started") running = e.scenario; else if (/^case_/.test(e.event || "") && e.scenario === running) running = null;
+  const ev = S.events;
+  let d = derive.d;
+  if (!(d && derive.run === S.run && derive.events === ev && ev.length >= derive.n)) {
+    d = {byNode: {}, lastNode: {}, txns: new Map(), cases: {}, order: [], oracle: [], breaks: [], faults: [], samples: {},
+         t0: null, t1: null, preflight: null, finished: null, sorted: true, results: null};
+    derive.n = 0; derive.running = null;
+  }
+  for (let k = derive.n; k < ev.length; k++) {
+    const e = ev[k], t = ms(e), n = nodeOf(e.component);
+    if (d.t1 != null && t < d.t1) d.sorted = false;
+    if (d.t0 == null || t < d.t0) d.t0 = t;
+    if (d.t1 == null || t > d.t1) d.t1 = t;
+    if (e.event === "case_started") derive.running = e.scenario; else if (/^case_/.test(e.event || "") && e.scenario === derive.running) derive.running = null;
     if (e.kind !== "meta" && e.kind !== "step" && e.kind !== "sample") { d.byNode[n] = (d.byNode[n] || 0) + 1; d.lastNode[n] = e; }
     if (e.txn) {
-      let t = d.txns.get(e.txn);
-      if (!t) d.txns.set(e.txn, (t = {txn: e.txn, events: [], state: null, scenario: null}));
-      t.events.push(e); if (e.state) t.state = e.state; if (e.scenario) t.scenario = e.scenario; else if (!t.scenario && running) t.scenario = running;
+      let x = d.txns.get(e.txn);
+      if (!x) d.txns.set(e.txn, (x = {txn: e.txn, events: [], state: null, scenario: null}));
+      x.events.push(e); if (e.state) x.state = e.state; if (e.scenario) x.scenario = e.scenario; else if (!x.scenario && derive.running) x.scenario = derive.running;
     }
     if (e.scenario && /^case_/.test(e.event)) {
       const c = d.cases[e.scenario] || (d.cases[e.scenario] = {id: e.scenario});
-      if (e.event === "case_started") { c.started = ms(e); d.order.push(e.scenario); } else { c.ended = ms(e); c.result = e.event.slice(5); c.reason = e.detail?.reason; }
+      if (e.event === "case_started") { c.started = t; d.order.push(e.scenario); } else { c.ended = t; c.result = e.event.slice(5); c.reason = e.detail?.reason; }
     }
     if (e.kind === "oracle") d.oracle.push(e);
     if (e.event === "break") d.breaks.push(e);
@@ -102,11 +111,33 @@ function derive() {
     if (e.event === "preflight_failed") d.preflight = e;
     if (e.event === "run_finished") d.finished = e;
   }
-  derive.rev = S.rev; derive.run = S.run; derive.d = d;
+  derive.n = ev.length; derive.events = ev; derive.rev = S.rev; derive.run = S.run; derive.d = d;
   return d;
+}
+// events with a time in [from, to]: by binary search when the events are in time order (a finished run), else a scan
+function eventsBetween(from, to) {
+  const ev = S.events, d = derive();
+  if (!d.sorted) return ev.filter((e) => ms(e) >= from && ms(e) <= to);
+  let lo = 0, hi = ev.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (ms(ev[mid]) < from) lo = mid + 1; else hi = mid; }
+  const out = [];
+  for (let k = lo; k < ev.length && ms(ev[k]) <= to; k++) out.push(ev[k]);
+  return out;
+}
+// the newest events back to `since` (live order is append order, close to time order)
+function recentEvents(since) {
+  const ev = S.events, out = [];
+  for (let k = ev.length - 1; k >= 0; k--) { const t = ms(ev[k]); if (t >= since) out.push(ev[k]); else if (since - t > 60000) break; }
+  return out.reverse();
 }
 
 function runInfo() {
+  if (runInfo.rev === S.rev && runInfo.doc === S.doc && runInfo.run === S.run) return runInfo.val;
+  const val = runInfo_();
+  Object.assign(runInfo, {rev: S.rev, doc: S.doc, run: S.run, val});
+  return val;
+}
+function runInfo_() {
   const m = S.doc?.manifest || {}, d = derive();
   const selected = (m.selected || []).filter((id) => scen(id)?.implemented !== false);
   const sel = new Set(selected);
@@ -181,7 +212,12 @@ async function openRun(id, tries = 0) {
     return;
   }
   S.starting = false;
-  if (S.doc.live || S.doc.manifest?.state === "running") { S.live = true; follow(id); }
+  if (S.doc.live || S.doc.manifest?.state === "running") {
+    // a run already going: load what it has so far in one (compressed) request, then follow only what comes next
+    const tr = await api(`/api/runs/${encodeURIComponent(id)}/trace`).catch(() => ({events: []}));
+    if (S.run !== id) return;
+    S.events = tr.events || []; S.live = true; follow(id, S.events.length);
+  }
   else {
     const tr = await api(`/api/runs/${encodeURIComponent(id)}/trace`).catch(() => ({events: []}));
     S.events = (tr.events || []).sort((a, b) => ms(a) - ms(b));
@@ -192,8 +228,8 @@ async function openRun(id, tries = 0) {
   }
   S.rev++; render();
 }
-function follow(id) {
-  const es = new EventSource(`/api/runs/${encodeURIComponent(id)}/events`);
+function follow(id, from = 0) {
+  const es = new EventSource(`/api/runs/${encodeURIComponent(id)}/events${from ? `?from=${from}` : ""}`);
   S.es = es; let pending = false;
   es.addEventListener("trace", (e) => {
     try { S.events.push(JSON.parse(e.data)); } catch (_) { return; }
@@ -208,6 +244,13 @@ function follow(id) {
 // is drawn as a small round badge sitting on its line (a test tool on a road). Straight lines in a row or a column,
 // soft curves between rows, no arrows. Live links glow and carry dots: indigo out (the request), green back (the answer).
 function topoState(scene) {
+  const key = [scene, S.rev, S.run, S.node, S.follow.txn, S.sel, S.testEvents && S.testEvents.length, S.live].join("|");
+  if (topoState.key === key) return topoState.val;
+  const val = topoState_(scene);
+  topoState.key = key; topoState.val = val;
+  return val;
+}
+function topoState_(scene) {
   const t = S.meta.topology, ns = t.nodes || [];
   const d = derive(), info = runInfo();
   const now = d.t1 || Date.now();
@@ -231,9 +274,10 @@ function topoState(scene) {
   };
   const byId = Object.fromEntries(ns.map((n) => [n.id, n]));
   const hot = new Set();
-  const markPath = (a, b) => pathBetween(a, b).forEach((i) => hot.add(i));
+  const seenPair = new Set();   // a path is looked up once per pair of parts, not once per event (a BFS each)
+  const markPath = (a, b) => { const k = a + ">" + b; if (seenPair.has(k)) return; seenPair.add(k); pathBetween(a, b).forEach((i) => hot.add(i)); };
   const evs = scene === "follow" ? (followTxn?.events || []) : scene === "test" ? (S.testEvents || [])
-    : info.running ? S.events.filter((e) => now - ms(e) < 15000) : scene === "now" ? S.events : [];
+    : info.running ? recentEvents(now - 15000) : scene === "now" ? S.events : [];
   for (const e of evs) {
     const a = e.from && nodeOf(e.from), b = e.to && nodeOf(e.to), c = nodeOf(e.component);
     if (a && b && byId[a] && byId[b]) markPath(a, b);
@@ -417,8 +461,12 @@ function planOrder(i) {
   for (const p of i.m.plan || []) for (const g of p.groups || []) if (!(g.group in rank)) rank[g.group] = k++;
   return i.selected.map((id, n) => [id, n]).sort((a, b) => ((rank[scen(a[0])?.group] ?? 999) - (rank[scen(b[0])?.group] ?? 999)) || a[1] - b[1]).map((x) => x[0]);
 }
+function resultOf(id) {
+  if (resultOf.doc !== S.doc) { resultOf.doc = S.doc; resultOf.map = new Map((S.doc.results || []).map((r) => [r.id, r])); }
+  return resultOf.map.get(id);
+}
 function checkState(id, i) {
-  const r = (S.doc.results || []).find((x) => x.id === id), c = i.d.cases[id];
+  const r = resultOf(id), c = i.d.cases[id];
   if (r && ["passed", "flaky"].includes(r.status)) return "ok";
   if (r && r.status === "failed") return "bad";
   if (r && r.status === "not-run") return "skip";
@@ -432,10 +480,16 @@ const CHECK_LOOK = {
   skip: ["#fff", "#94A3B8", "#CBD2DE", "Did not run", "#64748B"], plan: ["#fff", "#64748B", "#CBD2DE", "In the plan", "#64748B"],
 };
 function testWindow(id, i) {
+  const key = id + "|" + S.rev + "|" + S.run;
+  if (testWindow.key === key) return testWindow.val;
+  testWindow.key = key;
+  return (testWindow.val = testWindow_(id, i));
+}
+function testWindow_(id, i) {
   const c = i.d.cases[id];
   if (!c) return [];
   const end = c.ended || (i.running ? Infinity : i.d.t1);
-  return S.events.filter((e) => ms(e) >= c.started && ms(e) <= end && !["meta", "step"].includes(e.kind));
+  return eventsBetween(c.started, end).filter((e) => e.kind !== "meta" && e.kind !== "step");
 }
 function viewHome(i) {
   const order = planOrder(i), states = Object.fromEntries(order.map((id) => [id, checkState(id, i)]));
@@ -449,7 +503,8 @@ function viewHome(i) {
   if (!S.sel || !states[S.sel]) S.sel = runningNow || order.find((id) => states[id] === "bad") || i.lastChosen || order[0];
   const sc = scen(S.sel) || {id: S.sel, plain_title: S.sel, steps: [], oracle: []}, st = states[S.sel], c = i.d.cases[S.sel];
   const win = testWindow(S.sel, i), liveTest = i.running && st === "run";
-  S.testEvents = win; S.testNodes = new Set(win.map((e) => nodeOf(e.component)).filter((n) => node(n)));
+  S.testEvents = win; S.testNodes = new Set();
+  for (const e of win) { const n = nodeOf(e.component); if (!S.testNodes.has(n) && node(n)) S.testNodes.add(n); }
   S.testRunning = liveTest;
   const {pill, h1, lead} = headline(i);
   const pct = (n) => (i.total ? (100 * n / i.total).toFixed(2) : 0) + "%";
@@ -459,7 +514,7 @@ function viewHome(i) {
   let lastSuite = null;
   const plan = order.map((id, n) => {
     const s = scen(id) || {}, k = states[id], [bg, ink, line, word, noteInk] = CHECK_LOOK[k], cs = i.d.cases[id];
-    const secs = cs && cs.started ? ((cs.ended || i.d.t1) - cs.started) / 1000 : (S.doc.results || []).find((r) => r.id === id)?.seconds;
+    const secs = cs && cs.started ? ((cs.ended || i.d.t1) - cs.started) / 1000 : resultOf(id)?.seconds;
     const head = s.suite !== lastSuite ? `<div class="plan-head">${esc(suiteName(s.suite))}</div>` : "";
     lastSuite = s.suite;
     return `${head}<button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
@@ -483,7 +538,7 @@ function viewHome(i) {
     return `<span class="chip ${k}" style="font-size:12px;padding:4px 10px">${k === "ok" ? "✓ " : k === "bad" ? "✕ " : "● "}${esc(ruleWords(ch))}</span>`;
   }).join("");
   const scene = liveTest ? "now" : "test";
-  const reason = (S.doc.results || []).find((r) => r.id === S.sel)?.reason || c?.reason;
+  const reason = resultOf(S.sel)?.reason || c?.reason;
   // details: the selected step, or the part clicked on the map
   const dtab = S.node ? "node" : "step";
   let details;
@@ -495,7 +550,9 @@ function viewHome(i) {
       <div class="soft stack" style="gap:6px"><div class="eyebrow">${liveTest ? "Right now" : "In this check"}</div><p style="line-height:1.55">${esc(last ? say(last)?.t || "Busy" : "Not used by this check.")}</p></div>
       <div style="display:flex;gap:10px">${[[fmt(d.byNode[S.node] || 0), "things it did in this run"], isLim ? [`${metricValues(lim).slice(-1)[0] ?? "—"} / ${S.meta.limits[lim.limit]?.value}`, "requests at once / most allowed"] : [fmt(win.filter((e) => nodeOf(e.component) === S.node).length), "in this check"]].map(([v, k]) => `<div class="fact"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join("")}</div></div>`;
   } else {
-    const seen = st === "bad" && reason ? [brief(reason, 240)] : win.map(say).filter(Boolean).slice(-5).map((x) => x.t);
+    const seen = [];
+    if (st === "bad" && reason) seen.push(brief(reason, 240));
+    else for (let k = win.length - 1; k >= 0 && seen.length < 5; k--) { const x = say(win[k]); if (x) seen.unshift(x.t); }   // newest five only
     const txn = win.find((e) => e.txn)?.txn, T = txn ? d.txns.get(txn) : null;
     const trail = T ? T.events.map((e) => say(e)).filter((x, k, a) => x && !(k && a[k - 1] && a[k - 1].t === x.t)).slice(0, 7) : [];
     const proof = win.slice(-6).map((e) => `${new Date(ms(e)).toISOString().slice(11, 19)} ${e.component} ${e.event}${e.state ? " → " + e.state : ""}`).join("\n");
