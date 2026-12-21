@@ -291,6 +291,13 @@ console:
       action: cleanup
       why: ["An earlier test was stopped, or the computer was turned off, before it could switch the system off", "Someone started the system by hand"]
       try: ["Press Clean up. It switches off the leftover test system and deletes its pretend data", "Then press Start again"]
+    - match: "erlang.cookie: eacces"
+      title: The waiting line couldn't read its own key file
+      plain: "The waiting line (RabbitMQ) stopped at start-up because it was not allowed to read its own key file. This happens now and then when its health check starts before it does. The payment code was never tested, so this does not mean it is broken."
+      node: rabbitmq
+      why: ["RabbitMQ's health check ran as another user and created the key file (.erlang.cookie) first", "It is a timing race, so it comes and goes"]
+      try: ["Press Clean up, then Start again: it usually works the second time", "For good: MXIP's compose file can give RabbitMQ a fixed cookie (RABBITMQ_ERLANG_COOKIE) or run the health check as the rabbitmq user"]
+      action: cleanup
     - match: "rabbitmq.*exited|rabbit.*failed to start|dependency rabbitmq"
       title: The waiting line couldn't start
       plain: "The waiting line shut down a few seconds after it was switched on. Every other part depends on it, so the test stopped safely. The payment code was never tested, so this does not mean it is broken."

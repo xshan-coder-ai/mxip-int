@@ -1,0 +1,16 @@
+
+== 0. Cluster  [11:50:38]
+scripts/k8s-e2e/run.sh: line 39: kind: command not found
+
+== DIAGNOSTICS  [11:50:39]
+NAMESPACE            NAME                                            READY   STATUS    RESTARTS        AGE    IP           NODE                    NOMINATED NODE   READINESS GATES
+kube-system          coredns-589f44dc88-7v6d8                        1/1     Running   6 (17h ago)     144d   10.244.0.3   desktop-control-plane   <none>           <none>
+kube-system          coredns-589f44dc88-slqdt                        1/1     Running   6 (17h ago)     144d   10.244.0.2   desktop-control-plane   <none>           <none>
+kube-system          etcd-desktop-control-plane                      1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none>
+kube-system          kindnet-fqz27                                   1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none>
+kube-system          kube-apiserver-desktop-control-plane            1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none>
+kube-system          kube-controller-manager-desktop-control-plane   1/1     Running   10 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none>
+kube-system          kube-proxy-jdzsc                                1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none>
+kube-system          kube-scheduler-desktop-control-plane            1/1     Running   12 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none>
+local-path-storage   local-path-provisioner-855c7b7774-2b8gk         1/1     Running   12 (17h ago)    144d   10.244.0.4   desktop-control-plane   <none>           <none>
+No resources found

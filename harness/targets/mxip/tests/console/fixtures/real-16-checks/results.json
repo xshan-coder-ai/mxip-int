@@ -1,0 +1,583 @@
+{
+  "RN-EDGE-400-NOKEY": {
+    "status": "passed",
+    "reason": "",
+    "group": "baseline",
+    "case": "6",
+    "selected": false
+  },
+  "SN-GET-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "baseline",
+    "case": "6a",
+    "selected": true
+  },
+  "SN-IDEM-02": {
+    "status": "passed",
+    "reason": "",
+    "group": "baseline",
+    "case": "6",
+    "selected": true
+  },
+  "SN-SMOKE-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "baseline",
+    "case": "6",
+    "selected": true
+  },
+  "RN-EDGE-401-NOTOKEN": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-basic",
+    "case": "no_token",
+    "selected": false
+  },
+  "RN-EDGE-422-KEYREUSE": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-basic",
+    "case": "conflict",
+    "selected": false
+  },
+  "RN-NGB-C2": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-basic",
+    "case": "late",
+    "selected": false
+  },
+  "RN-NGB-D2": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-basic",
+    "case": "insufficient",
+    "selected": false
+  },
+  "SN-IDEM-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-basic",
+    "case": "duplicate",
+    "selected": true
+  },
+  "SN-PAY-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-basic",
+    "case": "normal",
+    "selected": true
+  },
+  "SN-RESET-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-reset-wait",
+    "case": "reset_waiting",
+    "selected": true
+  },
+  "RN-NGB-A": {
+    "status": "passed",
+    "reason": "",
+    "group": "fault",
+    "case": "A",
+    "selected": false
+  },
+  "RN-NGB-B": {
+    "status": "passed",
+    "reason": "",
+    "group": "fault",
+    "case": "B",
+    "selected": false
+  },
+  "RN-NGB-C": {
+    "status": "passed",
+    "reason": "",
+    "group": "fault",
+    "case": "C",
+    "selected": false
+  },
+  "RN-NGB-D": {
+    "status": "passed",
+    "reason": "",
+    "group": "fault",
+    "case": "D",
+    "selected": false
+  },
+  "RN-WH-W2": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook",
+    "case": "W2",
+    "selected": false
+  },
+  "RN-WH-W3": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook",
+    "case": "W3",
+    "selected": false
+  },
+  "RN-WH-W4": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook",
+    "case": "W4",
+    "selected": false
+  },
+  "SN-WH-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook",
+    "case": "W1",
+    "selected": true
+  },
+  "RN-EDGE-422-DECIMALS": {
+    "status": "passed",
+    "reason": "",
+    "group": "profile",
+    "case": "D1-D3",
+    "selected": false
+  },
+  "SN-PROF-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "profile",
+    "case": "D4",
+    "selected": true
+  },
+  "SN-OUTBOX-01": {
+    "status": "failed",
+    "reason": "CASE FAILED: k6 burst (batch)",
+    "group": "relay",
+    "case": "bench",
+    "selected": true
+  },
+  "CX-MXTL-RESTART": {
+    "status": "passed",
+    "reason": "",
+    "group": "redrive",
+    "case": "Q1-Q2",
+    "selected": false
+  },
+  "RN-WH-H1": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook-ops",
+    "case": "H1",
+    "selected": false
+  },
+  "RN-WH-H2": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook-ops",
+    "case": "H2",
+    "selected": false
+  },
+  "RN-WH-H3": {
+    "status": "passed",
+    "reason": "",
+    "group": "webhook-ops",
+    "case": "H3",
+    "selected": false
+  },
+  "RN-CPR-K1": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K1",
+    "selected": false
+  },
+  "RN-CPR-K2": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K2",
+    "selected": false
+  },
+  "RN-CPR-K3": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K3",
+    "selected": false
+  },
+  "RN-CPR-K4": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K4",
+    "selected": false
+  },
+  "RN-CPR-K5": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K5",
+    "selected": false
+  },
+  "RN-CPR-K6": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K6",
+    "selected": false
+  },
+  "RN-CPR-K7": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-window",
+    "case": "K7",
+    "selected": false
+  },
+  "RN-CPR-S1": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-wssec",
+    "case": "S1",
+    "selected": false
+  },
+  "RN-CPR-S2": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-wssec",
+    "case": "S2",
+    "selected": false
+  },
+  "RN-CPR-S4": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-wssec",
+    "case": "S4",
+    "selected": false
+  },
+  "SN-FEE-02": {
+    "status": "passed",
+    "reason": "",
+    "group": "cpr-wssec",
+    "case": "S3",
+    "selected": true
+  },
+  "RN-CPR-F2": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "F2",
+    "selected": false
+  },
+  "RN-CPR-F3": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "F3",
+    "selected": false
+  },
+  "RN-CPR-F4": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "F4",
+    "selected": false
+  },
+  "RN-CPR-F5": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "F5",
+    "selected": false
+  },
+  "RN-REC-R2": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "R2",
+    "selected": false
+  },
+  "RN-REC-R3": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "R3",
+    "selected": false
+  },
+  "RN-REC-R4": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "R4",
+    "selected": false
+  },
+  "RN-REC-R5": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "R5",
+    "selected": false
+  },
+  "SN-FEE-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "F1",
+    "selected": true
+  },
+  "SN-REC-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "saga-recon",
+    "case": "R1",
+    "selected": true
+  },
+  "RN-REV-V1": {
+    "status": "passed",
+    "reason": "",
+    "group": "reversal",
+    "case": "V1",
+    "selected": false
+  },
+  "RN-REV-V2": {
+    "status": "passed",
+    "reason": "",
+    "group": "reversal",
+    "case": "V2",
+    "selected": false
+  },
+  "RN-REV-V3": {
+    "status": "passed",
+    "reason": "",
+    "group": "reversal",
+    "case": "V3",
+    "selected": false
+  },
+  "RN-REV-V4": {
+    "status": "passed",
+    "reason": "",
+    "group": "reversal",
+    "case": "V4",
+    "selected": false
+  },
+  "RN-REV-V5": {
+    "status": "passed",
+    "reason": "",
+    "group": "reversal",
+    "case": "V5",
+    "selected": false
+  },
+  "RN-BRK-X1": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X1",
+    "selected": false
+  },
+  "RN-BRK-X2": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X2",
+    "selected": false
+  },
+  "RN-BRK-X3": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X3",
+    "selected": false
+  },
+  "RN-BRK-X4": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X4",
+    "selected": false
+  },
+  "RN-BRK-X5": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X5",
+    "selected": false
+  },
+  "RN-BRK-X6": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X6",
+    "selected": false
+  },
+  "RN-BRK-X7": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X7",
+    "selected": false
+  },
+  "RN-BRK-X8": {
+    "status": "passed",
+    "reason": "",
+    "group": "break",
+    "case": "X8",
+    "selected": false
+  },
+  "RN-EDGE-APPROVER": {
+    "status": "passed",
+    "reason": "",
+    "group": "correction",
+    "case": "A1",
+    "selected": false
+  },
+  "RN-COR-C1": {
+    "status": "passed",
+    "reason": "",
+    "group": "correction",
+    "case": "C1",
+    "selected": false
+  },
+  "RN-COR-C2": {
+    "status": "passed",
+    "reason": "",
+    "group": "correction",
+    "case": "C2",
+    "selected": false
+  },
+  "RN-COR-C3": {
+    "status": "passed",
+    "reason": "",
+    "group": "correction",
+    "case": "C3",
+    "selected": false
+  },
+  "RN-COR-C4": {
+    "status": "passed",
+    "reason": "",
+    "group": "correction",
+    "case": "C4",
+    "selected": false
+  },
+  "RN-EDGE-OPERATOR": {
+    "status": "passed",
+    "reason": "",
+    "group": "lost-window",
+    "case": "A2",
+    "selected": false
+  },
+  "RN-LW-L1": {
+    "status": "passed",
+    "reason": "",
+    "group": "lost-window",
+    "case": "L1",
+    "selected": false
+  },
+  "RN-LW-L2": {
+    "status": "passed",
+    "reason": "",
+    "group": "lost-window",
+    "case": "L2",
+    "selected": false
+  },
+  "RN-LW-L3": {
+    "status": "passed",
+    "reason": "",
+    "group": "lost-window",
+    "case": "L3",
+    "selected": false
+  },
+  "RN-DR-G1": {
+    "status": "passed",
+    "reason": "",
+    "group": "dr-register",
+    "case": "G1",
+    "selected": false
+  },
+  "RN-DR-G2": {
+    "status": "passed",
+    "reason": "",
+    "group": "dr-register",
+    "case": "G2",
+    "selected": false
+  },
+  "RN-DR-G3": {
+    "status": "passed",
+    "reason": "",
+    "group": "dr-register",
+    "case": "G3",
+    "selected": false
+  },
+  "RN-DR-G4": {
+    "status": "passed",
+    "reason": "",
+    "group": "dr-register",
+    "case": "G4",
+    "selected": false
+  },
+  "RN-EDGE-OPS-READ": {
+    "status": "passed",
+    "reason": "",
+    "group": "ops-access",
+    "case": "P1-P3",
+    "selected": false
+  },
+  "SN-OPS-01": {
+    "status": "passed",
+    "reason": "",
+    "group": "ops-access",
+    "case": "P4",
+    "selected": true
+  },
+  "SN-OPS-02": {
+    "status": "passed",
+    "reason": "",
+    "group": "ops-access",
+    "case": "P5",
+    "selected": true
+  },
+  "RN-OPS-FOUREYES": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-four-eyes",
+    "case": "four_eyes",
+    "selected": false
+  },
+  "SN-RESET-02": {
+    "status": "passed",
+    "reason": "",
+    "group": "demo-reset",
+    "case": "reset",
+    "selected": true
+  },
+  "RN-EDGE-400-CA": {
+    "status": "failed",
+    "reason": "kube-system          kube-apiserver-desktop-control-plane            1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-controller-manager-desktop-control-plane   1/1     Running   10 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-proxy-jdzsc                                1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-scheduler-desktop-control-plane            1/1     Running   12 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | local-path-storage   local-path-provisioner-855c7b7774-2b8gk         1/1     Running   12 (17h ago)    144d   10.244.0.4   desktop-control-plane   <none>           <none> | No resources found",
+    "group": "k8s",
+    "case": "NEG-2b",
+    "selected": false
+  },
+  "RN-EDGE-401-NOCERT": {
+    "status": "failed",
+    "reason": "kube-system          kube-apiserver-desktop-control-plane            1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-controller-manager-desktop-control-plane   1/1     Running   10 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-proxy-jdzsc                                1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-scheduler-desktop-control-plane            1/1     Running   12 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | local-path-storage   local-path-provisioner-855c7b7774-2b8gk         1/1     Running   12 (17h ago)    144d   10.244.0.4   desktop-control-plane   <none>           <none> | No resources found",
+    "group": "k8s",
+    "case": "NEG-1",
+    "selected": false
+  },
+  "RN-EDGE-403-SCOPE": {
+    "status": "failed",
+    "reason": "kube-system          kube-apiserver-desktop-control-plane            1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-controller-manager-desktop-control-plane   1/1     Running   10 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-proxy-jdzsc                                1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-scheduler-desktop-control-plane            1/1     Running   12 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | local-path-storage   local-path-provisioner-855c7b7774-2b8gk         1/1     Running   12 (17h ago)    144d   10.244.0.4   desktop-control-plane   <none>           <none> | No resources found",
+    "group": "k8s",
+    "case": "NEG-2",
+    "selected": false
+  },
+  "RN-EDGE-ZONE": {
+    "status": "failed",
+    "reason": "kube-system          kube-apiserver-desktop-control-plane            1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-controller-manager-desktop-control-plane   1/1     Running   10 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-proxy-jdzsc                                1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-scheduler-desktop-control-plane            1/1     Running   12 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | local-path-storage   local-path-provisioner-855c7b7774-2b8gk         1/1     Running   12 (17h ago)    144d   10.244.0.4   desktop-control-plane   <none>           <none> | No resources found",
+    "group": "k8s",
+    "case": "NEG-3",
+    "selected": false
+  },
+  "SN-K8S-01": {
+    "status": "failed",
+    "reason": "kube-system          kube-apiserver-desktop-control-plane            1/1     Running   5 (17h ago)     13d    172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-controller-manager-desktop-control-plane   1/1     Running   10 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-proxy-jdzsc                                1/1     Running   6 (17h ago)     144d   172.18.0.4   desktop-control-plane   <none>           <none> | kube-system          kube-scheduler-desktop-control-plane            1/1     Running   12 (112m ago)   144d   172.18.0.4   desktop-control-plane   <none>           <none> | local-path-storage   local-path-provisioner-855c7b7774-2b8gk         1/1     Running   12 (17h ago)    144d   10.244.0.4   desktop-control-plane   <none>           <none> | No resources found",
+    "group": "k8s",
+    "case": "11",
+    "selected": true
+  }
+}

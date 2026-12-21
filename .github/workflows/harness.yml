@@ -5,16 +5,20 @@ name: harness
 #
 #   pull_request  catalogue checks, then the ci scenarios of the change classes of the diff (D-CH57-1, TBL-CH57-06),
 #                 one job per stack; a docs-only change runs the catalogue job only
-#   schedule      nightly: the full sunny and rainy suites (every profile) and the P1, P2 and P5 load presets
+#   schedule      nightly (00:43): the full sunny and rainy suites (every profile) and the P1, P2 and P5 load presets;
+#                 watchdog (08:37): if GitHub skipped or delayed the nightly past then, start one by dispatch
 #   dispatch      mode nightly | drill | lab | plan; drill and lab run only on [self-hosted, mx-dev] behind a runner guard
 #                 (lab: the load presets the target pins to mx-dev, H-007: P5)
 #                 (H-001 option (a): the DR drill and MXTL restart stay in MXIP's own CI and in the PR selection)
+run-name: ${{ github.event.schedule == '37 8 * * *' && 'harness nightly watchdog' || 'harness' }}
+
 on:
   pull_request:
   push:
     branches: [main]
   schedule:
     - cron: "43 0 * * *"         # 05:43 Asia/Karachi, after MXIP's nightly soak (02:17) has finished
+    - cron: "37 8 * * *"         # watchdog only (job watchdog): GitHub has started the nightly 5.5 h late or not at all
   workflow_dispatch:
     inputs:
       mode:
@@ -27,12 +31,27 @@ permissions:
   contents: read
 
 concurrency:
-  group: harness-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: harness-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  watchdog:
+    name: Harness nightly watchdog
+    if: github.event_name == 'schedule' && github.event.schedule == '37 8 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { actions: write, contents: read }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Did a scheduled nightly start in the last 26 h? If not, start one
+        env: { GH_TOKEN: "${{ github.token }}", REPO: "${{ github.repository }}", REF: "${{ github.ref_name }}" }
+        run: >-
+          python3 harness/core/ci_watchdog.py --repo "$REPO" --workflow harness.yml --ref "$REF"
+          --max-age-hours 26 --mode nightly --exclude-title "harness nightly watchdog"
+
   catalogue:
     name: Harness seam, catalogue lint, coverage gate, self-tests, always items, plans
+    if: github.event_name != 'schedule' || github.event.schedule != '37 8 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -59,6 +78,8 @@ jobs:
           python3 -m unittest discover -s harness/targets/mxip/tests -p 'test_*.py' -v
       - name: Console script parses (harness/console, no build step)
         run: node --check harness/console/app.js && node --check harness/console/classic/app.js
+      - name: Console logic on saved real runs (counts, sentences, stop hints; node:test, no dependencies)
+        run: node --test harness/targets/mxip/tests/console/console.test.mjs
       - name: Catalogue lint + coverage gate (always item "lint")
         run: python3 harness/core/lint.py --target mxip --markdown harness-report/coverage-matrix.md
       - name: Always items of every change class (oracle self-test, T57-01)
@@ -86,7 +107,7 @@ jobs:
 
   plan:
     name: Harness job matrix
-    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'nightly')
+    if: github.event_name == 'pull_request' || (github.event_name == 'schedule' && github.event.schedule != '37 8 * * *') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'nightly')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:

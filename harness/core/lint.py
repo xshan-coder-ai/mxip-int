@@ -31,6 +31,9 @@ CORE = pathlib.Path(__file__).resolve().parent
 HARNESS = CORE.parent
 GENERIC_HOSTS = {"localhost", "127.0.0.1", "[::1]", "0.0.0.0", "json-schema.org"}
 LAB_SUFFIXES = (".localhost", ".test", ".svc", ".svc.cluster.local", ".kind")
+# The only non-lab host the harness may name: the CI platform's API, from the core's CI helpers (ci_*.py) only
+# (the nightly watchdog reads workflow runs and dispatches a missed nightly). Never a partner or SUT host.
+CI_HOSTS = {"api.github.com"}
 URL_RE = re.compile(r"\bhttps?://([A-Za-z0-9.\-\[\]:]+?)(?::\d+)?(?=[/\s\"'`)>,]|$)")
 TEXT_EXT = {".yaml", ".yml", ".json", ".sh", ".py", ".js", ".ts", ".html", ".css", ".md", ".txt", ".toml"}
 
@@ -295,7 +298,10 @@ def lint_hosts(target: Target):
                     h = host.lower().split(":")[0] if not host.startswith("[") else host.lower()
                     if h in target.lab_hosts or h.endswith(LAB_SUFFIXES):
                         continue
-                    errs.append(f"{p.relative_to(target.harness).as_posix()}:{n}: non-lab host {host} (lab hosts only)")
+                    if h in CI_HOSTS and base == CORE and p.parent == CORE and p.name.startswith("ci_"):
+                        continue
+                    where = p.relative_to(CORE.parent if base == CORE else target.harness).as_posix()
+                    errs.append(f"{where}:{n}: non-lab host {host} (lab hosts only)")
     return errs
 
 

@@ -23,8 +23,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -237,6 +239,50 @@ def on_stop_signal(signum, frame):
     raise KeyboardInterrupt
 
 
+# ------------------------------------------------------------------ kube context lock
+# A stack with `kube_context` (a kind cluster) gets a KUBECONFIG of its own, outside the reports (it holds the cluster's
+# client keys) and removed after the stack: the SUT's scripts create the cluster into it, and no other cluster (a
+# developer's Docker Desktop or cloud context) is in reach. Before every group the file must exist, name exactly that
+# current context, and point only at loopback API servers; otherwise the stack stops.
+LOOPBACK_API = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?/?$")
+
+
+def kube_context_problem(path, want):
+    try:
+        import yaml
+        cfg = yaml.safe_load(pathlib.Path(path).read_text()) or {}
+    except (OSError, ValueError) as e:
+        return f"no kubeconfig for the lab cluster {want} ({type(e).__name__}); was the cluster created?"
+    cur = cfg.get("current-context")
+    if cur != want:
+        return f"kube context {cur!r} is not the lab cluster {want!r}"
+    servers = [(c.get("cluster") or {}).get("server", "") for c in cfg.get("clusters") or []]
+    far = [x for x in servers if not LOOPBACK_API.match(x or "")]
+    if far or not servers:
+        return f"kubeconfig points at a non-lab API server: {', '.join(far) or 'none'}"
+    return None
+
+
+# ------------------------------------------------------------------ image inventory
+# A stack's `inventory` command prints one line per running part: "<part> <image:tag> <id>". The images are recorded
+# in the manifest (not in the config hash), and floating tags (latest, or a bare major such as 4-management-alpine
+# or 18-alpine) are flagged: the same config can then run a different image on another day.
+FLOATING = re.compile(r"^(latest|\d+)(-[A-Za-z][\w.-]*)?$")
+
+
+def parse_inventory(out):
+    rows = []
+    for ln in (out or "").splitlines():
+        parts = ln.split()
+        if len(parts) < 2 or ":" not in parts[1] and "@" not in parts[1]:
+            continue
+        image = parts[1]
+        tag = image.rsplit("@", 1)[0].rsplit("/", 1)[-1].partition(":")[2] or "latest"
+        rows.append({"part": parts[0], "image": image, "id": parts[2] if len(parts) > 2 else None,
+                     "floating": "@" not in image and bool(FLOATING.match(tag))})
+    return sorted(rows, key=lambda r: r["part"])
+
+
 # ------------------------------------------------------------------ execution
 def default_exec(command, cwd, env, timeout, log_path, on_line=None):
     """Run one shell command, stream its output (on_line(ms, line) per line, for case timing), tee it to log_path,
@@ -411,6 +457,10 @@ def run(args, target, executor=default_exec, now=None):
             # The stack's own configuration (`vars`) (e.g. a short finality window), as the SUT's CI sets it for that job;
             # applied to setup, groups and teardown of this stack only. A preset's driver variables win on overlap.
             env = dict(base_env, **{k: str(v) for k, v in (st.get("vars") or {}).items() if k not in preset_keys})
+            kube_dir = None
+            if st.get("kube_context"):
+                kube_dir = tempfile.mkdtemp(prefix="harness-kube-")
+                env["KUBECONFIG"] = os.path.join(kube_dir, "config")
             setup = st.get("setup")
             pending = []          # scenarios waiting for the next oracle on this stack
             stack_ok = True
@@ -439,6 +489,12 @@ def run(args, target, executor=default_exec, now=None):
             for g in gs:
                 if STOP.is_set() and stack_ok:
                     stack_ok, stack_reason = False, STOPPED
+                if stack_ok and st.get("kube_context") and (not setup or any(x["group"] in ("(setup)", gs[0]) for x in group_runs
+                                                                              if x["stack"] == stack and x["iteration"] == it)):
+                    why_not = kube_context_problem(env["KUBECONFIG"], st["kube_context"])
+                    if why_not:   # never let a group reach a cluster that is not the lab's
+                        stack_ok, stack_reason = False, "lab cluster lock: " + why_not
+                        col.emit(ctx, "meta", "kube_context_refused", detail={"reason": why_not[:200]})
                 d = groups[g]
                 cwd = root / d["workdir"] if d.get("workdir") else root
                 members = by_group.get(g, [])
@@ -524,6 +580,12 @@ def run(args, target, executor=default_exec, now=None):
             preflight_refused = stack_reason.startswith("preflight:")
             any_failed = any(x["rc"] != 0 for x in group_runs if x["iteration"] == it and x["stack"] == stack
                              and x["group"] not in ("(preflight)", "(teardown)", "(diagnostics)"))
+            if st.get("inventory") and not preflight_refused and not skipped:
+                rc, out, secs = executor(st["inventory"], root, env, 120, out_dir / "logs" / f"{it}-{stack}-inventory.log")
+                rows = parse_inventory(out) if rc == 0 else []
+                manifest.setdefault("images", {})[stack] = rows
+                if rows and any(r["floating"] for r in rows):
+                    col.emit(ctx, "meta", "floating_images", detail={"images": sorted({r["image"] for r in rows if r["floating"]})})
             if (not stack_ok or any_failed) and st.get("on_failure") and not preflight_refused and not STOP.is_set():
                 # diagnostics of a failed stack (container states and logs) before teardown removes them
                 rc, out, secs = executor(st["on_failure"], root, env, 180, out_dir / "logs" / f"{it}-{stack}-diagnostics.log")
@@ -531,6 +593,8 @@ def run(args, target, executor=default_exec, now=None):
             if st.get("teardown") and not args.keep_stack and not preflight_refused and not skipped:   # never tear down a stack we did not start
                 rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})
+            if kube_dir:
+                shutil.rmtree(kube_dir, ignore_errors=True)
     ACTIVE.clear()
     for s in selected:
         if not s["implemented"]:
@@ -672,6 +736,9 @@ def summary(manifest, v, catalogue, selected, args):
             lines.append(f"- source `{name}`: {st['events']} events{err}")
         if t.get("lint") not in (None, "PASS"):
             lines += [f"  - trace lint: {x}" for x in t["lint"][:5]]
+    for stack, rows in sorted((manifest.get("images") or {}).items()):
+        lines += ["", f"## Images ({stack})", "", "| Part | Image | Id | Floating tag |", "|---|---|---|---|"]
+        lines += [f"| {r['part']} | `{r['image']}` | `{(r['id'] or '')[:80]}` | {'**yes**' if r['floating'] else ''} |" for r in rows]
     lines += ["", "## Groups", "", "| Stack | Group | Exit | Seconds | Re-run |", "|---|---|---|---|---|"]
     for g in v["groups"]:
         lines.append(f"| {g['stack']} | {g['group']} | {g['rc']} | {g['seconds']} | {'yes' if g['rerun'] else ''} |")

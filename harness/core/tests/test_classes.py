@@ -258,3 +258,18 @@ class AnnotateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchdogTest(unittest.TestCase):
+    def test_missed_only_without_a_recent_scheduled_run(self):
+        import datetime as dt
+        import ci_watchdog
+        now = dt.datetime(2026, 12, 21, 8, 37, tzinfo=dt.timezone.utc)
+        late = {"event": "schedule", "created_at": "2026-12-21T06:16:14Z", "display_title": "harness"}
+        old = {"event": "schedule", "created_at": "2026-12-19T00:50:00Z", "display_title": "harness"}
+        push = {"event": "push", "created_at": "2026-12-21T05:49:01Z", "display_title": "harness"}
+        own = {"event": "schedule", "created_at": "2026-12-21T08:37:05Z", "display_title": "harness nightly watchdog"}
+        self.assertFalse(ci_watchdog.missed([late, push], now, 26, "harness nightly watchdog"))   # a late run still counts
+        self.assertTrue(ci_watchdog.missed([old, push, own], now, 26, "harness nightly watchdog"))   # the watchdog is not one
+        self.assertTrue(ci_watchdog.missed([], now, 26))
+

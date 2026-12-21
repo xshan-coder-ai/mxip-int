@@ -238,6 +238,27 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(self.req("POST", f"/api/runs/{r['run']}/stop", {})[0], 404)       # finished: nothing to stop
 
 
+    def test_stop_is_sent_once(self):
+        (self.root / "s/g1.sh").write_text("echo '== Case A'; sleep 20; echo '== Case B'\n")
+        st, r = self.req("POST", "/api/runs", {"scenarios": ["RN-A"]})
+        self.assertEqual(st, 200, r)
+        rid = r["run"]
+        for _ in range(100):                         # wait until the runner is inside g1
+            if (self.reports / rid / "live.jsonl").exists() and "group_started" in (self.reports / rid / "live.jsonl").read_text():
+                break
+            time.sleep(0.1)
+        st1, r1 = self.req("POST", f"/api/runs/{rid}/stop", {})
+        st2, r2 = self.req("POST", f"/api/runs/{rid}/stop", {})
+        self.assertEqual((st1, st2), (200, 200))
+        self.assertNotIn("already", r1)
+        self.assertTrue(r2.get("already"))           # the second press sends nothing: the teardown is not cut
+        self.con.proc.wait(timeout=60)
+        m = json.loads((self.reports / rid / "manifest.json").read_text())
+        self.assertEqual(m.get("stopped"), "stopped by the person running the test")
+        groups = [g["group"] for g in json.loads((self.reports / rid / "results.json").read_text()).get("groups", [])] or \
+                 [g["group"] for g in m.get("group_runs", [])]
+        self.assertIn("(teardown)", groups)
+
     def test_cleanup_runs_the_stack_teardown(self):
         m, v, out = self.go("--scenario", "RN-A")
         rid = m["run_id"]

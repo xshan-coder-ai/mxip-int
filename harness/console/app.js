@@ -340,7 +340,7 @@ function viewNow() {
       ${i.total ? `<div class="stack" style="gap:8px"><div class="bar"><span style="width:${pct(i.passed)};background:#16A34A"></span><span style="width:${pct(i.failed)};background:#DC2626"></span><span style="width:${pct(i.current ? 1 : 0)};background:#4F46E5"></span></div>
       <div class="legend"><span><span class="sw" style="background:#16A34A"></span><b style="color:#0F172A">${fmt(i.passed)}</b> passed</span><span><span class="sw" style="background:#DC2626"></span><b style="color:#0F172A">${fmt(i.failed)}</b> did not work</span>${!i.running && !i.dry && i.empty == null && i.total - i.passed - i.failed > 0 ? `<span><span class="sw" style="background:#D7DCE5"></span><b style="color:#0F172A">${fmt(i.total - i.passed - i.failed)}</b> did not run</span>` : ""}${i.running ? `<span><span class="sw" style="background:#4F46E5"></span><b style="color:#0F172A">${i.current ? 1 : 0}</b> running</span><span><span class="sw" style="background:#D7DCE5"></span><b style="color:#0F172A">${fmt(i.left)}</b> still to go</span>` : ""}</div></div>` : ""}</div>
     <div class="side">${i.running && cur ? '<a class="btn pri" href="#current">See this test’s steps</a>' : !i.running && !i.dry ? `<a class="btn pri" href="#/report?run=${encodeURIComponent(S.run)}">Open the report card</a>` : ""}
-      <a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow one payment</a>${i.running && S.meta.active === S.run ? '<button type="button" class="btn" id="stop">Stop the test</button>' : ""}
+      <a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow one payment</a>${i.running && S.meta.active === S.run ? (S.stopping === S.run ? '<button type="button" class="btn" disabled>Stopping… switching the system off</button>' : '<button type="button" class="btn" id="stop">Stop the test</button>') : ""}
       <p class="dim" style="font-size:13px;line-height:1.5">Is real money at risk? <b style="color:#0F172A">No.</b> This is a test lab: the bank and the shop are pretend, and so is the money.</p></div>
   </section>
   ${cur ? currentTest(i.current, cur, true) : !i.running && i.lastChosen ? currentTest(i.d.cases[i.lastChosen], scen(i.lastChosen), false) : ""}
@@ -628,12 +628,21 @@ function viewReport() {
       <ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:9px;font-size:15px">${rules.map((r) => `<li style="display:flex;gap:10px">${r.broken ? CROSS : CHECK}${esc(r.text)}</li>`).join("") || '<li class="muted">No money rule was involved in this run.</li>'}</ul></div></section>
   ${coverage()}`;
 }
+function imagesNote() {
+  const imgs = Object.entries(S.doc?.manifest?.images || {});
+  if (!imgs.length) return "";
+  const rows = imgs.flatMap(([stack, rs]) => rs.map((r) => ({stack, ...r}))), floating = [...new Set(rows.filter((r) => r.floating).map((r) => r.image))];
+  return `<details style="flex:1 1 100%"><summary>Engineer details: images tested${floating.length ? ` (${floating.length} with a tag that can change)` : ""}</summary>
+    ${floating.length ? `<p class="muted" style="margin:10px 0">These tags can point to a different image on another day, so the same settings may test something else: <b>${floating.map(esc).join(", ")}</b>. The exact image of this run is listed below.</p>` : ""}
+    <table class="t" style="margin-top:8px"><tr><th>Part</th><th>Image</th><th>Exact id</th></tr>${rows.map((r) => `<tr><td>${esc(r.part)}</td><td class="mono">${esc(r.image)}${r.floating ? ' <span class="pill warn" style="padding:1px 8px;font-size:11px">can change</span>' : ""}</td><td class="mono" style="word-break:break-all">${esc((r.id || "").slice(0, 80))}</td></tr>`).join("")}</table></details>`;
+}
 function coverage() {
   const cov = S.cat.coverage || [], covered = cov.filter((c) => c.implemented.length).length;
   const files = [...(S.doc?.files || []).map((f) => [f, `/api/runs/${encodeURIComponent(S.run)}/file/${encodeURIComponent(f)}`]), ...(S.doc?.logs || []).map((f) => [f, `/api/runs/${encodeURIComponent(S.run)}/log/${encodeURIComponent(f)}`])];
   return `<section class="card" style="display:flex;flex-wrap:wrap;gap:20px;align-items:center"><div class="stack" style="flex:1 1 480px;gap:6px"><h2>How much of the plan we test</h2>
       <p class="muted" style="line-height:1.55">The handbook lists ${cov.length} ways things can go wrong. We have a check for ${covered} of them. The other ${cov.length - covered} are planned, so we know exactly what is not covered yet.</p></div>
     <div class="stack" style="flex:1 1 360px;gap:8px"><div class="bar"><span style="width:${cov.length ? (100 * covered / cov.length).toFixed(1) : 0}%;background:#4F46E5"></span></div><div style="display:flex;justify-content:space-between;font-size:14px" class="muted"><span><b style="color:#0F172A">${covered}</b> covered</span><span><b style="color:#0F172A">${cov.length - covered}</b> planned</span></div></div>
+    ${imagesNote()}
     ${files.length ? `<details style="flex:1 1 100%"><summary>Engineer details: files and logs</summary><div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px">${files.map(([f, u]) => `<a class="btn sm" target="_blank" rel="noopener" href="${u}">${esc(f)}</a>`).join("")}</div></details>` : ""}</section>`;
 }
 
@@ -660,7 +669,7 @@ document.addEventListener("click", (ev) => {
   else if (t.id === "clean-yes") startClean();
   else if (t.id === "clean-no") { S.clean.ask = false; render(true); }
   else if (t.id === "again") startAgain();
-  else if (t.id === "stop") api(`/api/runs/${encodeURIComponent(S.run)}/stop`, {}).then(() => toast("Stopping the test. The system is switched off again before it ends.")).catch((e) => toast(e.message));
+  else if (t.id === "stop") { S.stopping = S.run; render(true); api(`/api/runs/${encodeURIComponent(S.run)}/stop`, {}).then(() => toast("Stopping the test. The system is switched off again before it ends.")).catch((e) => toast(e.message)); }
 });
 document.addEventListener("change", (ev) => {
   const t = ev.target;
@@ -690,7 +699,7 @@ async function onRoute() {
 async function init() {
   try { [S.meta, S.cat, S.presets] = await Promise.all([api("/api/meta"), api("/api/catalogue"), api("/api/presets")]); }
   catch (e) { $("#view").innerHTML = `<div class="card err">The console cannot reach its server: ${esc(e.message)}</div>`; return; }
-  document.title = S.meta.title; $("#brand-title").textContent = S.meta.title; $("#brand-sub").textContent = S.meta.subtitle || "";
+  S.stopping = S.meta.stopping || null; document.title = S.meta.title; $("#brand-title").textContent = S.meta.title; $("#brand-sub").textContent = S.meta.subtitle || "";
   $("#foot-left").textContent = `${S.meta.target} · ${S.meta.runner ? S.meta.runner + " computer" : "this computer"}`;
   await loadRuns();
   window.addEventListener("hashchange", onRoute);

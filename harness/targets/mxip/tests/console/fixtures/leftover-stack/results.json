@@ -1,0 +1,516 @@
+{
+  "RN-EDGE-400-NOKEY": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "baseline",
+    "case": "6"
+  },
+  "SN-GET-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "baseline",
+    "case": "6a",
+    "selected": true
+  },
+  "SN-IDEM-02": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "baseline",
+    "case": "6",
+    "selected": true
+  },
+  "SN-SMOKE-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "baseline",
+    "case": "6",
+    "selected": true
+  },
+  "RN-EDGE-401-NOTOKEN": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-basic",
+    "case": "no_token"
+  },
+  "RN-EDGE-422-KEYREUSE": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-basic",
+    "case": "conflict"
+  },
+  "RN-NGB-C2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-basic",
+    "case": "late"
+  },
+  "RN-NGB-D2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-basic",
+    "case": "insufficient"
+  },
+  "SN-IDEM-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-basic",
+    "case": "duplicate",
+    "selected": true
+  },
+  "SN-PAY-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-basic",
+    "case": "normal",
+    "selected": true
+  },
+  "SN-RESET-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-reset-wait",
+    "case": "reset_waiting",
+    "selected": true
+  },
+  "RN-NGB-A": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "fault",
+    "case": "A"
+  },
+  "RN-NGB-B": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "fault",
+    "case": "B"
+  },
+  "RN-NGB-C": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "fault",
+    "case": "C"
+  },
+  "RN-NGB-D": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "fault",
+    "case": "D"
+  },
+  "RN-WH-W2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook",
+    "case": "W2"
+  },
+  "RN-WH-W3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook",
+    "case": "W3"
+  },
+  "RN-WH-W4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook",
+    "case": "W4"
+  },
+  "SN-WH-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook",
+    "case": "W1",
+    "selected": true
+  },
+  "RN-EDGE-422-DECIMALS": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "profile",
+    "case": "D1-D3"
+  },
+  "SN-PROF-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "profile",
+    "case": "D4",
+    "selected": true
+  },
+  "SN-OUTBOX-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "relay",
+    "case": "bench",
+    "selected": true
+  },
+  "CX-MXTL-RESTART": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "redrive",
+    "case": "Q1-Q2"
+  },
+  "RN-WH-H1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook-ops",
+    "case": "H1"
+  },
+  "RN-WH-H2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook-ops",
+    "case": "H2"
+  },
+  "RN-WH-H3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "webhook-ops",
+    "case": "H3"
+  },
+  "RN-CPR-K1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K1"
+  },
+  "RN-CPR-K2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K2"
+  },
+  "RN-CPR-K3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K3"
+  },
+  "RN-CPR-K4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K4"
+  },
+  "RN-CPR-K5": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K5"
+  },
+  "RN-CPR-K6": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K6"
+  },
+  "RN-CPR-K7": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-window",
+    "case": "K7"
+  },
+  "RN-CPR-S1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-wssec",
+    "case": "S1"
+  },
+  "RN-CPR-S2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-wssec",
+    "case": "S2"
+  },
+  "RN-CPR-S4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-wssec",
+    "case": "S4"
+  },
+  "SN-FEE-02": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "cpr-wssec",
+    "case": "S3",
+    "selected": true
+  },
+  "RN-CPR-F2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "F2"
+  },
+  "RN-CPR-F3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "F3"
+  },
+  "RN-CPR-F4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "F4"
+  },
+  "RN-CPR-F5": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "F5"
+  },
+  "RN-REC-R2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "R2"
+  },
+  "RN-REC-R3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "R3"
+  },
+  "RN-REC-R4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "R4"
+  },
+  "RN-REC-R5": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "R5"
+  },
+  "SN-FEE-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "F1",
+    "selected": true
+  },
+  "SN-REC-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "saga-recon",
+    "case": "R1",
+    "selected": true
+  },
+  "RN-REV-V1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "reversal",
+    "case": "V1"
+  },
+  "RN-REV-V2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "reversal",
+    "case": "V2"
+  },
+  "RN-REV-V3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "reversal",
+    "case": "V3"
+  },
+  "RN-REV-V4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "reversal",
+    "case": "V4"
+  },
+  "RN-REV-V5": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "reversal",
+    "case": "V5"
+  },
+  "RN-BRK-X1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X1"
+  },
+  "RN-BRK-X2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X2"
+  },
+  "RN-BRK-X3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X3"
+  },
+  "RN-BRK-X4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X4"
+  },
+  "RN-BRK-X5": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X5"
+  },
+  "RN-BRK-X6": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X6"
+  },
+  "RN-BRK-X7": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X7"
+  },
+  "RN-BRK-X8": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "break",
+    "case": "X8"
+  },
+  "RN-EDGE-APPROVER": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "correction",
+    "case": "A1"
+  },
+  "RN-COR-C1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "correction",
+    "case": "C1"
+  },
+  "RN-COR-C2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "correction",
+    "case": "C2"
+  },
+  "RN-COR-C3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "correction",
+    "case": "C3"
+  },
+  "RN-COR-C4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "correction",
+    "case": "C4"
+  },
+  "RN-EDGE-OPERATOR": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "lost-window",
+    "case": "A2"
+  },
+  "RN-LW-L1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "lost-window",
+    "case": "L1"
+  },
+  "RN-LW-L2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "lost-window",
+    "case": "L2"
+  },
+  "RN-LW-L3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "lost-window",
+    "case": "L3"
+  },
+  "RN-DR-G1": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "dr-register",
+    "case": "G1"
+  },
+  "RN-DR-G2": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "dr-register",
+    "case": "G2"
+  },
+  "RN-DR-G3": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "dr-register",
+    "case": "G3"
+  },
+  "RN-DR-G4": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "dr-register",
+    "case": "G4"
+  },
+  "RN-EDGE-OPS-READ": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "ops-access",
+    "case": "P1-P3"
+  },
+  "SN-OPS-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "ops-access",
+    "case": "P4",
+    "selected": true
+  },
+  "SN-OPS-02": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "ops-access",
+    "case": "P5",
+    "selected": true
+  },
+  "RN-OPS-FOUREYES": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-four-eyes",
+    "case": "four_eyes"
+  },
+  "SN-RESET-02": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "demo-reset",
+    "case": "reset",
+    "selected": true
+  },
+  "RN-EDGE-400-CA": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "k8s",
+    "case": "NEG-2b"
+  },
+  "RN-EDGE-401-NOCERT": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "k8s",
+    "case": "NEG-1"
+  },
+  "RN-EDGE-403-SCOPE": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "k8s",
+    "case": "NEG-2"
+  },
+  "RN-EDGE-ZONE": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "k8s",
+    "case": "NEG-3"
+  },
+  "SN-K8S-01": {
+    "status": "not-run",
+    "reason": "preflight: a compose stack from an earlier run is still up (15 containers). clear it, then start the run again: docker compose -f deploy/compose/docker-compose.yml --profile dr down -v",
+    "group": "k8s",
+    "case": "11",
+    "selected": true
+  }
+}

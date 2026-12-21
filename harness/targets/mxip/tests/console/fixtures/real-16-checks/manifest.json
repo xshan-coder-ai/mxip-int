@@ -1,0 +1,469 @@
+{
+ "run_id": "real-16-checks",
+ "target": "mxip",
+ "sut": "/lab/sut",
+ "started": "2026-12-21T06:16:13.391513+00:00",
+ "commit": "2d005320538a23b6eb37c65bef81969e5fa17c3e",
+ "profile": "ci",
+ "filters": {
+  "suite": [
+   "sunny"
+  ],
+  "tag": null,
+  "scenario": null,
+  "env": null,
+  "stack": null
+ },
+ "change": null,
+ "seed": 4711,
+ "repeat": 1,
+ "prereqs": true,
+ "config_hash": "sha256:ef6719aa9de20c03",
+ "config_files": [
+  "deploy/compose/docker-compose.yml",
+  "deploy/compose/dr-site.yml",
+  "deploy/compose/mi/deployment.local.toml",
+  "deploy/compose/mi/gateway-jwt.pem.README",
+  "deploy/compose/mxtl/decimal-profiles.yaml",
+  "deploy/compose/postgres/02-replication.sh",
+  "deploy/compose/postgres/dc2-standby.sh",
+  "deploy/compose/postgres/init.sql",
+  "deploy/compose/rabbitmq/definitions.json",
+  "deploy/compose/rabbitmq/rabbitmq.conf",
+  "deploy/compose/toxiproxy/toxiproxy.json"
+ ],
+ "selected": [
+  "SN-FEE-01",
+  "SN-FEE-02",
+  "SN-GET-01",
+  "SN-IDEM-01",
+  "SN-IDEM-02",
+  "SN-K8S-01",
+  "SN-OPS-01",
+  "SN-OPS-02",
+  "SN-OUTBOX-01",
+  "SN-PAY-01",
+  "SN-PROF-01",
+  "SN-REC-01",
+  "SN-RESET-01",
+  "SN-RESET-02",
+  "SN-SMOKE-01",
+  "SN-WH-01"
+ ],
+ "plan": [
+  {
+   "stack": "e2e-main",
+   "env": "compose",
+   "groups": [
+    {
+     "group": "baseline",
+     "command": "scripts/e2e/run.sh"
+    },
+    {
+     "group": "demo-basic",
+     "command": "python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token"
+    },
+    {
+     "group": "demo-reset-wait",
+     "command": "python3 tools/demo-console/server.py --selftest reset_waiting"
+    },
+    {
+     "group": "fault",
+     "command": "scripts/e2e/fault-cases.sh"
+    },
+    {
+     "group": "webhook",
+     "command": "scripts/e2e/webhook-cases.sh"
+    },
+    {
+     "group": "profile",
+     "command": "scripts/e2e/profile-cases.sh"
+    },
+    {
+     "group": "relay",
+     "command": "scripts/e2e/relay-bench.sh"
+    },
+    {
+     "group": "redrive",
+     "command": "scripts/e2e/redrive-cases.sh"
+    },
+    {
+     "group": "webhook-ops",
+     "command": "scripts/e2e/webhook-ops-cases.sh"
+    },
+    {
+     "group": "cpr-window",
+     "command": "scripts/e2e/cpr-window-cases.sh"
+    },
+    {
+     "group": "cpr-wssec",
+     "command": "scripts/e2e/cpr-wssec-cases.sh"
+    },
+    {
+     "group": "saga-recon",
+     "command": "scripts/e2e/saga-recon-cases.sh"
+    },
+    {
+     "group": "reversal",
+     "command": "scripts/e2e/reversal-cases.sh"
+    },
+    {
+     "group": "break",
+     "command": "scripts/e2e/break-cases.sh"
+    },
+    {
+     "group": "correction",
+     "command": "scripts/e2e/correction-cases.sh"
+    },
+    {
+     "group": "lost-window",
+     "command": "scripts/e2e/lost-window-cases.sh"
+    },
+    {
+     "group": "dr-register",
+     "command": "scripts/e2e/dr-cases.sh"
+    },
+    {
+     "group": "ops-access",
+     "command": "scripts/e2e/ops-access-cases.sh"
+    },
+    {
+     "group": "demo-four-eyes",
+     "command": "python3 tools/demo-console/server.py --selftest four_eyes"
+    },
+    {
+     "group": "demo-reset",
+     "command": "python3 tools/demo-console/server.py --selftest reset"
+    },
+    {
+     "group": "oracle-dc1",
+     "command": "python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays \"$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)\" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8"
+    }
+   ]
+  },
+  {
+   "stack": "kind",
+   "env": "kind",
+   "groups": [
+    {
+     "group": "k8s",
+     "command": "scripts/k8s-e2e/run.sh"
+    }
+   ]
+  }
+ ],
+ "preset": null,
+ "trace": {
+  "events": 8655,
+  "bytes": 2942277,
+  "sample": 1,
+  "sampled_out": 0,
+  "dropped": {},
+  "sources": {
+   "ngb-calls": {
+    "events": 785,
+    "errors": [],
+    "reads": 400,
+    "failed_reads": 0,
+    "last": "ok"
+   },
+   "cpr-calls": {
+    "events": 32,
+    "errors": [
+     "ConnectionResetError: [Errno 104] Connection reset by peer"
+    ],
+    "reads": 397,
+    "failed_reads": 5,
+    "last": "ok"
+   },
+   "webhooks": {
+    "events": 743,
+    "errors": [],
+    "reads": 400,
+    "failed_reads": 0,
+    "last": "ok"
+   },
+   "faults": {
+    "events": 8,
+    "errors": [],
+    "reads": 1975,
+    "failed_reads": 0,
+    "last": "ok"
+   },
+   "ngb-in-flight": {
+    "events": 991,
+    "errors": [],
+    "reads": 991,
+    "failed_reads": 0,
+    "last": "ok"
+   },
+   "queues": {
+    "events": 1890,
+    "errors": [
+     "RuntimeError: exit 1: service \"rabbitmq\" is not running",
+     "RuntimeError: exit 64: Error: this command requires the 'rabbit' app to be running on the target node. Start it with 'rabbitmqctl start_app'.\nArguments given:\n\tlist_queues -p"
+    ],
+    "reads": 270,
+    "failed_reads": 6,
+    "last": "ok"
+   },
+   "journal": {
+    "events": 4000,
+    "errors": [],
+    "reads": 2,
+    "failed_reads": 0,
+    "last": "ok"
+   },
+   "journal-dc2": {
+    "events": 0,
+    "errors": [
+     "RuntimeError: exit 1: service \"postgres-dc2\" is not running"
+    ],
+    "reads": 0,
+    "failed_reads": 2,
+    "last": "error"
+   }
+  },
+  "enabled": true,
+  "lint": "PASS"
+ },
+ "finished": "2026-12-21T06:50:42.238246+00:00",
+ "group_runs": [
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "(preflight)",
+   "rc": 0,
+   "seconds": 0.6,
+   "rerun": false,
+   "log": "logs/1-e2e-main-preflight.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "baseline",
+   "rc": 0,
+   "seconds": 254.3,
+   "rerun": false,
+   "log": "logs/1-baseline.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "demo-basic",
+   "rc": 0,
+   "seconds": 75.2,
+   "rerun": false,
+   "log": "logs/1-demo-basic.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "demo-reset-wait",
+   "rc": 0,
+   "seconds": 58.5,
+   "rerun": false,
+   "log": "logs/1-demo-reset-wait.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "fault",
+   "rc": 0,
+   "seconds": 161.3,
+   "rerun": false,
+   "log": "logs/1-fault.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "webhook",
+   "rc": 0,
+   "seconds": 52.0,
+   "rerun": false,
+   "log": "logs/1-webhook.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "profile",
+   "rc": 0,
+   "seconds": 11.0,
+   "rerun": false,
+   "log": "logs/1-profile.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "relay",
+   "rc": 1,
+   "seconds": 9.2,
+   "rerun": false,
+   "log": "logs/1-relay.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "redrive",
+   "rc": 0,
+   "seconds": 138.4,
+   "rerun": false,
+   "log": "logs/1-redrive.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "webhook-ops",
+   "rc": 0,
+   "seconds": 81.4,
+   "rerun": false,
+   "log": "logs/1-webhook-ops.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "cpr-window",
+   "rc": 0,
+   "seconds": 159.0,
+   "rerun": false,
+   "log": "logs/1-cpr-window.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "cpr-wssec",
+   "rc": 0,
+   "seconds": 22.3,
+   "rerun": false,
+   "log": "logs/1-cpr-wssec.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "saga-recon",
+   "rc": 0,
+   "seconds": 150.0,
+   "rerun": false,
+   "log": "logs/1-saga-recon.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "reversal",
+   "rc": 0,
+   "seconds": 94.8,
+   "rerun": false,
+   "log": "logs/1-reversal.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "break",
+   "rc": 0,
+   "seconds": 116.4,
+   "rerun": false,
+   "log": "logs/1-break.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "correction",
+   "rc": 0,
+   "seconds": 152.0,
+   "rerun": false,
+   "log": "logs/1-correction.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "lost-window",
+   "rc": 0,
+   "seconds": 147.4,
+   "rerun": false,
+   "log": "logs/1-lost-window.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "dr-register",
+   "rc": 0,
+   "seconds": 98.0,
+   "rerun": false,
+   "log": "logs/1-dr-register.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "ops-access",
+   "rc": 0,
+   "seconds": 54.2,
+   "rerun": false,
+   "log": "logs/1-ops-access.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "demo-four-eyes",
+   "rc": 0,
+   "seconds": 39.6,
+   "rerun": false,
+   "log": "logs/1-demo-four-eyes.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "demo-reset",
+   "rc": 0,
+   "seconds": 58.6,
+   "rerun": false,
+   "log": "logs/1-demo-reset.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "(diagnostics)",
+   "rc": 0,
+   "seconds": 16.4,
+   "rerun": false,
+   "log": "logs/1-e2e-main-diagnostics.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "e2e-main",
+   "group": "(teardown)",
+   "rc": 0,
+   "seconds": 25.7,
+   "rerun": false,
+   "log": "logs/1-e2e-main-teardown.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "kind",
+   "group": "(preflight)",
+   "rc": 0,
+   "seconds": 0.3,
+   "rerun": false,
+   "log": "logs/1-kind-preflight.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "kind",
+   "group": "k8s",
+   "rc": 127,
+   "seconds": 2.2,
+   "rerun": false,
+   "log": "logs/1-k8s.log"
+  },
+  {
+   "iteration": 1,
+   "stack": "kind",
+   "group": "(teardown)",
+   "rc": 127,
+   "seconds": 0.2,
+   "rerun": false,
+   "log": "logs/1-kind-teardown.log"
+  }
+ ],
+ "verdict": "FAIL",
+ "state": "finished"
+}

@@ -180,6 +180,7 @@ class Console:
         self.runner_cmd = runner_cmd or [sys.executable, str(HERE / "runner.py")]
         self.proc = None
         self.proc_run = None
+        self.stopping = None      # the run a Stop was sent to: a second Stop is not sent again (it would cut the teardown)
         self.cleaning = None      # {"run", "state": running|done|failed, "stacks"}: one clean-up at a time
         self.lock = threading.Lock()
 
@@ -210,7 +211,7 @@ class Console:
                              "kind": x.get("kind") or ((x.get("map") or {}).get("kind") or {}).get("const")}
                             for x in (cfg.get("trace") or {}).get("sources", [])],
                 "profile_runners": {k: v.get("runner") for k, v in (cfg.get("profiles") or {}).items() if v.get("runner")},
-                "runner": os.environ.get("HARNESS_RUNNER"), "reports": str(self.reports),
+                "runner": os.environ.get("HARNESS_RUNNER"), "reports": str(self.reports), "stopping": self.stopping,
                 "active": self.proc_run if self.proc and self.proc.poll() is None else None}
 
     def catalogue_doc(self):
@@ -421,11 +422,14 @@ class Console:
         with self.lock:
             if not self.proc or self.proc_run != run_id or self.proc.poll() is not None:
                 return 404, {"error": "no running run of this console with that id"}
+            if self.stopping == run_id:
+                return 200, {"stopping": run_id, "already": True}
+            self.stopping = run_id
             try:
                 os.killpg(self.proc.pid, 15)
             except (OSError, AttributeError):
                 self.proc.terminate()
-        return 200, {"stopped": run_id}
+        return 200, {"stopping": run_id}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

@@ -1,0 +1,4 @@
+
+== Relay throughput: 400 accepts, 40 VUs, per mode
+time="2026-12-21T06:26:34Z" level=error msg="thresholds on metrics 'checks' have been crossed"
+CASE FAILED: k6 burst (batch)

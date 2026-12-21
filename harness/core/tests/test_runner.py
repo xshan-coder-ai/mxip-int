@@ -110,6 +110,43 @@ class RunnerTest(unittest.TestCase):
         k6 = 'time="x" level=error msg="thresholds on metrics \'checks\' have been crossed"\nCASE FAILED: k6 burst (batch)\n'
         self.assertIn("thresholds", runner.last_lines(k6))
 
+    def test_kube_context_lock(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        cfg = lambda ctx, server: yaml.safe_dump({"current-context": ctx, "clusters": [{"name": "c", "cluster": {"server": server}}]})
+        (d / "ok").write_text(cfg("kind-lab", "https://127.0.0.1:43211"))
+        (d / "other").write_text(cfg("docker-desktop", "https://127.0.0.1:6443"))
+        (d / "far").write_text(cfg("kind-lab", "https://prod-api.example.com:443"))
+        self.assertIsNone(runner.kube_context_problem(d / "ok", "kind-lab"))
+        self.assertIn("not the lab cluster", runner.kube_context_problem(d / "other", "kind-lab"))
+        self.assertIn("non-lab API server", runner.kube_context_problem(d / "far", "kind-lab"))
+        self.assertIn("no kubeconfig", runner.kube_context_problem(d / "missing", "kind-lab"))
+
+    def test_kube_stack_gets_a_private_kubeconfig_and_stops_off_the_lab_cluster(self):
+        self.make({"g1": "echo \"ctx $KUBECONFIG\"; echo '== Case A'; echo '== Case B'; exit 0\n", "g2": "echo '== W1'; exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("SN-W1", "g2", "W1", suite="sunny")])
+        # setup writes a kubeconfig whose current context is not the lab's: no group may run
+        (self.root / "s/setup.sh").write_text(
+            "printf 'current-context: docker-desktop\\nclusters: [{name: d, cluster: {server: \"https://127.0.0.1:6443\"}}]\\n' > \"$KUBECONFIG\"\n")
+        h = self.target.dir
+        g = yaml.safe_load((h / "groups.yaml").read_text())
+        g["stacks"]["main"]["kube_context"] = "kind-lab"
+        (h / "groups.yaml").write_text(yaml.safe_dump(g))
+        self.target = runner.lint.Target(h)
+        m, v, out = self.go("--profile", "ci")
+        self.assertEqual([x["group"] for x in v["groups"]], ["(setup)", "(teardown)"])
+        self.assertIn("lab cluster lock", v["results"]["RN-A"]["reason"])
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertFalse(any("harness-kube-" in str(p) for p in out.rglob("*")))   # its keys never reach the reports
+
+    def test_inventory_records_images_and_flags_floating_tags(self):
+        rows = runner.parse_inventory("rabbitmq rabbitmq:4-management-alpine sha256:aa\n"
+                                      "postgres postgres:18-alpine sha256:bb\nflyway flyway/flyway:12.11-alpine sha256:cc\n"
+                                      "ledger acme/ledger:dev sha256:dd\ngrafana grafana/grafana:latest sha256:ee\n"
+                                      "pinned busybox@sha256:ff x\nnoise line\n")
+        flag = {r["part"]: r["floating"] for r in rows}
+        self.assertEqual(flag, {"rabbitmq": True, "postgres": True, "flyway": False, "ledger": False, "grafana": True,
+                                "pinned": False})
+
     def test_headers_attribution(self):
         self.make({"g1": "echo '== Case A'; echo '== Case B'; echo 'CASE FAILED: B wrong'; exit 1\n", "g2": "exit 0\n"},
                   [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("RN-C", "g1", "C")],

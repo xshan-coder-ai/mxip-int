@@ -21,6 +21,11 @@ def lines(manifest):
     if manifest.get("void"):
         msg += f"; VOID: {manifest['void']}"
     out.append(("error" if verdict in ("FAIL", "VOID") else "notice", "Harness verdict", msg))
+    floating = sorted({r["image"] for rows in (manifest.get("images") or {}).values() for r in rows if r.get("floating")})
+    if floating:
+        out.append(("warning", "Floating image tags",
+                    "these images can change between runs with the same config (exact ids are in the manifest): "
+                    + ", ".join(floating)))
     tr = manifest.get("trace") or {}
     srcs = tr.get("sources") or {}
     if srcs:

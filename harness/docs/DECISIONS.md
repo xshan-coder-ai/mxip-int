@@ -97,3 +97,14 @@
 - **Costs:** Clean up removes the stack's volumes (`down -v`), as the run's own teardown does; a second stop signal
   still quits without teardown.
 
+### H-010 Kind runs are locked to the lab cluster; images are recorded; a watchdog covers missed nightlies — Final (2026-12-21)
+- **Problem:** on a developer machine MXIP's kind script reached the Docker Desktop cluster through the default
+  kubeconfig; floating image tags made a failure hard to pin to an image; GitHub skipped or delayed the nightly.
+- **Choice:** `kube_context` gives a kind stack a private kubeconfig checked before each group; `inventory` records the
+  images of each stack in the manifest and flags floating tags; a second cron runs a watchdog that dispatches a
+  missed nightly. The CI API host is allowed only in the core's `ci_*.py` helpers.
+- **Why:** "lab and staging only" covers clusters as much as web hosts; reproducibility needs the exact image; the
+  nightly is the only full run.
+- **Costs:** a script that sets its own KUBECONFIG or `--context` bypasses the private file (MXIP's do not); a nightly
+  delayed past 08:37 UTC runs twice (the dispatched one and the late one); images are recorded, not pinned.
+

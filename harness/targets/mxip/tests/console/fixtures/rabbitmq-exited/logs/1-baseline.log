@@ -1,0 +1,77 @@
+
+== 1. APIM config: backend JWT on
+
+== 2. Export gateway JWT signing cert for MI
+
+Warning:
+The JKS keystore uses a proprietary format. It is recommended to migrate to PKCS12 which is an industry standard format using "keytool -importkeystore -srckeystore /home/wso2carbon/wso2am-4.7.0/repository/resources/security/wso2carbon.jks -destkeystore /home/wso2carbon/wso2am-4.7.0/repository/resources/security/wso2carbon.jks -deststoretype pkcs12".
+
+== 2a. Dev-only approval issuer keypair (CH-47 TM47-03/04): scripts sign approver tokens, MXTL gets the public key
+
+== 2b. Dev-only SFTP keys for the settlement pull (CH-40 D-CH40-1): client key, pinned host key
+
+== 3. Start the stack
+ Network mxip_default Creating 
+ Network mxip_default Created 
+ Volume mxip_pgdata Creating 
+ Volume mxip_pgdata Created 
+ Volume mxip_settlement Creating 
+ Volume mxip_settlement Created 
+ Container mxip-webhook-signer-1 Creating 
+ Container mxip-otel-collector-1 Creating 
+ Container mxip-apim-1 Creating 
+ Container mxip-cpr-mock-1 Creating 
+ Container mxip-jaeger-1 Creating 
+ Container mxip-ngb-mock-1 Creating 
+ Container mxip-orbitpay-mock-1 Creating 
+ Container mxip-postgres-1 Creating 
+ Container mxip-rabbitmq-1 Creating 
+ Container mxip-sftp-1 Creating 
+ Container mxip-orbitpay-mock-1 Created 
+ Container mxip-cpr-mock-1 Created 
+ Container mxip-jaeger-1 Created 
+ Container mxip-postgres-1 Created 
+ Container mxip-mxtl-migrate-1 Creating 
+ Container mxip-apim-1 Created 
+ Container mxip-ngb-mock-1 Created 
+ Container mxip-toxiproxy-1 Creating 
+ Container mxip-webhook-signer-1 Created 
+ Container mxip-rabbitmq-1 Created 
+ Container mxip-otel-collector-1 Created 
+ Container mxip-sftp-1 Created 
+ Container mxip-mxtl-migrate-1 Created 
+ Container mxip-mxtl-1 Creating 
+ Container mxip-toxiproxy-1 Created 
+ Container mxip-mxtl-1 Created 
+ Container mxip-mi-1 Creating 
+ Container mxip-mi-1 Created 
+ Container mxip-rabbitmq-1 Starting 
+ Container mxip-otel-collector-1 Starting 
+ Container mxip-apim-1 Starting 
+ Container mxip-cpr-mock-1 Starting 
+ Container mxip-ngb-mock-1 Starting 
+ Container mxip-sftp-1 Starting 
+ Container mxip-jaeger-1 Starting 
+ Container mxip-postgres-1 Starting 
+ Container mxip-webhook-signer-1 Starting 
+ Container mxip-orbitpay-mock-1 Starting 
+ Container mxip-jaeger-1 Started 
+ Container mxip-webhook-signer-1 Started 
+ Container mxip-cpr-mock-1 Started 
+ Container mxip-sftp-1 Started 
+ Container mxip-postgres-1 Started 
+ Container mxip-postgres-1 Waiting 
+ Container mxip-ngb-mock-1 Started 
+ Container mxip-orbitpay-mock-1 Started 
+ Container mxip-toxiproxy-1 Starting 
+ Container mxip-rabbitmq-1 Started 
+ Container mxip-apim-1 Started 
+ Container mxip-otel-collector-1 Started 
+ Container mxip-toxiproxy-1 Started 
+ Container mxip-postgres-1 Healthy 
+ Container mxip-mxtl-migrate-1 Starting 
+ Container mxip-mxtl-migrate-1 Started 
+ Container mxip-mxtl-migrate-1 Waiting 
+ Container mxip-rabbitmq-1 Waiting 
+ Container mxip-rabbitmq-1 Error dependency rabbitmq failed to start
+dependency failed to start: container mxip-rabbitmq-1 exited (1)

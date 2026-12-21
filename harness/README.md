@@ -140,6 +140,7 @@ main console (`harness/console/`) is written so anyone can follow a test; the ea
   steps as `[title, what should happen]`); `target.yaml` `console:` gives state words, sentence rules for events
   (`say`), stop hints (a regex on the failure reason or diagnostics log, the part, why and what to try), kinds of test
   and busy days. The lint checks that every word refers to a real scenario, check, suite, preset and node.
+- **Tests:** `node --test harness/targets/mxip/tests/console/console.test.mjs` runs the console on saved real runs.
 - **Stop and clean up:** Stop (or Ctrl-C) ends the current step, runs nothing more and still tears the stack down;
   a second signal quits at once. When a stack left up by an earlier run makes the preflight refuse, the stopped screen
   offers Clean up (after a confirmation it runs the stack's teardown from `groups.yaml`) and Start again.

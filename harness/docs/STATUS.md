@@ -310,7 +310,13 @@ GitHub started it about 5.5 hours after the 00:43 UTC cron.
   `ci_annotate` prints the head (first 400 lines) of a diagnostics log, where the stopped parts' logs are.
 - **Noise fixed:** optional sources (journal-dc2 outside the DR drill) were listed as "trace sources without
   events" warnings; they are now a note ("optional, not on this stack").
-- p1-soak and p2-soak were still running at the time of writing; their results and P1's k6 cause follow when they end.
+- **p2-soak: PASS** (1 scenario, about an hour): cpr-calls 40, faults 20, journal 129968, ngb-calls 32497,
+  ngb-in-flight 1728, queues 4347, webhooks 32487; trace 167104 events, lint PASS.
+- **p1-soak: FAIL**, MXIP's k6 threshold, not the harness: `checks{scenario:post_payments}` must be `rate==1.0` and was
+  99.96%: 12 of 36,000 POSTs did not get 202 PENDING (and 12 status reads not 200); `http_req_failed` 0.03% (24 of
+  72,005), p95 20.7 ms, p99 90.8 ms; dropped iterations within their threshold. The threshold stays as it is; k6 does
+  not print the status codes of the 12, so the next step is MXIP's (log the failed responses' status in the soak
+  script) or a rerun on mx-dev.
 
 ## User's real-stack run 2026-12-21T061558-console (WSL, Docker Desktop, commit 2d00532): 14 of 16 passed
 Console run of the 16 everyday checks (suite sunny, profile ci) on the real compose stack, 34 min. The e2e-main
@@ -335,4 +341,41 @@ stack came up and ran all 20 groups; the oracle was clean (no safety rule broken
   installed (kind stack: docker, kind, kubectl, helm, jq, curl, openssl; compose stacks: docker, curl, jq), naming
   them, with a stop hint in plain words.
 - Checks: 110 tests passed, lint PASS, seam PASS, browser check of the console on this real run (copied read-only).
+
+## RabbitMQ "exited (1)" at start: cause found (2026-12-21)
+From the diagnostics logs of the user's runs 2026-12-21T055435-console and 061305-console (read-only):
+`Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces` then `BOOT FAILED`. The Erlang cookie file was not
+readable by the broker. This is the known race when the container's health check (`rabbitmq-diagnostics`, running as
+root) creates the cookie before the broker does; it explains why it comes and goes (CI nightly e2e-main, two local
+runs) while other starts work. MXIP-side fix (not done here, MXIP untouched): give the service a fixed
+`RABBITMQ_ERLANG_COOKIE`, or run the health check as the rabbitmq user, or add a `start_period`. Harness side: a stop
+hint now names this cause in plain words and offers Clean up and Start again.
+
+## Review items 1–5 (2026-12-21)
+1. **Lab cluster lock.** A stack with `kube_context` (kind: `kind-mxip`) runs with a KUBECONFIG of its own in a private
+   temporary directory (never in the reports: it holds the cluster's keys; removed after the stack). MXIP's scripts
+   create the kind cluster into it, so a developer's Docker Desktop or cloud context is out of reach. Before every
+   group after setup the file must name exactly `kind-mxip` and loopback API servers only, else the stack stops
+   ("lab cluster lock: …").
+2. **Console logic tests on saved real runs** (`targets/mxip/tests/console/`, `node --test`, no dependencies): trimmed
+   copies of three of the user's lab runs (the 16-check run, the leftover-stack refusal, the RabbitMQ cookie stop),
+   served by the real console server; app.js runs unchanged in a VM. They check counts (16, not 77), the
+   "ran alongside" split, short reasons, whole sentences, no repeated steps, the leftover screen with Clean up, and
+   the RabbitMQ hint with its part on the map. Shown to catch the 77-of-16 bug when the fix is reverted. In CI
+   (catalogue job).
+3. **Images.** A stack's `inventory` command (`bin/stack-images.sh`: compose services, or every container of the kind
+   cluster) lists the images before diagnostics and teardown; the manifest records part, image and exact id (not in
+   the config hash). Floating tags (`latest`, or a bare major such as `4-management-alpine`, `18-alpine`) are flagged
+   in the summary, as a CI warning, and on the report card ("can change").
+4. **Stop sent once.** The console sends the stop signal once; a second press answers "already stopping" and the
+   button shows "Stopping… switching the system off", so the teardown is never cut.
+5. **Nightly watchdog.** A second cron (08:37 UTC) runs only `watchdog`: `core/ci_watchdog.py` checks that a
+   scheduled harness run was created in the last 26 h (late runs count; the watchdog's own run is told apart by its
+   run name) and otherwise starts one by workflow dispatch (mode nightly), with a warning and a job summary line.
+   The core's CI helpers are the only files allowed to name the CI API host (`api.github.com`); the host lint still
+   refuses every other non-lab host.
+- Checks: 115 Python tests and 5 console tests pass, lint PASS, seam PASS, `node --check` both consoles, the
+  watchdog run read-only against the real repository ("a scheduled run was created in the last 26 h").
+- Not checked here: a kind run with the lock and inventory on real Docker (kind is not installed on the user's
+  machine and Docker Hub is not reachable in this workspace); the next CI nightly's kind job is the first.
 

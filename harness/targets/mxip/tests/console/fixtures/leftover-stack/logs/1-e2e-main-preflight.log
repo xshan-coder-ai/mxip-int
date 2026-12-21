@@ -1,0 +1,2 @@
+a compose stack from an earlier run is still up (15 containers).
+clear it, then start the run again:  docker compose -f deploy/compose/docker-compose.yml --profile dr down -v

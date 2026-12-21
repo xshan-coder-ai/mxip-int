@@ -1,0 +1,90 @@
+== containers
+SERVICE          STATE     STATUS
+apim             running   Up 20 seconds (health: starting)
+cpr-mock         running   Up 20 seconds
+jaeger           running   Up 20 seconds
+mi               created   Created
+mxtl             created   Created
+mxtl-migrate     running   Up 6 seconds
+ngb-mock         running   Up 20 seconds
+orbitpay-mock    running   Up 20 seconds
+otel-collector   running   Up 20 seconds
+postgres         running   Up 20 seconds (healthy)
+rabbitmq         exited    Exited (1) 6 seconds ago
+sftp             running   Up 20 seconds
+toxiproxy        running   Up 15 seconds
+webhook-signer   running   Up 20 seconds
+== host
+docker 29.6.2 · Docker Desktop · 4 CPUs · 11487387648 bytes memory
+disk / : 953G free of 1007G
+== logs: mi (not running or unhealthy)
+== logs: mxtl (not running or unhealthy)
+== logs: rabbitmq (not running or unhealthy)
+rabbitmq-1  | 2026-12-21 06:13:41.922563+00:00 [error] <0.153.0> Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>   crasher:
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     initial call: auth:init/1
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     pid: <0.153.0>
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     registered_name: []
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     exception error: "Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces"
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>       in function  auth:init_no_setcookie/0 (auth.erl:365)
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>       in call from auth:init/1 (auth.erl:212)
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>       in call from gen_server:init_it/2 (gen_server.erl:2276)
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>       in call from gen_server:init_it/6 (gen_server.erl:2236)
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     ancestors: [net_sup,kernel_sup,<0.47.0>]
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     message_queue_len: 0
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     messages: []
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     links: [<0.151.0>]
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     dictionary: []
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     trap_exit: true
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     status: running
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     heap_size: 2586
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     stack_size: 29
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>     reductions: 3178
+rabbitmq-1  | 2026-12-21 06:13:41.994215+00:00 [error] <0.153.0>   neighbours: []
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>     supervisor: {local,net_sup}
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>     errorContext: start_error
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>     reason: {"Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces",
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>              [{auth,init_no_setcookie,0,[{file,...},{...}]},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>               {auth,init,1,[{...}|...]},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>               {gen_server,init_it,2,[...]},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>               {gen_server,init_it,6,...},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>               {proc_lib,init_p_do_apply,...}]}
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>     offender: [{pid,undefined},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>                {id,auth},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>                {mfargs,{auth,start_link,[]}},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>                {restart_type,permanent},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>                {significant,false},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>                {shutdown,2000},
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>                {child_type,worker}]
+rabbitmq-1  | 2026-12-21 06:13:42.009901+00:00 [error] <0.151.0>
+rabbitmq-1  | 
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0> BOOT FAILED
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0> ===========
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0> Exception during startup:
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0> error:{badmatch,{error,{{shutdown,{failed_to_start_child,auth,{"Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces",[{auth,init_no_setcookie,0,[{file,"auth.erl"},{line,365}]},{auth,init,1,[{file,"auth.erl"},{line,212}]},{gen_server,init_it,2,[{file,"gen_server.erl"},{line,2276}]},{gen_server,init_it,6,[{file,"gen_server.erl"},{line,2236}]},{proc_lib,init_p_do_apply,3,[{file,"proc_lib.erl"},{line,333}]}]}}},{child,undefined,net_sup_dynamic,{erl_distribution,start_link,[#{name => rabbit_prelaunch_1@localhost,supervisor => net_sup_dynamic,net_tickintensity => 4,net_ticktime => 60,name_domain => shortnames,clean_halt => false}]},permanent,false,1000,supervisor,[erl_distribution]}}}}
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     rabbit_prelaunch_dist:duplicate_node_check/1, line 84
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     rabbit_prelaunch_dist:setup/1, line 27
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     rabbit_prelaunch:do_run/0, line 107
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     rabbit_prelaunch:run_prelaunch_first_phase/0, line 31
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     supervisor:do_start_child_i/3, line 1036
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     supervisor:do_start_child/3, line 1021
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     supervisor:-start_children/2-fun-0-/3, line 1005
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>     supervisor:children_map/4, line 1955
+rabbitmq-1  | 2026-12-21 06:13:42.043205+00:00 [error] <0.144.0>
+rabbitmq-1  | BOOT FAILED
+rabbitmq-1  | ===========
+rabbitmq-1  | Exception during startup:
+rabbitmq-1  | 
+rabbitmq-1  | error:{badmatch,{error,{{shutdown,{failed_to_start_child,auth,{"Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces",[{auth,init_no_setcookie,0,[{file,"auth.erl"},{line,365}]},{auth,init,1,[{file,"auth.erl"},{line,212}]},{gen_server,init_it,2,[{file,"gen_server.erl"},{line,2276}]},{gen_server,init_it,6,[{file,"gen_server.erl"},{line,2236}]},{proc_lib,init_p_do_apply,3,[{file,"proc_lib.erl"},{line,333}]}]}}},{child,undefined,net_sup_dynamic,{erl_distribution,start_link,[#{name => rabbit_prelaunch_1@localhost,supervisor => net_sup_dynamic,net_tickintensity => 4,net_ticktime => 60,name_domain => shortnames,clean_halt => false}]},permanent,false,1000,supervisor,[erl_distribution]}}}}
+rabbitmq-1  | 
+rabbitmq-1  |     rabbit_prelaunch_dist:duplicate_node_check/1, line 84
+rabbitmq-1  |     rabbit_prelaunch_dist:setup/1, line 27
+rabbitmq-1  |     rabbit_prelaunch:do_run/0, line 107
+rabbitmq-1  |     rabbit_prelaunch:run_prelaunch_first_phase/0, line 31
+rabbitmq-1  |     supervisor:do_start_child_i/3, line 1036
+rabbitmq-1  |     supervisor:do_start_child/3, line 1021
+rabbitmq-1  |     supervisor:-start_children/2-fun-0-/3, line 1005
+rabbitmq-1  |     supervisor:children_map/4, line 1955
