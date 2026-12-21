@@ -104,6 +104,8 @@ demo console settlement-file name regex (ci 50213384317, M32).
   `SagaService.resolve` now retires unsent steps (DUE or HELD → DONE, outcome `RESOLVED_<decision>`, journal
   `STEP_RETIRED`) before it applies the decision (`SagaRepository.retireUnsentSteps`). No other test or e2e case
   resolved a saga with a held step, which is why it went unseen.
+- **Verified in CI 50875049004 (`d2e982f`):** MXTL ledger green: `ReversalIT` 8/8 with the P-018 test, 69 integration
+  tests, 0 failures.
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even
