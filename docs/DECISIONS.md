@@ -235,3 +235,35 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Revisit trigger:** NGB file IDs or business dates becoming recoverable from quarantined bytes, or a LOST_WINDOW-style
   break for a quarantined file that outlives the tolerance.
 
+### P-018 A refused reversal leaves a fee saga in MANUAL_REVIEW; people take it out (four-eyes `resolve`) — Final (M38, 2026-12-21; same rule as a resolved break)
+- **Question:** `ReversalService.refuse` does not call `SagaService.onPaymentState`, while `request` and `confirm` do
+  (walkthrough section 4F, row 9). A REVERSAL_REQUESTED on a fee payment moves a live saga (PAID, LATE_REG_REQUESTED,
+  CPR_UNKNOWN, COMPENSATING) to MANUAL_REVIEW with its steps held (`PAYMENT_CORRECTION`). When NGB refuses, should the
+  saga return to its earlier state automatically, or stay for people?
+- **Facts from the code:**
+  - A REGISTERED saga never leaves REGISTERED on a payment correction (journal `CPR_JOINS_CASE` only), so there is
+    nothing to return for it.
+  - Calling `onPaymentState` from `refuse` would change nothing today: the payment returns to COMPLETED or SETTLED,
+    and `onOriginal` moves a saga only from PAYMENT_PENDING (COMPLETED) or ABANDONED (journal); MANUAL_REVIEW is left
+    alone. "Notify" therefore means new restore logic, not one added call.
+  - The same holds for a break resolved back to COMPLETED or SETTLED (`BreakService.resolve`): the saga stays in
+    MANUAL_REVIEW. Today one rule covers every payment correction.
+- **Choice: stay in MANUAL_REVIEW** (no code change). People take the saga out with the existing four-eyes
+  `resolve` on CPR's written answer: `NOT_RECORDED` → PAID (or LATE_REG_REQUESTED) plus a new step,
+  `REGISTERED` → REGISTERED, `WILL_NOT_REGISTER` → COMPENSATING.
+- **Why not restore automatically:**
+  - MANUAL_REVIEW has several causes (`PAYMENT_CORRECTION`, `REFUND_FAILED`, `STEP_CLOCK_REVIEW`,
+    `NO_LATE_REG_OPERATION`, a guard in `releaseRefund`) and corrections can overlap (a break and a reversal on the same
+    payment). Restoring would need to prove that the reversal was the only reason and nothing else happened since.
+  - While the steps were held, CPR's side may have moved (an attempt closed by its deadline, CPR's own processing).
+    Releasing held steps without CPR's answer risks a second registration call or a refund the evidence does not
+    support (CH-13 rule 2: an unknown is never compensated).
+  - Reversals are rare, manual and four-eyes already; one more reviewed step per refused reversal on a fee payment
+    costs little.
+- **Costs:** a reviewer must obtain CPR's written answer even when nothing happened at CPR; the saga's clocks do not
+  run while it waits.
+- **Proof:** by reading `SagaService.onOriginal`/`correction`/`resolve` and `ReversalService.refuse` (no behaviour
+  change, so no new test). `ReversalIT` and the e2e cases V1-V5 keep covering the reversal paths.
+- **Revisit trigger:** refused reversals on fee payments becoming frequent, or a need for a four-eyes "release
+  review" operation that restores the saga's last state from its journal without CPR evidence.
+

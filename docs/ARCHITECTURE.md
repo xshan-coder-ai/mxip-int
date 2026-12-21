@@ -171,7 +171,10 @@ LATE_REG_REQUESTED, CPR_UNKNOWN, MANUAL_REVIEW, COMPENSATING → REFUNDED, ABAND
 payment's own transaction; MXTL publishes `saga.cpr_step` through the outbox and MI (`CprStepInbound` →
 `CprStepSeq`) claims the step, validates against the CPR schema, records the attempt, calls CPR once and reports
 the classified outcome. Only a listed refusal (or a four-eyes resolution) leads to COMPENSATING; a refund is a new
-REFUND transaction released by two people. An unknown is never compensated (CH-13 rule 2).
+REFUND transaction released by two people. An unknown is never compensated (CH-13 rule 2). A payment correction
+(RECON_EXCEPTION, REVERSAL_PENDING, REVERSED, FAILED after PAID) moves a live saga to MANUAL_REVIEW with its steps
+held; it stays there when the payment comes back (a break resolved to COMPLETED or SETTLED, a refused reversal) until
+people resolve it four-eyes on CPR's written answer (P-018).
 
 **Settlement import (M5, CH-40).** `SettlementFileTask` lists NGB's folder over SFTP (File connector 7.x,
 read-only, host key pinned), asks MXTL which marked file is next, reads marker and data and posts the raw bytes;

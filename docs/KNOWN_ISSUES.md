@@ -88,10 +88,17 @@ demo console settlement-file name regex (ci 50213384317, M32).
   bad flag value each fail with a named cause; `--show` prints the value. Workflow YAML parses; `make lint`.
 - **Not run in this workspace (Helm part):** `helm lint`/`helm template` (Helm's download host is blocked here); the
   template line runs in CI's `deploy-lint` only.
+- **Verified in CI 50759960250 (`2b4a773`, the Helm part):** every job green, Dev deploy skipped. Helm + manifests:
+  `helm lint`, the defaults, kind, dev, qa and prod renders (DR site hold `false`), production plus
+  `values-dr-site.yaml` (`true`), the Dev dry run and kubeconform; MXTL ledger (unit + Testcontainers); End-to-end
+  (all case steps and the oracle on DC1 and DC2); Kubernetes e2e (kind); images built, scanned and signed.
+- **Refused reversal and the fee saga (P-018).** Decided: a saga moved to MANUAL_REVIEW by a reversal request stays
+  there after NGB refuses, as after a break resolved back to COMPLETED or SETTLED; people take it out with the
+  four-eyes `resolve` on CPR's written answer. No code change (calling `onPaymentState` from `refuse` would be a no-op).
 
 ### M38 limits
-- `ReversalService.refuse` does not notify the fee saga; a saga moved to MANUAL_REVIEW by the reversal request stays
-  there after NGB refuses (people review it). Undocumented until now; unchanged.
+- A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even
+  when nothing happened at CPR (P-018 costs).
 
 ## M37 First-install migration trap, replica-following PDB, alert test coverage (2026-12-18)
 
