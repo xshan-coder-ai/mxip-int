@@ -167,12 +167,20 @@ function runLabel(r) {
   const what = r.state === "running" ? "running now" : r.verdict === "PASS" ? "all good" : r.verdict === "FAIL" ? "needs a look" : r.verdict === "VOID" ? "void" : r.dry_run ? "practice run" : r.state;
   return `${when} · ${what}`;
 }
-async function openRun(id) {
+async function openRun(id, tries = 0) {
+  clearTimeout(openRun.t);
   if (S.es) { S.es.close(); S.es = null; }
-  Object.assign(S, {run: id || null, events: [], doc: null, live: false, node: null, step: null, sel: null, selPinned: false, paused: false, pausedEvents: null, diag: "", clean: {state: "none", ask: false, err: null}});
+  Object.assign(S, {run: id || null, events: [], doc: null, live: false, node: null, step: null, sel: null, selPinned: false, starting: false, paused: false, pausedEvents: null, diag: "", clean: {state: "none", ask: false, err: null}});
   S.follow.txn = null; S.rev++;
   if (!id) return render();
   try { S.doc = await api(`/api/runs/${encodeURIComponent(id)}`); } catch (e) { S.doc = null; toast(`That run was not found`); return render(); }
+  if (!S.doc.manifest || !S.doc.manifest.run_id) {
+    // a run started a moment ago: the runner has not written its plan yet. Show it as starting and look again.
+    S.starting = true; render();
+    if (tries < 90) openRun.t = setTimeout(() => { if (S.run === id) openRun(id, tries + 1); }, 1000);
+    return;
+  }
+  S.starting = false;
   if (S.doc.live || S.doc.manifest?.state === "running") { S.live = true; follow(id); }
   else {
     const tr = await api(`/api/runs/${encodeURIComponent(id)}/trace`).catch(() => ({events: []}));
@@ -395,6 +403,8 @@ function headline(i) {
 
 function viewNow() {
   if (!S.run || !S.doc) return noRun();
+  if (S.starting) return `<section class="card hero"><div class="grow stack" style="gap:12px"><span class="pill run"><span class="dot pulse"></span>Starting</span><h1>Getting the test ready…</h1>
+    <p class="lead">The plan of this run is being made. This page switches to the live view by itself in a few seconds.</p></div></section>`;
   const i = runInfo();
   if (i.stopped) return viewStopped(i);
   return viewHome(i);
@@ -429,6 +439,11 @@ function testWindow(id, i) {
 }
 function viewHome(i) {
   const order = planOrder(i), states = Object.fromEntries(order.map((id) => [id, checkState(id, i)]));
+  if (!order.length) {   // nothing chosen (an empty change, or a plan with no checks): say so instead of an empty page
+    const {pill, h1, lead} = headline(i);
+    return `<section class="card hero"><div class="grow stack" style="gap:12px">${pill}<h1>${esc(i.empty != null ? "Nothing needed to run." : h1)}</h1><p class="lead">${i.empty != null ? esc(i.empty) : lead}</p></div>
+      <div class="side"><a class="btn pri" href="#/start">Start a test</a></div></section>`;
+  }
   const runningNow = i.running && i.current && states[i.current.id] ? i.current.id : null;
   if (i.running && !S.selPinned && (runningNow || i.lastChosen)) S.sel = runningNow || i.lastChosen;   // follow the run until a check is picked
   if (!S.sel || !states[S.sel]) S.sel = runningNow || order.find((id) => states[id] === "bad") || i.lastChosen || order[0];
@@ -521,12 +536,12 @@ function viewHome(i) {
     <section class="card col" aria-labelledby="plan-h">
       <div class="col-head"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="plan-h" style="font-size:16px">Plan</h2><span class="dim" style="font-size:12px">${plural(order.length, "check")}, in order</span></div>
         <div class="plan-counts">${counts.ok ? `<span><b style="color:#15803D">${counts.ok}</b> passed</span>` : ""}${counts.bad ? `<span><b style="color:#B91C1C">${counts.bad}</b> did not work</span>` : ""}${counts.run ? `<span><b style="color:#4338CA">${counts.run}</b> running</span>` : ""}${counts.next ? `<span><b>${counts.next}</b> to come</span>` : ""}${counts.skip ? `<span><b>${counts.skip}</b> did not run</span>` : ""}${counts.plan ? `<span><b>${counts.plan}</b> in the plan</span>` : ""}</div></div>
-      <div class="col-body" style="padding:6px">${plan || '<div class="empty">No checks in this run.</div>'}</div>
+      <div class="col-body" data-keep="plan" style="padding:6px">${plan || '<div class="empty">No checks in this run.</div>'}</div>
     </section>
     <section class="card col" aria-labelledby="step-h">
       <div class="col-head" style="gap:6px"><div style="display:flex;align-items:center;gap:8px"><span class="eyebrow" style="color:${CHECK_LOOK[st][4]}">${CHECK_LOOK[st][3]}</span><span class="dim" style="font-size:12px">· ${!i.sel.has(S.sel) ? "Runs alongside your checks" : `Check ${order.indexOf(S.sel) + 1} of ${order.length}`}</span></div>
         <h2 id="step-h" style="font-size:18px;line-height:1.3">${esc(sc.plain_title || S.sel)}</h2>${sc.why ? `<p style="font-size:13.5px;line-height:1.5;color:#334155"><b>Why:</b> ${esc(sc.why)}</p>` : ""}</div>
-      <ol class="col-body" style="list-style:none;margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:8px">${stepList}</ol>
+      <ol class="col-body" data-keep="steps" style="list-style:none;margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:8px">${stepList}</ol>
       <div class="col-foot"><span class="dim" style="font-size:12px;align-self:center">Safety rules:</span>${rules || '<span class="dim" style="font-size:12px">this check is not about money rules</span>'}</div>
     </section>
     <section class="card col" aria-labelledby="topo-h">
@@ -544,7 +559,7 @@ function viewHome(i) {
   <section class="console" aria-labelledby="con-h">
     <div class="con-head"><h2 id="con-h">Console</h2><span class="con-live">${S.live && !S.paused ? '<span class="dot pulse" style="color:#22C55E;width:6px;height:6px"></span> live' : S.paused ? "paused" : "replay"} · ${fmt(S.events.length)} events</span>
       <div style="margin-left:auto;display:flex;gap:6px">${[["plain", "Plain words"], ["raw", "Raw events"], ["bad", "Problems only"]].map(([k, n]) => `<button type="button" class="ctab${S.con === k ? " on" : ""}" data-con="${k}">${n}</button>`).join("")}${S.live ? `<button type="button" class="ctab${S.paused ? " on" : ""}" data-con="pause">${S.paused ? "Resume" : "Pause"}</button>` : ""}</div></div>
-    <div class="con-body mono" role="log" aria-live="off">${conLines.join("") || '<div class="cl" style="color:#64748B">Nothing to show.</div>'}</div>
+    <div class="con-body mono" data-keep="con" role="log" aria-live="off">${conLines.join("") || '<div class="cl" style="color:#64748B">Nothing to show.</div>'}</div>
   </section>`;
 }
 function kpi(k, v, small, note, cls) { return `<div class="card kpi"><div class="k">${esc(k)}</div><div class="v">${esc(v)}${small ? `<small>${esc(small)}</small>` : ""}</div><div class="n ${cls}">${esc(note)}</div></div>`; }
@@ -843,8 +858,11 @@ function render(live = false) {
   if (live && document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
   const y = window.scrollY;
   $("#nav").innerHTML = TABS.map(([k, t]) => `<a class="tab" href="#/${k}${S.run && k !== "start" ? `?run=${encodeURIComponent(S.run)}` : ""}" ${S.screen === k ? 'aria-current="page"' : ""}>${t}</a>`).join("");
+  const keep = {};   // live updates redraw the screen: keep where each list was scrolled to
+  if (document.querySelectorAll) for (const el of document.querySelectorAll("[data-keep]")) keep[el.dataset.keep] = el.scrollTop;
   try { $("#view").innerHTML = VIEWS[S.screen](); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card err">This screen could not be drawn: ${esc(e.message)}</div>`; }
   if (live) window.scrollTo(0, y);
+  if (document.querySelectorAll) for (const el of document.querySelectorAll("[data-keep]")) if (keep[el.dataset.keep] != null) el.scrollTop = keep[el.dataset.keep];
   if (S.screen === "now" && S.sel && S._shownSel !== S.sel) {   // bring a newly selected check into view in the plan list
     S._shownSel = S.sel;
     const el = document.querySelector && document.querySelector(".plan-item.sel");

@@ -396,3 +396,19 @@ hint now names this cause in plain words and offers Clean up and Start again.
   follows a picked check and part, console filters), lint PASS, seam PASS, browser check on the saved real runs and on
   a live run against the real mocks (dots moving, no page errors).
 
+## Landing page fixes after the first real use (2026-12-21)
+- **"This screen could not be drawn: Cannot read properties of undefined (reading '4')"** on a run started from the
+  console: the page opened the new run before the runner had written its manifest, so no checks were known and the
+  landing read the state of a check that did not exist. The same run then never went live (it was read as finished
+  with no trace). Fixed: a run without a manifest shows "Getting the test ready…" and is opened again every second
+  until the plan exists (then it switches to the live view by itself); a run with no checks (an empty change class)
+  says "Nothing needed to run" instead of an empty landing.
+- **Lists jumped back to the top** every live update (the screen is redrawn twice a second): the Plan, the steps and
+  the Console keep their scroll position now.
+- Sweep: every screen (Overview with clicks on a check, a part, both Details tabs, console filters, words switch;
+  Report card; Follow a payment; Start a test) on 17 saved runs (finished, failed, stopped by leftovers and by the
+  RabbitMQ cookie, practice, live, just started, empty): no page errors. A run going from "starting" to live was
+  checked too.
+- New console test: a just-started run (fixture with no manifest) shows as starting on every screen (7 console tests).
+- Still MXIP-side: the user's runs at 09:42 UTC again stopped on RabbitMQ's `.erlang.cookie: eacces`.
+

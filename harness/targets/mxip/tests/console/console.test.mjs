@@ -51,6 +51,7 @@ async function open(run, screen = "now") {
   const T = ctx.__T;
   await ctx.__init;          // init opens the run named in the hash and waits for its trace and logs
   assert.ok(T.S.doc && T.S.doc.id === run, `run ${run} did not load`);
+  clearTimeout(T.openRun.t);  // a starting run looks again every second: not in a test
   T.S.screen = screen;
   T.render();
   const text = () => els["#view"].innerHTML.replace(/<[^>]+>/g, " ").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
@@ -138,4 +139,12 @@ test("RabbitMQ exited at start: the hint names its cause and the map marks it", 
   assert.match(t, /The waiting line could ?n['’]t read its own key/);
   assert.match(t, /Where it stopped/);
   assert.match(t, /The waiting line Stopped|Stopped The waiting line/);
+});
+
+test("a run started a moment ago (no plan written yet) shows as starting, not as an error", async () => {
+  const { T, text } = await open("just-started");
+  assert.equal(T.S.starting, true);
+  assert.match(text(), /Getting the test ready/);
+  assert.doesNotMatch(text(), /could not be drawn/);
+  for (const screen of ["report", "follow", "start"]) { T.S.screen = screen; T.render(); assert.doesNotMatch(text(), /could not be drawn/, screen); }
 });
