@@ -241,3 +241,20 @@ def build(out_dir, manifest, v, catalogue, selected, target):
     (out_dir / "evidence-report.html").write_text(page(f"Evidence · {manifest.get('name') or manifest.get('run_id')}",
                                                        head + "".join(check_html(c, anchor=True) for c in docs)))
     return len(docs)
+
+
+def session_report(items, title="Evidence for this session"):
+    """One page from many runs (the console's lab session): the latest evidence of every check played, with the runs
+    it came from. items: [(check doc, manifest of its run)] in play order."""
+    counts = collections.Counter(c["status"] for c, _ in items)
+    rows = "".join(f'<tr><td><a href="#{e(c["id"])}">{e(c["title"])}</a><br><span class="dim">{e(c["id"])}</span></td><td>{pill(c["status"])}</td>'
+                   f'<td>{e(c["reason"][:160]) or "—"}</td><td>{e(m.get("name") or m.get("run_id"))}</td></tr>' for c, m in items)
+    runs = {}
+    for _, m in items:
+        runs.setdefault(m.get("run_id"), m)
+    run_cards = "".join(f'<div class="card"><h3 style="margin-top:0">Run</h3>{run_html(m)}</div>' for m in runs.values())
+    head = f"""<div class="card"><div class="dim">Evidence report</div><h1>{e(title)}</h1>
+  <p><b>{len(items)} checks</b> · {", ".join(f"{n} {STATUS_WORDS.get(k, (k,))[0].lower()}" for k, n in counts.most_common()) or "nothing played yet"}</p>
+  <p class="dim">The latest result of each check played in this session, from {len(runs)} run{"s" if len(runs) != 1 else ""}.</p></div>
+<div class="card"><h2>All checks</h2><table><tr><th>Check</th><th>Outcome</th><th>Reason</th><th>Run</th></tr>{rows}</table></div>"""
+    return page(title, head + "".join(check_html(c, anchor=True) for c, _ in items) + "<h2>Runs</h2>" + run_cards)

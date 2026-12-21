@@ -498,3 +498,29 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   7 console tests, lint, seam; browser on saved and replayed real runs (evidence pages 200, bad check id 404, step
   banner posts `next`, replay-all posts the failed ids, start posts `step` and `name`).
 
+## The lab: Prep, play one check at a time (2026-12-21)
+- **On launch nothing runs.** The console only looks for leftovers (the stack preflight) and says "Prep cleans them up".
+- **Header:** the lab's state — Not ready · Cleaning up · Warming up (with a clock) · Ready (· playing) · Problem
+  (with the cause, matched to a plain hint) — and Prep / Prep again, Clean up, Stop.
+- **Prep** = clean up (the stack's teardown), then the stack setup with its own checks (`run.sh --prep --keep-stack`).
+  Ready only when the setup's checks passed and the new stack `health` command (bin/stack-health.sh) says so.
+- **Play / Replay** a check: `run.sh --warm --no-prereqs --keep-stack --stack S --scenario <id>` on the warm stack (no
+  preflight, setup or teardown). Not warm → it preps first. A check of the setup group is played by preparing again.
+  A check runs with the other checks of its group (one script); the page says so. **Run all** = prep, play every
+  check of the list in order, clean up after.
+- **One at a time:** one lab job; while it runs every other Play/Replay/Run all is disabled (greyed), Stop stays.
+  The old POST /api/runs refuses while the lab is warm (practice runs still allowed).
+- **Clean-up:** after Run all, Clean up, 20 min without a play (`LAB_IDLE_S`), and when the console closes. A Ready
+  lab checks health every 30 s; a stopped system shows as a Problem. A stopped play asks for Prep again.
+- **Screen:** the Lab tab: top panel (Run all · Stop · Replay N failed · Evidence report for the session); each check
+  has ▶/↻, ■ while running, and Evidence; its panel has Play/Replay/Stop/Evidence. Steps and the map are linked:
+  a step lights the parts it names (tags under each step), a clicked part marks the steps that use it. History
+  (the run picker) opens a past run's own page.
+- **Evidence for the session:** GET /api/lab/evidence: the latest evidence of every check played, from all its runs.
+- **Note:** playing a group alone on a warm stack skips the earlier groups that a full run goes through first. If a
+  check fails alone but passes in Run all, it depends on an earlier group; that is worth a finding, not a weaker check.
+- Checked: 129 Python tests (new: lab launch, warm-up first, warm reuse, one job at a time, Run all cleans up, idle
+  clean-up, failed warm-up with its reason), 8 console tests (new: the lab on launch, everything greyed while busy),
+  lint, seam; browser walk-through on a delayed fake lab (warming → playing → ready → a failed check → evidence).
+  Not yet run against MXIP's real Docker stack: Docker Hub is not reachable from the build workspace.
+

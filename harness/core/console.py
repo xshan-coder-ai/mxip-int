@@ -17,6 +17,8 @@ Generic core: every label, the topology and the metrics come from the target's `
   POST /api/runs                  start run.sh with validated options (one run at a time)
   POST /api/runs/<id>/stop        stop a run this console started (the runner tears its stacks down)
   GET  /api/runs/<id>/evidence[/<check>]  the evidence report of a finished run, or one check's evidence page
+  GET  /api/lab                    the lab: not ready | cleaning | warming | ready | error, and this session's results
+  POST /api/lab/prep|clean|play|all|stop  warm up (clean first), clean up, play checks (warms up first), run all, stop
   POST /api/runs/<id>/next|auto   step mode: run the next batch of checks, or play the rest without pausing
   POST /api/runs/<id>/cleanup     run the teardown of that run's stacks (a stack left up); GET it for progress
 POST needs the header X-Harness-Token (the token in /api/meta), and every request a loopback Host header.
@@ -194,8 +196,12 @@ def markdown_table(md):
     return {"header": cells(rows[0]), "rows": [cells(r) for r in rows[2:]]}
 
 
+LAB_IDLE_S = 1200     # a warm lab with nothing played for this long cleans up by itself
+LAB_TICK_S = 30       # how often a Ready lab checks the system is still up
+
+
 class Console:
-    def __init__(self, target, reports=None, token=None, runner_cmd=None):
+    def __init__(self, target, reports=None, token=None, runner_cmd=None, probe=True):
         self.target = target
         self.reports = pathlib.Path(reports or target.harness / "reports")
         self.token = token or secrets.token_urlsafe(18)
@@ -206,6 +212,16 @@ class Console:
         self.cleaning = None      # {"run", "state": running|done|failed, "stacks"}: one clean-up at a time
         self.lock = threading.Lock()
         self._cache = {}
+        # the lab (Prep, Play, Clean up): one warm stack at a time, one job at a time, nothing started on launch
+        self.lab = {"state": "cold", "stack": None, "message": "Nothing is running. Press Prep to warm up, or play a check: it warms up first.",
+                    "since": time.time(), "run": None, "error": None, "leftover": None, "health": None}
+        self.session = []         # runs started from the lab in this console session, oldest first
+        self.job = None           # {"kind", "cancel", "all"}: the lab's current job
+        self.last_activity = time.time()
+        self.lab_idle_s = LAB_IDLE_S
+        if probe:
+            threading.Thread(target=self._lab_probe, daemon=True).start()
+            threading.Thread(target=self._lab_watch, daemon=True).start()
 
     # ---------------------------------------------------------------- data
     def _stamp(self):
@@ -283,7 +299,7 @@ class Console:
             s.update(plain_title=w.get("title") or s["title"], why=w.get("why") or "", steps=w.get("steps") or [])
         cov = lint.lint(self.target)[2]
         return {"scenarios": sorted(scen, key=lambda x: x["id"]), "stacks": c["groups"]["stacks"],
-                "groups": {k: {"stack": v["stack"], "order": v.get("order", 0), "kind": v.get("kind", "driver")} for k, v in groups.items()},
+                "groups": {k: {"stack": v["stack"], "order": v.get("order", 0), "kind": v.get("kind", "driver"), "command": v["command"]} for k, v in groups.items()},
                 "classes": {k: v["title"] for k, v in c["classes"]["classes"].items()},
                 "always": c["classes"].get("always", []),
                 "coverage": [{"item": k, "title": it.get("title", ""), "gap": it.get("gap"),
@@ -421,18 +437,356 @@ class Console:
                 return 409, {"error": f"run {self.proc_run} is still going; stop it first"}
             if self.cleaning and self.cleaning["state"] == "running":
                 return 409, {"error": "a clean-up is still going; wait for it to finish"}
-            run_id = time.strftime("%Y-%m-%dT%H%M%S", time.gmtime()) + "-console"
-            out = self.reports / run_id
-            out.mkdir(parents=True, exist_ok=True)
-            log = open(out / "console.log", "w")
-            self.proc = subprocess.Popen(self.runner_cmd + args + ["--run-id", run_id], cwd=str(self.target.sut),
-                                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-            log.close()                       # the child keeps its own handle
-            self.proc_run = run_id
+            if not body.get("dry_run") and (self.job or self.lab["state"] not in ("cold", "error")):
+                return 409, {"error": "the lab is warmed up or busy: use Play, or press Clean up first"}
+            run_id = self._spawn(args)
             proc, dry = self.proc, bool(body.get("dry_run"))
         if not dry:   # when the run ends, however it ends, clean up its stacks (the same as pressing Clean up)
             threading.Thread(target=self._clean_after, args=(proc, run_id), daemon=True).start()
         return 200, {"run": run_id, "args": args}
+
+    def _spawn(self, args):
+        """Start the runner (the caller holds self.lock and has checked nothing is running). Returns the run id."""
+        run_id = time.strftime("%Y-%m-%dT%H%M%S", time.gmtime()) + "-console"
+        n = 1
+        while (self.reports / run_id).exists():   # two starts in one second (a Prep and its Play)
+            n += 1
+            run_id = time.strftime("%Y-%m-%dT%H%M%S", time.gmtime()) + f"-console{n}"
+        out = self.reports / run_id
+        out.mkdir(parents=True, exist_ok=True)
+        log = open(out / "console.log", "w")
+        self.proc = subprocess.Popen(self.runner_cmd + args + ["--run-id", run_id], cwd=str(self.target.sut),
+                                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        log.close()                       # the child keeps its own handle
+        self.proc_run = run_id
+        self.stopping = None
+        return run_id
+
+    # ---------------------------------------------------------------- lab
+    def _stacks(self):
+        return self.catalogue()["groups"]["stacks"]
+
+    def _setup_group(self, stack):
+        c = self.catalogue()["groups"]
+        setup = (c["stacks"].get(stack) or {}).get("setup")
+        return next((g for g, d in c["groups"].items() if d["stack"] == stack and setup and d["command"] == setup), None)
+
+    def default_stack(self):
+        """The stack most checks run on: Prep warms this one."""
+        count = {}
+        for s in self.catalogue()["scenarios"].values():
+            if isinstance(s, dict) and s.get("implemented"):
+                st = self.catalogue()["groups"]["groups"][s["driver"]["group"]]["stack"]
+                count[st] = count.get(st, 0) + 1
+        return max(count, key=lambda k: (count[k], -list(self._stacks()).index(k))) if count else None
+
+    def _set(self, state, message, **kw):
+        self.lab.update(state=state, message=message, since=time.time(), **kw)
+
+    def _sh(self, cmd, log, timeout):
+        env = dict(os.environ, HARNESS_TARGET_DIR=str(self.target.dir))
+        try:
+            with open(log, "w") as f:
+                return subprocess.run(["bash", "-c", cmd], cwd=str(self.target.sut), env=env, stdout=f,
+                                      stderr=subprocess.STDOUT, timeout=timeout).returncode
+        except (OSError, subprocess.TimeoutExpired) as e:
+            with open(log, "a") as f:
+                f.write(f"\ndid not finish: {e}\n")
+            return 1
+
+    def _lab_log(self, name):
+        d = self.reports / "lab"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / f"{time.strftime('%Y-%m-%dT%H%M%S', time.gmtime())}-{name}.log"
+
+    def _health(self, stack):
+        cmd = (self._stacks().get(stack) or {}).get("health")
+        if not cmd:
+            return True, "ok"
+        log = self._lab_log(f"health-{stack}")
+        rc = self._sh(cmd, log, 60)
+        text = " ".join(log.read_text(errors="replace").split())[:300]
+        log.unlink(missing_ok=True)
+        return rc == 0, text
+
+    def _lab_probe(self):
+        """On launch: start nothing; only look for leftovers of an earlier session, so Prep can say it clears them."""
+        st = self.default_stack()
+        cmd = (self._stacks().get(st) or {}).get("preflight") if st else None
+        if not cmd:
+            return
+        log = self._lab_log(f"probe-{st}")
+        rc = self._sh(cmd, log, 120)
+        text = " ".join(log.read_text(errors="replace").split())[:300]
+        log.unlink(missing_ok=True)
+        if rc != 0 and self.lab["state"] == "cold":
+            if "not installed" in text:
+                self._set("error", "A tool the system needs is not installed on this computer.", error=text)
+            else:
+                self.lab["leftover"] = text
+                self._set("cold", "Leftovers from an earlier session are still running. Prep cleans them up first.")
+
+    def _lab_watch(self):
+        """While Ready: notice a stopped system, and clean up after LAB_IDLE_S without anything played."""
+        while True:
+            time.sleep(LAB_TICK_S)
+            if self.lab["state"] != "ready" or self.job:
+                continue
+            if time.time() - self.last_activity > self.lab_idle_s:
+                self.lab_action("clean", {"why": "idle"})
+                continue
+            ok, text = self._health(self.lab["stack"])
+            if not ok and self.lab["state"] == "ready" and not self.job:
+                self._set("error", "The system stopped while it was ready.", error=text)
+
+    def _wait_run(self, run_id):
+        while self.proc and self.proc_run == run_id and self.proc.poll() is None:
+            time.sleep(0.5)
+        return read_json(self.reports / run_id / "manifest.json", {}), read_json(self.reports / run_id / "results.json", {})
+
+    def _step_clean(self, stacks):
+        self._set("cleaning", "Cleaning up: switching the system off and removing its pretend data…")
+        ok = True
+        for st in [x for x in dict.fromkeys(stacks) if x]:
+            cmd = (self._stacks().get(st) or {}).get("teardown")
+            if cmd:
+                ok = self._sh(cmd, self._lab_log(f"cleanup-{st}"), 900) == 0 and ok
+        if not ok:
+            self._set("error", "The clean-up did not finish.", error="see harness/reports/lab/*-cleanup-*.log", stack=None)
+            return False
+        self._set("cold", "All clean. Nothing is running.", stack=None, error=None, leftover=None, run=None, health=None)
+        return True
+
+    def _step_prep(self, stack):
+        group = self._setup_group(stack)
+        if not group:      # nothing to start for this stack (e.g. Testcontainers starts its own)
+            self._set("ready", "Ready.", stack=stack, error=None)
+            return True
+        ids = sorted(s["id"] for s in self.catalogue()["scenarios"].values()
+                     if isinstance(s, dict) and s.get("implemented") and s["driver"]["group"] == group)
+        args = ["--target", str(self.target.dir), "--reports", str(self.reports), "--stack", stack, "--no-prereqs",
+                "--keep-stack", "--prep"] + (["--scenario", ",".join(ids)] if ids else [])
+        if os.environ.get("HARNESS_SUT_ROOT") is None:
+            args += ["--sut", str(self.target.sut)]
+        with self.lock:
+            rid = self._spawn(args)
+        self.session.append(rid)
+        self._set("warming", "Warming up: starting the system and loading its settings. This takes a few minutes.", stack=stack, run=rid)
+        m, res = self._wait_run(rid)
+        if self.job and self.job.get("cancel"):
+            self._set("error", "Warm-up stopped.", error="stopped by the person running the test", stack=stack)
+            return False
+        failed = [r for r in res.values() if r.get("status") in ("failed", "not-run") and r.get("selected")]
+        if m.get("verdict") not in ("PASS",) or failed:
+            why = next((r.get("reason") for r in failed if r.get("reason")), None) or m.get("stopped") or self._run_tail(rid)
+            self._set("error", "The warm-up did not finish, so nothing can be played yet.", error=str(why)[:600], stack=stack)
+            return False
+        ok, text = self._health(stack)
+        if not ok:
+            self._set("error", "The system started but is not healthy.", error=text, stack=stack)
+            return False
+        self._set("ready", "Ready. Play a check, or Run all.", stack=stack, error=None, health="ok")
+        return True
+
+    def _run_tail(self, rid):
+        """What the runner said when it ended without results (it refused to start): its last lines."""
+        p = self.reports / rid / "console.log"
+        lines = [x for x in (p.read_text(errors="replace").splitlines() if p.exists() else []) if x.strip()]
+        return " ".join(" ".join(lines[-4:]).split())[:500] or "the warm-up did not finish"
+
+    def _step_play(self, stack, ids, extra):
+        ok, text = self._health(stack)
+        if not ok:
+            self._set("error", "The system is not running any more, so the check was not played.", error=text, stack=stack)
+            return False
+        args = ["--target", str(self.target.dir), "--reports", str(self.reports), "--stack", stack, "--no-prereqs",
+                "--keep-stack", "--warm", "--scenario", ",".join(ids)] + extra
+        if os.environ.get("HARNESS_SUT_ROOT") is None:
+            args += ["--sut", str(self.target.sut)]
+        with self.lock:
+            rid = self._spawn(args)
+        self.session.append(rid)
+        self._set("ready", f"Playing {len(ids)} check{'s' if len(ids) != 1 else ''}…", stack=stack, run=rid)
+        m, res = self._wait_run(rid)
+        self.last_activity = time.time()
+        if not res and not (self.job and self.job.get("cancel")):
+            self._set("error", "The check could not start.", error=self._run_tail(rid), stack=stack)
+            return False
+        if self.job and self.job.get("cancel"):
+            # a stopped play tore nothing down (--warm); the stack may be mid-way, so it is cleaned before the next one
+            self._set("error", "Stopped. Prep again before the next check.", error="stopped by the person running the test", stack=stack)
+            return False
+        ok, text = self._health(stack)
+        if not ok:
+            self._set("error", "The system stopped during the check.", error=text, stack=stack)
+            return False
+        self._set("ready", "Ready. Play a check, or Run all.", stack=stack, error=None)
+        return True
+
+    def _run_job(self, steps, after_clean=False):
+        try:
+            for step in steps:
+                if self.job.get("cancel") or not step():
+                    break
+            if after_clean and not self.job.get("cancel"):
+                self._step_clean([self.lab["stack"]])
+        except Exception as ex:   # noqa: BLE001  never leave the lab stuck busy
+            self._set("error", "Something went wrong in the harness.", error=f"{type(ex).__name__}: {ex}"[:300])
+        finally:
+            self.job = None
+            self.last_activity = time.time()
+
+    def lab_action(self, kind, body):
+        """prep | clean | play {scenarios, seed?, preset?} | all {scenarios} | stop. One job at a time."""
+        if kind == "stop":
+            if not self.job:
+                return 404, {"error": "nothing is running"}
+            self.job["cancel"] = True
+            if self.proc and self.proc.poll() is None:
+                self.stop_run(self.proc_run)
+            return 200, {"stopping": True}
+        with self.lock:
+            if self.job or (self.proc and self.proc.poll() is None):
+                return 409, {"error": "something is already running; wait for it, or press Stop"}
+            if self.cleaning and self.cleaning["state"] == "running":
+                return 409, {"error": "a clean-up is still going"}
+            self.job = {"kind": kind, "cancel": False}
+        self.last_activity = time.time()
+        cur = self.lab["stack"]
+        warm = lambda st: self.lab["state"] == "ready" and cur == st
+        if kind == "clean":
+            steps = [lambda: self._step_clean([cur, self.default_stack()] if self.lab.get("leftover") or not cur else [cur])]
+        elif kind == "prep":
+            st = body.get("stack") or self.default_stack()
+            if st not in self._stacks():
+                self.job = None
+                return 400, {"error": f"unknown stack {st!r}"}
+            steps = [lambda: self._step_clean([cur, st]), lambda: self._step_prep(st)]
+        elif kind in ("play", "all"):
+            cat = self.catalogue()
+            by_id = {s["id"]: s for s in cat["scenarios"].values() if isinstance(s, dict)}
+            ids = [x for x in body.get("scenarios") or [] if x]
+            bad = [x for x in ids if x not in by_id or not by_id[x].get("implemented")]
+            if not ids or bad:
+                self.job = None
+                return 400, {"error": f"unknown or planned checks: {', '.join(bad[:5])}" if bad else "choose a check"}
+            extra = []
+            if body.get("step"):
+                extra.append("--step")
+            if str(body.get("name") or "").strip():
+                extra += ["--name", " ".join(str(body["name"]).split())[:80]]
+            sets = body.get("sets") or {}
+            if sets:
+                r = self.resolve_doc(body.get("preset"), [f"{k}={v}" for k, v in sets.items()])
+                if "error" in r:
+                    self.job = None
+                    return 400, r
+                for k, v in sets.items():
+                    extra += ["--set", f"{k}={v}"]
+            if body.get("seed") not in (None, ""):
+                extra += ["--seed", str(int(body["seed"]))]
+            if body.get("preset"):
+                extra += ["--preset", str(body["preset"])]
+            groups = cat["groups"]["groups"]
+            by_stack = {}
+            for x in ids:
+                by_stack.setdefault(groups[by_id[x]["driver"]["group"]]["stack"], []).append(x)
+            order = sorted(by_stack, key=lambda st: (st != cur, list(self._stacks()).index(st)))
+            steps = []
+            for i, st in enumerate(order):
+                setup = self._setup_group(st)
+                todo = [x for x in by_stack[st] if by_id[x]["driver"]["group"] != setup]
+                reprep = len(todo) < len(by_stack[st])          # a warm-up check asked for: Prep again plays it
+                if reprep or not (warm(st) and i == 0):
+                    prev = cur if i == 0 else order[i - 1]
+                    steps += [lambda st=st, prev=prev: self._step_clean([prev, st]), lambda st=st: self._step_prep(st)]
+                if todo:
+                    steps.append(lambda st=st, todo=todo: self._step_play(st, todo, extra))
+        else:
+            self.job = None
+            return 404, {"error": "not found"}
+        threading.Thread(target=self._run_job, args=(steps, kind == "all"), daemon=True).start()
+        return 200, {"job": kind}
+
+    def _live_cases(self, run_id):
+        """Checks started and finished so far in the running run (its live file, read from where the last read
+        stopped), so the page can show which check is running whatever it has open."""
+        st = self._live if getattr(self, "_live", None) and self._live["run"] == run_id else None
+        if not st:
+            st = self._live = {"run": run_id, "off": 0, "open": [], "done": {}}
+        p = self.reports / run_id / "live.jsonl"
+        try:
+            with open(p, "rb") as f:
+                f.seek(st["off"])
+                chunk = f.read()
+        except OSError:
+            return st
+        cut = chunk.rfind(b"\n") + 1
+        st["off"] += cut
+        for line in chunk[:cut].splitlines():
+            if b'"step"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            sid, ev = e.get("scenario"), e.get("event", "")
+            if e.get("kind") != "step" or not sid:
+                continue
+            if ev == "case_started":
+                if sid not in st["open"]:
+                    st["open"].append(sid)
+            elif ev.startswith("case_"):
+                st["done"][sid] = ev[5:]
+                if sid in st["open"]:
+                    st["open"].remove(sid)
+        return st
+
+    def lab_doc(self):
+        """The lab's state, and the latest result of every check played in this console session."""
+        results = {}
+        for rid in self.session:
+            d = self.reports / rid
+            m = read_json(d / "manifest.json", {})
+            for sid, r in (read_json(d / "results.json", {}) or {}).items():
+                if r.get("status") in ("passed", "failed", "flaky") or (r.get("selected") and r.get("status") == "not-run"):
+                    results[sid] = {"status": r["status"], "reason": (r.get("reason") or "")[:300], "run": rid,
+                                    "evidence": bool((d / "evidence" / f"{sid}.html").exists())}
+            if not (d / "results.json").exists():
+                for sid in m.get("selected", []):
+                    results.setdefault(sid, {"status": "queued", "run": rid})
+        active = self.proc_run if self.proc and self.proc.poll() is None else None
+        live = self._live_cases(active) if active else {"open": [], "done": {}}
+        return dict(self.lab, busy=bool(self.job), job=(self.job or {}).get("kind"), active=active, session=list(self.session),
+                    running=list(live["open"]), live_done=dict(live["done"]),
+                    results=results, default_stack=self.default_stack(), idle_s=self.lab_idle_s)
+
+    def lab_evidence(self):
+        """All the evidence of this session in one page: the latest of each check played (core/evidence.py)."""
+        import evidence
+        latest = {}
+        for rid in self.session:
+            d = self.reports / rid
+            m = read_json(d / "manifest.json", {})
+            for f in sorted((d / "evidence").glob("*.json")) if (d / "evidence").is_dir() else []:
+                doc = read_json(f, None)
+                if doc and doc.get("status") in ("passed", "failed", "flaky"):
+                    latest.pop(doc["id"], None)
+                    latest[doc["id"]] = (doc, m)
+        return evidence.session_report(list(latest.values()))
+
+    def lab_shutdown(self):
+        """The console is closing: leave nothing running."""
+        if self.job:
+            self.job["cancel"] = True
+        if self.proc and self.proc.poll() is None:
+            self.stop_run(self.proc_run)
+            try:
+                self.proc.wait(timeout=600)
+            except subprocess.TimeoutExpired:
+                pass
+        if self.lab["stack"] or self.lab["state"] in ("ready", "warming", "error"):
+            self._step_clean([self.lab["stack"] or self.default_stack()])
 
     def cleanup(self, run_id, auto=False):
         """Tear down the stacks of a run's plan with the target's own teardown commands (groups.yaml `stacks`): pressed
@@ -561,6 +915,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, c.resolve_doc((q.get("preset") or [""])[0], q.get("set", [])))
             if path == "/api/runs":
                 return self._send(200, c.runs())
+            if path == "/api/lab":
+                return self._send(200, c.lab_doc())
+            if path == "/api/lab/evidence":
+                return self._send(200, c.lab_evidence(), "text/html; charset=utf-8")
             m = re.match(r"^/api/runs/([^/]+)/cleanup$", path)
             if m:
                 return self._send(*c.cleanup_state(urllib.parse.unquote(m.group(1))))
@@ -673,6 +1031,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         m = re.match(r"^/api/runs/([^/]+)/stop$", path)
         if m:
             return self._send(*self.console.stop_run(urllib.parse.unquote(m.group(1))))
+        m = re.match(r"^/api/lab/(prep|clean|play|all|stop)$", path)
+        if m:
+            return self._send(*self.console.lab_action(m.group(1), body))
         m = re.match(r"^/api/runs/([^/]+)/(next|auto)$", path)
         if m:
             return self._send(*self.console.step_run(urllib.parse.unquote(m.group(1)), m.group(2)))

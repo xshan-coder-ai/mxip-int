@@ -398,3 +398,97 @@ class LiveFileTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabTest(unittest.TestCase):
+    """The console's lab: nothing on launch, Prep (clean then setup), Play on the warm stack, one job at a time, Run all
+    cleans up after, idle clean-up, a failed warm-up is an error with its reason."""
+    make = test_runner.RunnerTest.make
+
+    def setUp(self, setup_rc=0):
+        self._tick = console.LAB_TICK_S
+        console.LAB_TICK_S = 0.2
+        self.make({"g1": "echo '== Case A'; echo '== Case B'; exit 0\n", "g2": "echo '== W1'; exit 0\n"},
+                  [sc("SN-BASE", "base", "setup"), sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("SN-W1", "g2", "W1")],
+                  setup_rc=setup_rc, extra_groups={"base": {"stack": "main", "order": 0, "command": "bash s/setup.sh", "report": "whole"}})
+        self.reports = self.root.parent / "reports"
+        self.srv, self.con = console.serve(self.target, 0, self.reports, background=True)
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        console.LAB_TICK_S = self._tick
+        self.srv.shutdown()
+        self.srv.server_close()
+        if self.con.proc and self.con.proc.poll() is None:
+            self.con.proc.kill()
+
+    req = ConsoleTest.req
+
+    def lab(self):
+        return self.req("GET", "/api/lab")[1]
+
+    def settle(self, secs=60):
+        end = time.time() + secs
+        while time.time() < end:
+            d = self.lab()
+            if not d["busy"]:
+                return d
+            time.sleep(0.2)
+        self.fail("the lab job did not finish")
+
+    def test_nothing_runs_on_launch_then_play_warms_up_first(self):
+        d = self.lab()
+        self.assertEqual((d["state"], d["active"], d["busy"], d["session"]), ("cold", None, False, []))
+        self.assertEqual(d["default_stack"], "main")
+        st, r = self.req("POST", "/api/lab/play", {"scenarios": ["RN-A"]})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.req("POST", "/api/lab/play", {"scenarios": ["SN-W1"]})[0], 409)   # one at a time
+        d = self.settle()
+        self.assertEqual(d["state"], "ready", d)
+        self.assertEqual(len(d["session"]), 2)                      # the warm-up, then the play
+        self.assertEqual(d["results"]["SN-BASE"]["status"], "passed")    # the warm-up's own check
+        self.assertEqual(d["results"]["RN-A"]["status"], "passed")
+        prep, play = (json.loads((self.reports / r / "manifest.json").read_text()) for r in d["session"])
+        self.assertTrue(prep["prep"])
+        self.assertTrue(prep["name"].startswith("Warm-up"))
+        self.assertTrue(play["warm"])
+        groups = [g["group"] for g in play["group_runs"]]
+        self.assertNotIn("(teardown)", groups)                      # the system stays warm
+        self.assertNotIn("base", groups)                            # no second setup
+        self.assertNotIn("(teardown)", [g["group"] for g in prep["group_runs"]])
+        self.assertTrue(list((self.reports / "lab").glob("*-cleanup-main.log")))   # Prep cleaned up first
+        # a second play reuses the warm system: no new warm-up
+        self.assertEqual(self.req("POST", "/api/lab/play", {"scenarios": ["SN-W1"]})[0], 200)
+        d = self.settle()
+        self.assertEqual((d["state"], len(d["session"]), d["results"]["SN-W1"]["status"]), ("ready", 3, "passed"))
+        # the old start is refused while the lab is warm (its preflight would refuse a stack that is up)
+        self.assertEqual(self.req("POST", "/api/runs", {"scenarios": ["RN-A"]})[0], 409)
+        page = self.req("GET", "/api/lab/evidence")[1].decode()
+        self.assertIn('id="RN-A"', page)
+        self.assertIn('id="SN-W1"', page)
+        self.assertEqual(self.req("POST", "/api/lab/clean", {})[0], 200)
+        self.assertEqual(self.settle()["state"], "cold")
+
+    def test_run_all_cleans_up_after_and_idle_cleans_up(self):
+        self.assertEqual(self.req("POST", "/api/lab/all", {"scenarios": ["SN-BASE", "RN-A", "RN-B", "SN-W1"]})[0], 200)
+        d = self.settle()
+        self.assertEqual(d["state"], "cold", d)
+        self.assertEqual({k: v["status"] for k, v in d["results"].items()},
+                         {"SN-BASE": "passed", "RN-A": "passed", "RN-B": "passed", "SN-W1": "passed"})
+        self.con.lab_idle_s = 0.5
+        self.assertEqual(self.req("POST", "/api/lab/prep", {})[0], 200)
+        self.assertEqual(self.settle()["state"], "ready")
+        end = time.time() + 10
+        while time.time() < end and self.lab()["state"] != "cold":
+            time.sleep(0.2)
+        self.assertEqual(self.lab()["state"], "cold")               # nothing played for a while: cleaned up by itself
+
+    def test_a_failed_warm_up_is_an_error_with_its_reason(self):
+        self.tearDown()
+        self.setUp(setup_rc=1)
+        self.assertEqual(self.req("POST", "/api/lab/play", {"scenarios": ["RN-A"]})[0], 200)
+        d = self.settle()
+        self.assertEqual(d["state"], "error", d)
+        self.assertTrue(d["error"])
+        self.assertNotIn("RN-A", d["results"])                      # never played on a system that did not start
+        self.assertEqual(self.req("POST", "/api/lab/play", {"scenarios": ["NOPE"]})[0], 400)

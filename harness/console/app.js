@@ -11,7 +11,7 @@ const S = {
   start: {kind: null, day: null, sets: {}, practice: true, resolved: null, err: null, step: true, name: ""},
   follow: {txn: null, q: ""},
 };
-const TABS = [["now", "Overview"], ["start", "Start a test"], ["follow", "Follow a payment"], ["report", "Report card"]];
+const TABS = [["now", "Lab"], ["start", "Start a test"], ["follow", "Follow a payment"], ["report", "Report card"]];
 const ROLE = {client: ["#FFF7ED", "#C2410C"], system: ["#EEF2FF", "#4338CA"], store: ["#ECFEFF", "#0E7490"],
               mock: ["#F5F3FF", "#6D28D9"], fault: ["#FEF2F2", "#B91C1C"], oracle: ["#F0FDF4", "#15803D"]};
 const STATUS = {working: ["Working", "#DCFCE7", "#15803D"], busy: ["Busy", "#FEF3C7", "#B45309"], stopped: ["Stopped", "#FEE2E2", "#B91C1C"],
@@ -238,7 +238,13 @@ function follow(id, from = 0) {
     if (!pending) { pending = true; setTimeout(() => { pending = false; if (S.screen !== "start") render(true); }, 500); }
   });
   es.addEventListener("end", async () => {
-    es.close(); S.es = null; S.live = false; toast("The test has finished. Cleaning up by itself…"); await loadRuns(); await openRun(id);
+    es.close(); S.es = null; S.live = false;
+    const keep = {sel: S.sel, pinned: S.selPinned};
+    await loadRuns(); await openRun(id);
+    if (S.screen === "now") Object.assign(S, {sel: keep.sel, selPinned: keep.pinned});
+    const labRun = S.doc?.manifest?.warm || S.doc?.manifest?.prep;
+    toast(labRun ? "Finished" : "The test has finished. Cleaning up by itself…");
+    if (labRun) { pollLab(); render(true); return; }
     setTimeout(async () => {   // the console cleans up a finished run by itself: show it as it happens
       if (S.run !== id) return;
       const c = await api(`/api/runs/${encodeURIComponent(id)}/cleanup`).catch(() => null);
@@ -294,6 +300,18 @@ function topoState_(scene) {
   function onHot(id) { return [...hot].some((k) => { const e = (t.edges || [])[k]; return e && (e.from === id || e.to === id); }); }
   return {ns, byId, status, hot, steps, hint, animate: info.running && S.live && scene !== "follow" && scene !== "stopped"};
 }
+// The parts of the map a step's words name ("…waiting to leave the notebook" → the notebook), by each part's plain name
+// and engineer label; used to light the parts of the picked step, and to mark the steps that use a clicked part.
+function stepParts(step) {
+  if (!step) return new Set();
+  if (!stepParts.keys) {
+    stepParts.keys = (S.meta.topology.nodes || []).filter((n) => n.role !== "oracle" || true).map((n) => [n.id,
+      [n.plain, n.label].filter(Boolean).map((w) => w.toLowerCase().replace(/^the /, "").replace(/ · .*$/, "")).filter((w) => w.length > 3)]);
+  }
+  const text = (Array.isArray(step) ? step.join(" ") : String(step)).toLowerCase(), out = new Set();
+  for (const [id, words] of stepParts.keys) if (words.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(text))) out.add(id);
+  return out;
+}
 function topoSvg(scene) {
   const t = S.meta.topology, M = topoState(scene), {ns, byId, status, hot, steps, hint} = M;
   if (!ns.length) return "";
@@ -316,9 +334,12 @@ function topoSvg(scene) {
     zones += `<g class="tzone" data-zone="${esc(z.id)}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="16" fill="${fill}" fill-opacity=".55" stroke="${line}" stroke-width="1.3" stroke-dasharray="6 5"/>`
       + `<text x="${x0 + 12}" y="${y0 + 15}" font-size="9.5" font-weight="700" letter-spacing=".06em" fill="${ink}">${esc(name.toUpperCase())}</text></g>`;
   }
-  const focus = S.node && byId[S.node] ? S.node : null;
-  const near = new Set(focus ? [focus] : []);
-  (t.edges || []).forEach((e) => { if (focus && (e.from === focus || e.to === focus)) { near.add(e.from); near.add(e.to); } });
+  const clicked = S.node && byId[S.node] ? S.node : null;
+  const parts = !clicked && (scene === "test" || scene === "now") && S.screen === "now" && S.stepParts && S.stepParts.size ? S.stepParts : null;
+  const focus = clicked || (parts ? "step" : null);
+  const near = new Set(clicked ? [clicked] : parts ? [...parts] : []), nearEdge = new Set();
+  (t.edges || []).forEach((e, k) => { if (clicked && (e.from === clicked || e.to === clicked)) { near.add(e.from); near.add(e.to); nearEdge.add(k); } });
+  if (parts) { const ps = [...parts]; for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) pathBetween(ps[a], ps[b]).forEach((k) => nearEdge.add(k)); }
   const cub = (p0, c1, c2, p3, u) => [0, 1].map((k) => (1 - u) ** 3 * p0[k] + 3 * (1 - u) ** 2 * u * c1[k] + 3 * (1 - u) * u * u * c2[k] + u ** 3 * p3[k]);
   let lines = "", texts = "";
   (t.edges || []).forEach((e, i) => {
@@ -342,7 +363,7 @@ function topoSvg(scene) {
     const rd = curve ? `M${p3} C${c2} ${c1} ${p0}` : `M${p3} L${p0}`;
     const isHot = hot.has(i), watch = byId[e.from]?.role === "oracle" || byId[e.to]?.role === "oracle";
     const broken = scene === "stopped" && hint && (e.from === hint.node || e.to === hint.node);
-    const on = !focus || (near.has(e.from) && near.has(e.to));
+    const on = !focus || nearEdge.has(i) || (clicked && near.has(e.from) && near.has(e.to));
     const len = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), dur = Math.max(1.4, len / 70).toFixed(1);
     lines += `<g opacity="${on ? 1 : 0.28}"><path id="tl${i}" d="${dd}" fill="none" stroke="${broken ? "#DC2626" : "#D3D8E2"}" stroke-width="1.6" stroke-linecap="round"${watch || broken ? ' stroke-dasharray="3 5"' : ""}/>`;
     if (isHot) {
@@ -369,7 +390,7 @@ function topoSvg(scene) {
   let boxes = "";
   for (const n of ns) {
     const p = P[n.id], st = status(n), [word, dot, pulse] = STC[st] || STC.waiting, [tint, ink] = TINT[n.role] || TINT.system;
-    const sel = S.node === n.id, used = !["waiting", "unused"].includes(st) || n.role === "oracle";
+    const sel = S.node === n.id || (parts && parts.has(n.id)), used = !["waiting", "unused"].includes(st) || n.role === "oracle";
     const op = focus ? (near.has(n.id) ? 1 : 0.35) : used ? 1 : 0.7;
     const title = S.simple ? (n.plain || n.label) : n.label, tool = n.role === "oracle" || n.role === "fault";
     const aria = `${n.plain || n.label}, ${word}. ${n.does || ""}`;
@@ -482,7 +503,7 @@ function planOrder(i) {
   return i.selected.map((id, n) => [id, n]).sort((a, b) => ((rank[scen(a[0])?.group] ?? 999) - (rank[scen(b[0])?.group] ?? 999)) || a[1] - b[1]).map((x) => x[0]);
 }
 function resultOf(id) {
-  if (resultOf.doc !== S.doc) { resultOf.doc = S.doc; resultOf.map = new Map((S.doc.results || []).map((r) => [r.id, r])); }
+  if (resultOf.doc !== S.doc) { resultOf.doc = S.doc; resultOf.map = new Map(((S.doc && S.doc.results) || []).map((r) => [r.id, r])); }
   return resultOf.map.get(id);
 }
 function checkState(id, i) {
@@ -497,7 +518,8 @@ function checkState(id, i) {
 const CHECK_LOOK = {
   ok: ["#16A34A", "#fff", "#16A34A", "Worked", "#556070"], bad: ["#DC2626", "#fff", "#DC2626", "Did not work", "#B91C1C"],
   run: ["#fff", "#4F46E5", "#4F46E5", "Running", "#4338CA"], next: ["#fff", "#94A3B8", "#CBD2DE", "To come", "#64748B"],
-  skip: ["#fff", "#94A3B8", "#CBD2DE", "Did not run", "#64748B"], plan: ["#fff", "#64748B", "#CBD2DE", "In the plan", "#64748B"],
+  skip: ["#fff", "#94A3B8", "#CBD2DE", "Did not run", "#64748B"], never: ["#fff", "#94A3B8", "#CBD2DE", "Not played yet", "#64748B"],
+  queued: ["#fff", "#4F46E5", "#C7D2FE", "Waiting its turn", "#4338CA"], plan: ["#fff", "#64748B", "#CBD2DE", "In the plan", "#64748B"],
 };
 function testWindow(id, i) {
   const key = id + "|" + S.rev + "|" + S.run;
@@ -511,15 +533,16 @@ function testWindow_(id, i) {
   const end = c.ended || (i.running ? Infinity : i.d.t1);
   return eventsBetween(c.started, end).filter((e) => e.kind !== "meta" && e.kind !== "step");
 }
-function viewHome(i) {
-  const order = planOrder(i), states = Object.fromEntries(order.map((id) => [id, checkState(id, i)]));
+function viewHome(i, L = null) {
+  // L: the lab drives this screen (its check list, each check's latest state, its buttons); without it, one run's plan
+  const order = L ? L.order : planOrder(i), states = L ? L.states : Object.fromEntries(order.map((id) => [id, checkState(id, i)]));
   if (!order.length) {   // nothing chosen (an empty change, or a plan with no checks): say so instead of an empty page
     const {pill, h1, lead} = headline(i);
     return `<section class="card hero"><div class="grow stack" style="gap:12px">${pill}<h1>${esc(i.empty != null ? "Nothing needed to run." : h1)}</h1><p class="lead">${i.empty != null ? esc(i.empty) : lead}</p></div>
       <div class="side"><a class="btn pri" href="#/start">Start a test</a></div></section>`;
   }
   const runningNow = i.running && i.current && states[i.current.id] ? i.current.id : null;
-  if (i.running && !S.selPinned && (runningNow || i.lastChosen)) S.sel = runningNow || i.lastChosen;   // follow the run until a check is picked
+  if (!L && i.running && !S.selPinned && (runningNow || i.lastChosen)) S.sel = runningNow || i.lastChosen;   // follow the run until a check is picked
   if (!S.sel || !states[S.sel]) S.sel = runningNow || order.find((id) => states[id] === "bad") || i.lastChosen || order[0];
   const sc = scen(S.sel) || {id: S.sel, plain_title: S.sel, steps: [], oracle: []}, st = states[S.sel], c = i.d.cases[S.sel];
   const win = testWindow(S.sel, i), liveTest = i.running && st === "run";
@@ -528,7 +551,7 @@ function viewHome(i) {
   S.testRunning = liveTest;
   const {pill, h1, lead} = headline(i);
   const pct = (n) => (i.total ? (100 * n / i.total).toFixed(2) : 0) + "%";
-  const counts = {ok: 0, bad: 0, run: 0, next: 0, skip: 0, plan: 0};
+  const counts = {ok: 0, bad: 0, run: 0, next: 0, skip: 0, plan: 0, never: 0, queued: 0};
   order.forEach((id) => counts[states[id]]++);
   // plan list, with a heading where the kind of check changes
   let lastSuite = null;
@@ -537,23 +560,25 @@ function viewHome(i) {
     const secs = cs && cs.started ? ((cs.ended || i.d.t1) - cs.started) / 1000 : resultOf(id)?.seconds;
     const head = s.suite !== lastSuite ? `<div class="plan-head">${esc(suiteName(s.suite))}</div>` : "";
     lastSuite = s.suite;
-    const replay = k === "bad" && !i.running ? `<button type="button" class="replay-mini" data-replay="${esc(id)}" title="Run this check again by itself" aria-label="Replay ${esc(s.plain_title || id)}">↻ Replay</button>` : "";
-    const proof = !i.running && S.doc?.manifest?.evidence?.checks && (k === "ok" || k === "bad") ? `<a class="ev-mini" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence/${encodeURIComponent(id)}" title="Evidence for this check" aria-label="Evidence for ${esc(s.plain_title || id)}">Evidence</a>` : "";
+    const replay = L ? "" : k === "bad" && !i.running ? `<button type="button" class="replay-mini" data-replay="${esc(id)}" title="Run this check again by itself" aria-label="Replay ${esc(s.plain_title || id)}">↻ Replay</button>` : "";
+    const proof = L ? L.tools(id, k) : !i.running && S.doc?.manifest?.evidence?.checks && (k === "ok" || k === "bad") ? `<a class="ev-mini" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence/${encodeURIComponent(id)}" title="Evidence for this check" aria-label="Evidence for ${esc(s.plain_title || id)}">Evidence</a>` : "";
     return `${head}<div class="plan-row"><span class="row-tools">${proof}${replay}</span><button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
       <span class="plan-mark${k === "run" ? " pulse-ring" : ""}" style="background:${bg};color:${ink};border-color:${line}">${k === "ok" ? "✓" : k === "bad" ? "!" : n + 1}</span>
-      <span class="plan-txt"><span class="t"${k === "run" ? ' style="font-weight:700"' : ""}>${esc(s.plain_title || id)}</span><span class="n" style="color:${noteInk}">${word}${secs && k !== "next" ? " · " + dur(secs) : ""}</span></span></button></div>`;
+      <span class="plan-txt"><span class="t"${k === "run" ? ' style="font-weight:700"' : ""}>${esc(s.plain_title || id)}</span><span class="n" style="color:${noteInk}">${word}${L && L.note(id) ? " · " + esc(L.note(id)) : secs && k !== "next" && !L ? " · " + dur(secs) : ""}</span></span></button></div>`;
   }).join("");
   // steps of the selected check
   const steps = sc.steps && sc.steps.length ? sc.steps : [["Get ready", "The parts this check needs are switched on and checked."], [sc.plain_title, sc.why || "The check runs."], ["The referee checks the rules", (sc.oracle || []).map(ruleWords).join(". ") || "No safety rule is involved."]];
-  const stepState = st === "ok" ? "done" : st === "next" || st === "skip" || st === "plan" ? "next" : "plan";
-  const SL = {done: ["Done", "#16A34A", "#fff", "#16A34A", "#DCFCE7", "#166534"], next: [st === "skip" ? "Did not run" : "To come", "#fff", "#64748B", "#CBD2DE", "#EEF1F5", "#475569"],
+  const stepState = st === "ok" ? "done" : ["next", "skip", "plan", "never", "queued"].includes(st) ? "next" : "plan";
+  const SL = {done: ["Done", "#16A34A", "#fff", "#16A34A", "#DCFCE7", "#166534"], next: [st === "skip" ? "Did not run" : st === "never" ? "Not played yet" : "To come", "#fff", "#64748B", "#CBD2DE", "#EEF1F5", "#475569"],
               plan: [st === "run" ? "This check is running" : "In the plan", "#fff", st === "bad" ? "#B91C1C" : "#4F46E5", st === "bad" ? "#F3C4C4" : "#C7D2FE", st === "bad" ? "#FEF2F2" : "#EEF2FF", st === "bad" ? "#991B1B" : "#3730A3"]};
   const pick = S.step != null && S.step < steps.length ? S.step : 0;
   const [sw, sbg, sink, sline, spbg, spink] = SL[stepState];
-  const stepList = steps.map(([title, should], k) => `<li><button type="button" class="step-row${pick === k ? " sel" : ""}" data-step="${k}" aria-pressed="${pick === k}">
+  S.stepParts = stepParts(steps[pick]);   // the map shows the parts the picked step talks about
+  const nodeSteps = S.node ? new Set(steps.map((x, k) => (stepParts(x).has(S.node) ? k : -1)).filter((k) => k >= 0)) : null;
+  const stepList = steps.map(([title, should], k) => `<li><button type="button" class="step-row${pick === k ? " sel" : ""}${nodeSteps && nodeSteps.has(k) ? " touch" : ""}" data-step="${k}" aria-pressed="${pick === k}">
       <span class="plan-mark" style="width:28px;height:28px;border-radius:14px;background:${sbg};color:${sink};border:2px solid ${sline}">${stepState === "done" ? "✓" : k + 1}</span>
       <span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:14px">${esc(title)}</b>${k === 0 || stepState === "done" ? `<span class="spill" style="background:${spbg};color:${spink}">${stepState === "done" ? "Done" : esc(sw)}</span>` : ""}</span>
-      <span style="font-size:12.5px;line-height:1.45;color:#475569">${esc(should)}</span></span></button></li>`).join("");
+      <span style="font-size:12.5px;line-height:1.45;color:#475569">${esc(should)}</span>${stepParts([title, should]).size ? `<span class="step-parts">${[...stepParts([title, should])].map((n) => `<span>${esc(plainNode(n))}</span>`).join("")}</span>` : ""}</span></button></li>`).join("");
   const d = i.d, rules = (sc.oracle || []).map((ch) => {
     const b = d.breaks.some((e) => e.detail?.check === ch), checked = d.oracle.some((e) => e.event === "oracle_clean" && c && ms(e) > c.started);
     const k = b ? "bad" : checked || st === "ok" ? "ok" : "run";
@@ -601,7 +626,7 @@ function viewHome(i) {
     const kk = x ? x.k : "info", INK = {ok: ["#86EFAC", "#E2E8F0"], bad: ["#FCA5A5", "#FECACA"], warn: ["#FCD34D", "#FDE68A"], run: ["#A5B4FC", "#E2E8F0"], info: ["#93C5FD", "#CBD5E1"]}[kk] || ["#93C5FD", "#CBD5E1"];
     conLines.push(`<div class="cl"><span class="ct">${new Date(ms(e)).toTimeString().slice(0, 8)}</span><span class="cg" style="color:${INK[0]}">${esc(brief(tag, 22))}</span><span style="color:${INK[1]}">${esc(text)}</span></div>`);
   }
-  return `
+  const top = L ? L.top + stepBanner(i) : `
   <section class="card statusbar" aria-labelledby="story">
     <div class="grow stack" style="gap:8px;min-width:0">
       ${S.doc?.manifest?.name ? `<div class="dim" style="font-size:12.5px;font-weight:600;letter-spacing:.02em">${esc(S.doc.manifest.name)}${S.doc.manifest.step ? " · step by step" : ""}</div>` : ""}
@@ -613,18 +638,20 @@ function viewHome(i) {
       ${!i.running && !i.dry ? `<a class="btn" href="#/report?run=${encodeURIComponent(S.run)}">Report card</a>` : ""}${!i.running && S.doc?.manifest?.evidence?.checks ? `<a class="btn" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence">Evidence report</a>` : ""}<a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow a payment</a>
       ${!i.running && !i.dry ? cleanButton() : ""}</div>
   </section>
-  ${stepBanner(i)}
+  ${stepBanner(i)}`;
+  return `${top}
   <div class="home-row">
     <section class="card col" aria-labelledby="plan-h">
       <div class="col-head"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="plan-h" style="font-size:16px">Plan</h2><span class="dim" style="font-size:12px">${plural(order.length, "check")}, in order</span></div>
-        ${counts.bad && !i.running ? `<button type="button" class="btn" style="min-height:32px;font-size:13px;color:#B91C1C;border-color:#F3C4C4" data-replay-failed="${esc(JSON.stringify(order.filter((id) => states[id] === "bad")))}">↻ Replay all ${counts.bad} failed</button>` : ""}
-        <div class="plan-counts">${counts.ok ? `<span><b style="color:#15803D">${counts.ok}</b> passed</span>` : ""}${counts.bad ? `<span><b style="color:#B91C1C">${counts.bad}</b> did not work</span>` : ""}${counts.run ? `<span><b style="color:#4338CA">${counts.run}</b> running</span>` : ""}${counts.next ? `<span><b>${counts.next}</b> to come</span>` : ""}${counts.skip ? `<span><b>${counts.skip}</b> did not run</span>` : ""}${counts.plan ? `<span><b>${counts.plan}</b> in the plan</span>` : ""}</div></div>
+        ${L ? L.planHead : counts.bad && !i.running ? `<button type="button" class="btn" style="min-height:32px;font-size:13px;color:#B91C1C;border-color:#F3C4C4" data-replay-failed="${esc(JSON.stringify(order.filter((id) => states[id] === "bad")))}">↻ Replay all ${counts.bad} failed</button>` : ""}
+        <div class="plan-counts">${counts.ok ? `<span><b style="color:#15803D">${counts.ok}</b> passed</span>` : ""}${counts.bad ? `<span><b style="color:#B91C1C">${counts.bad}</b> did not work</span>` : ""}${counts.run ? `<span><b style="color:#4338CA">${counts.run}</b> running</span>` : ""}${counts.never ? `<span><b>${counts.never}</b> not played</span>` : ""}${counts.next ? `<span><b>${counts.next}</b> to come</span>` : ""}${counts.skip ? `<span><b>${counts.skip}</b> did not run</span>` : ""}${counts.plan ? `<span><b>${counts.plan}</b> in the plan</span>` : ""}</div></div>
       <div class="col-body" data-keep="plan" style="padding:6px">${plan || '<div class="empty">No checks in this run.</div>'}</div>
     </section>
     <section class="card col" aria-labelledby="step-h">
-      <div class="col-head" style="gap:6px"><div style="display:flex;align-items:center;gap:8px"><span class="eyebrow" style="color:${CHECK_LOOK[st][4]}">${CHECK_LOOK[st][3]}</span><span class="dim" style="font-size:12px">· ${!i.sel.has(S.sel) ? "Runs alongside your checks" : `Check ${order.indexOf(S.sel) + 1} of ${order.length}`}</span></div>
-        ${!i.running && S.doc?.manifest?.evidence?.checks && ["ok", "bad"].includes(st) ? `<a class="dim" style="font-size:12.5px" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence/${encodeURIComponent(S.sel)}">Evidence for this check ↗</a>` : ""}
-        ${st === "bad" && !i.running ? `<div class="replay-box"><button type="button" class="btn pri" data-replay="${esc(S.sel)}">↻ Replay this check</button><span class="dim" style="font-size:12px">Runs only this check again, with the same seed${S.doc?.manifest?.preset?.name ? " and preset" : ""}. The system is switched on for it and off again after.</span></div>` : ""}
+      <div class="col-head" style="gap:6px"><div style="display:flex;align-items:center;gap:8px"><span class="eyebrow" style="color:${CHECK_LOOK[st][4]}">${CHECK_LOOK[st][3]}</span><span class="dim" style="font-size:12px">· ${!L && !i.sel.has(S.sel) ? "Runs alongside your checks" : `Check ${order.indexOf(S.sel) + 1} of ${order.length}`}</span></div>
+        ${L ? L.panel(S.sel, st) : ""}
+        ${!L && !i.running && S.doc?.manifest?.evidence?.checks && ["ok", "bad"].includes(st) ? `<a class="dim" style="font-size:12.5px" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence/${encodeURIComponent(S.sel)}">Evidence for this check ↗</a>` : ""}
+        ${!L && st === "bad" && !i.running ? `<div class="replay-box"><button type="button" class="btn pri" data-replay="${esc(S.sel)}">↻ Replay this check</button><span class="dim" style="font-size:12px">Runs only this check again, with the same seed${S.doc?.manifest?.preset?.name ? " and preset" : ""}. The system is switched on for it and off again after.</span></div>` : ""}
         <h2 id="step-h" style="font-size:18px;line-height:1.3">${esc(sc.plain_title || S.sel)}</h2>${sc.why ? `<p style="font-size:13.5px;line-height:1.5;color:#334155"><b>Why:</b> ${esc(sc.why)}</p>` : ""}</div>
       <ol class="col-body" data-keep="steps" style="list-style:none;margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:8px">${stepList}</ol>
       <div class="col-foot"><span class="dim" style="font-size:12px;align-self:center">Safety rules:</span>${rules || '<span class="dim" style="font-size:12px">this check is not about money rules</span>'}</div>
@@ -790,6 +817,7 @@ function replayBody(id) {
   return body;
 }
 async function startReplayMany(ids) {
+  location.hash = "#/now"; return labPost("play", {scenarios: ids});
   try { const r = await api("/api/runs", {...replayBody(ids[0]), scenarios: ids, step: false}); toast(`Replaying ${plural(ids.length, "failed check")}…`); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
   catch (e) { toast(`It could not start: ${e.message}`); }
 }
@@ -830,7 +858,18 @@ function stepWait() {
   }
   return {wait, auto};
 }
+function labClick(what) {
+  const L = S.lab; if (!L) return;
+  if (what === "all") { S.selPinned = false; labPost("all", {scenarios: labChecks(labKind())}); }
+  else if (what === "replay-failed") { const ids = labChecks(labKind()).filter((id) => labState(id) === "bad"); if (ids.length) { S.selPinned = false; labPost("play", {scenarios: ids}); } }
+  else labPost(what, {});
+}
+async function labPost(what, body = {}) {
+  try { await api(`/api/lab/${what}`, body); await pollLab(); }
+  catch (e) { toast(e.message); }
+}
 async function startReplay(id) {
+  S.sel = id; S.selPinned = false; location.hash = "#/now"; return labPost("play", {scenarios: [id]});
   try { const r = await api("/api/runs", replayBody(id)); toast(`Replaying “${scen(id)?.plain_title || id}”…`); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
   catch (e) { toast(`It could not start: ${e.message}`); }
 }
@@ -900,7 +939,14 @@ async function startRun() {
   const k = (S.meta.kinds || []).find((x) => x.id === S.start.kind);
   const body = {profile: k?.profile, suites: k?.suites, preset: S.start.day || undefined, sets: S.start.day ? S.start.sets : {}, dry_run: S.start.practice,
                 step: !S.start.practice && S.start.step, name: S.start.name.trim() || undefined};
-  try { const r = await api("/api/runs", body); toast(S.start.practice ? "Making the plan…" : "The test is starting…"); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
+  if (!S.start.practice) {   // a real test runs in the lab: it warms up first, then plays every chosen check
+    S.labKind = S.start.kind; S.sel = null; S.selPinned = false;
+    const ids = labChecks(k);
+    try { await api("/api/lab/all", {scenarios: ids, preset: body.preset, sets: body.sets, step: body.step, name: body.name}); toast("Warming up, then the test starts…"); location.hash = "#/now"; pollLab(); }
+    catch (e) { toast(`It could not start: ${e.message}`); }
+    return;
+  }
+  try { const r = await api("/api/runs", body); toast("Making the plan…"); setTimeout(async () => { await loadRuns(); location.hash = `#/run?run=${encodeURIComponent(r.run)}`; }, 700); }
   catch (e) { toast(`It could not start: ${e.message}`); }
 }
 
@@ -996,7 +1042,131 @@ function coverage() {
 }
 
 /* ------------------------------------------------------------------ render and events */
-const VIEWS = {now: viewNow, start: viewStart, follow: viewFollow, report: viewReport};
+
+/* ------------------------------------------------------------------ the lab: prep, play, one thing at a time */
+const LAB_LOOK = {
+  cold: ["Not ready", "#64748B", "#EEF1F5", false], cleaning: ["Cleaning up…", "#1D4ED8", "#DBEAFE", true],
+  warming: ["Warming up…", "#B45309", "#FEF3C7", true], ready: ["Ready", "#15803D", "#DCFCE7", false], error: ["Problem", "#B91C1C", "#FEE2E2", false],
+};
+async function pollLab() {
+  clearTimeout(pollLab.t);
+  let L = null;
+  try { L = await api("/api/lab"); } catch (_) { /* the server is restarting: try again */ }
+  if (L) {
+    const before = S.lab, key = (x) => x && JSON.stringify([x.state, x.busy, x.active, x.session.length, x.message, x.error, x.running, x.live_done, x.results]);
+    S.lab = L;
+    renderLabBar();
+    if (before && before.active && before.active !== L.active) loadRuns().catch(() => {});
+    if (before && before.busy && !L.busy) S.selPinned = false;   // the job is over: the next one is followed again
+    if (key(before) !== key(L) && (S.screen === "now" || S.screen === "start")) render(true);
+  }
+  const fast = !L || L.busy || ["warming", "cleaning"].includes(L.state);
+  pollLab.t = setTimeout(pollLab, fast ? 1000 : 5000);
+}
+function labWord() {
+  const L = S.lab; if (!L) return "";
+  const [w] = LAB_LOOK[L.state] || LAB_LOOK.cold;
+  return L.state === "ready" && L.busy ? "Ready · playing" : w;
+}
+function renderLabBar() {
+  const el = $("#labbar"), L = S.lab; if (!el || !L) return;
+  const [, ink, bg, spin] = LAB_LOOK[L.state] || LAB_LOOK.cold, secs = Math.max(0, Math.round(Date.now() / 1000 - L.since));
+  const clock = spin ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
+  const busy = L.busy, title = L.error ? `${L.message} ${L.error}` : L.message;
+  el.innerHTML = `<span class="labchip" style="color:${ink};background:${bg}" title="${esc(title)}">${spin ? '<span class="spin" aria-hidden="true"></span>' : `<span class="dot" style="background:${ink}"></span>`}${esc(labWord())}${clock}${L.state === "cold" && L.leftover ? " · leftovers found" : ""}</span>
+    ${busy ? `<button type="button" class="btn sm" data-lab="stop">Stop</button>` : `<button type="button" class="btn sm pri" data-lab="prep" title="Clean up, then start the system and load its settings">${L.state === "ready" ? "Prep again" : "Prep"}</button>`}
+    <button type="button" class="btn sm" data-lab="clean" ${busy || (L.state === "cold" && !L.leftover) ? "disabled" : ""} title="Switch the system off and remove its pretend data">Clean up</button>`;
+}
+setInterval(() => { if (S.lab && LAB_LOOK[S.lab.state]?.[3]) renderLabBar(); }, 1000);   // the warm-up clock
+
+function labKind() {
+  const kinds = S.meta.kinds || [];
+  if (!S.labKind) S.labKind = (kinds[Math.min(1, kinds.length - 1)] || {}).id || "";
+  return kinds.find((k) => k.id === S.labKind) || null;
+}
+function labChecks(k) {
+  const rank = {};
+  for (const [g, d] of Object.entries(S.cat?.groups || {})) rank[g] = d.order ?? 999;
+  const stackRank = Object.keys(S.cat?.stacks || {});
+  return (S.cat?.scenarios || []).filter((s) => s.implemented && (!k || ((!k.suites || k.suites.includes(s.suite)) && (!k.profile || s.profiles.includes(k.profile)))))
+    .sort((a, b) => (stackRank.indexOf(a.stack) - stackRank.indexOf(b.stack)) || ((rank[a.group] ?? 999) - (rank[b.group] ?? 999)) || a.id.localeCompare(b.id)).map((s) => s.id);
+}
+function labState(id) {
+  const L = S.lab;
+  if (L.active && L.running.includes(id)) return "run";
+  if (L.active && L.live_done[id]) return L.live_done[id] === "failed" ? "bad" : "ok";
+  const r = L.results[id];
+  if (!r) return "never";
+  if (r.status === "queued") return L.busy ? "queued" : "never";
+  return r.status === "failed" ? "bad" : ["passed", "flaky"].includes(r.status) ? "ok" : "skip";
+}
+function labMates(id) {   // the checks that run with it: one script runs its group's checks together
+  const g = scen(id)?.group;
+  return (S.cat?.scenarios || []).filter((s) => s.implemented && s.group === g && s.id !== id).map((s) => s.id);
+}
+function isWarmupCheck(id) { const s = scen(id); return s && S.cat?.stacks?.[s.stack]?.setup && S.cat.groups?.[s.group]?.command === S.cat.stacks[s.stack].setup; }
+async function labOpen(run, sel) {
+  if (labOpen.busy === (run || "-")) return;
+  labOpen.busy = run || "-";
+  const pinned = S.selPinned, keepSel = sel ?? S.sel;
+  try {
+    if (!run) { if (S.es) { S.es.close(); S.es = null; } Object.assign(S, {run: null, doc: null, events: [], live: false, starting: false}); S.rev++; }
+    else await openRun(run);
+  } finally {
+    Object.assign(S, {sel: keepSel, selPinned: pinned}); labOpen.busy = null;
+    if (S.screen === "now") render(true);
+  }
+}
+function viewLab() {
+  const L = S.lab;
+  if (!L) return '<p class="muted">Loading…</p>';
+  const k = labKind(), order = labChecks(k);
+  const following = L.active && !S.selPinned;   // something runs and no other check was picked: show it live
+  if (following) { const cur = L.running[L.running.length - 1]; if (cur && order.includes(cur)) S.sel = cur; }
+  if (!S.sel || !order.includes(S.sel)) S.sel = order.find((id) => labState(id) === "bad") || order[0];
+  // the run whose events show the selected check: the live one while following it, else the one that last played it
+  const want = following || (L.active && (L.running.includes(S.sel) || L.live_done[S.sel])) ? L.active : (L.results[S.sel]?.run || null);
+  if (want !== S.run && !labOpen.busy) labOpen(want, S.sel);
+  const states = Object.fromEntries(order.map((id) => [id, labState(id)]));
+  const busy = L.busy, failed = order.filter((id) => states[id] === "bad"), played = order.filter((id) => ["ok", "bad"].includes(states[id]));
+  const off = (x) => (x ? "disabled" : "");
+  const evLink = (id) => (L.results[id]?.evidence ? `/api/runs/${encodeURIComponent(L.results[id].run)}/evidence/${encodeURIComponent(id)}` : null);
+  const hint = L.error ? (S.meta.stop_hints || []).find((h) => { try { return new RegExp(h.match, "i").test(L.error); } catch (_) { return false; } }) : null;
+  const [, ink, bg] = LAB_LOOK[L.state] || LAB_LOOK.cold;
+  const msg = L.state === "error" ? `<div class="lab-err"><b>${esc(hint ? hint.title : L.message)}</b> ${esc(hint ? hint.plain : "")}<div class="dim mono" style="font-size:11.5px;margin-top:4px">${esc(brief(L.error || "", 300))}</div>${hint?.try ? `<div style="font-size:13px;margin-top:4px">Try: ${hint.try.map(esc).join(" · ")}</div>` : ""}</div>`
+    : `<div style="font-size:14px">${esc(L.message)}</div>`;
+  const top = `<section class="card labtop">
+    <div class="grow stack" style="gap:8px;min-width:280px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="labchip" style="color:${ink};background:${bg}">${LAB_LOOK[L.state]?.[3] ? '<span class="spin" aria-hidden="true"></span>' : `<span class="dot" style="background:${ink}"></span>`}${esc(labWord())}</span>
+        <label class="dim" style="font-size:13px">Test list <select id="labkind" ${off(busy)}>${(S.meta.kinds || []).map((x) => `<option value="${esc(x.id)}" ${x.id === S.labKind ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select></label>
+        <span class="dim" style="font-size:13px">${plural(order.length, "check")} · ${played.length} played${failed.length ? ` · <b style="color:#B91C1C">${failed.length} did not work</b>` : ""}</span></div>
+      ${msg}
+    </div>
+    <div class="lab-actions">
+      <button type="button" class="btn pri" data-lab="all" ${off(busy || !order.length)} title="Warm up if needed, then play every check in the list, in order; cleans up after">▶ Run all</button>
+      <button type="button" class="btn" data-lab="stop" ${off(!busy)}>■ Stop</button>
+      <button type="button" class="btn" data-lab="replay-failed" ${off(busy || !failed.length)}>↻ Replay ${failed.length || ""} failed</button>
+      <a class="btn${L.session.length ? "" : " is-off"}" ${L.session.length ? 'target="_blank" rel="noopener" href="/api/lab/evidence"' : 'aria-disabled="true"'}>Evidence report</a>
+    </div></section>`;
+  const tools = (id, st) => {
+    const ev = evLink(id);
+    const main = st === "run" ? `<button type="button" class="ic-btn stop" data-lab="stop" title="Stop">■</button>`
+      : `<button type="button" class="ic-btn${busy ? " is-off" : ""}" data-lab-play="${esc(id)}" ${off(busy)} title="${st === "never" ? "Play" : "Replay"}${isWarmupCheck(id) ? " (warms up again)" : ""}">${st === "never" ? "▶" : "↻"}</button>`;
+    return `${main}${ev ? `<a class="ic-btn ev" target="_blank" rel="noopener" href="${ev}" title="Evidence">Evidence</a>` : ""}`;
+  };
+  const panel = (id, st) => {
+    const mates = labMates(id), ev = evLink(id);
+    return `<div class="check-panel">
+      ${st === "run" ? `<button type="button" class="btn" data-lab="stop">■ Stop</button>`
+        : `<button type="button" class="btn pri" data-lab-play="${esc(id)}" ${off(busy)}>${st === "never" ? "▶ Play" : "↻ Replay"}</button>`}
+      ${ev ? `<a class="btn" target="_blank" rel="noopener" href="${ev}">Evidence</a>` : `<span class="btn is-off" aria-disabled="true">Evidence</span>`}
+      <span class="dim" style="font-size:12px;flex:1 1 200px">${busy && st !== "run" ? "Something is running: wait for it, or press Stop." : isWarmupCheck(id) ? "Part of the warm-up: playing it warms up again." : mates.length ? `Runs together with ${plural(mates.length, "other check")} (they share one script).` : L.state === "ready" ? "Plays on the warm system." : "Warms up first, then plays."}</span></div>`;
+  };
+  const note = (id) => (states[id] === "queued" ? "" : L.results[id]?.status === "not-run" ? "did not run" : "");
+  return viewHome(runInfo(), {order, states, top, tools, panel, note, planHead: ""});
+}
+
+const VIEWS = {now: viewLab, run: viewNow, start: viewStart, follow: viewFollow, report: viewReport};
 function render(live = false) {
   if (!S.meta) return;
   if (live && document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
@@ -1014,15 +1184,17 @@ function render(live = false) {
   }
 }
 document.addEventListener("click", (ev) => {
-  const t = ev.target.closest("[data-mode],[data-replay-failed],#step-next,#step-auto,#clean-now,[data-replay],[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
+  const t = ev.target.closest("[data-lab],[data-lab-play],[data-mode],[data-replay-failed],#step-next,#step-auto,#clean-now,[data-replay],[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
   if (!t) return;
-  if (t.dataset.mode) { S.start.step = t.dataset.mode === "step"; render(true); }
+  if (t.dataset.lab) labClick(t.dataset.lab);
+  else if (t.dataset.labPlay) { if (t.disabled) return; S.sel = t.dataset.labPlay; S.selPinned = false; labPost("play", {scenarios: [t.dataset.labPlay]}); }
+  else if (t.dataset.mode) { S.start.step = t.dataset.mode === "step"; render(true); }
   else if (t.dataset.replayFailed != null) startReplayMany(JSON.parse(t.dataset.replayFailed));
   else if (t.id === "step-next" || t.id === "step-auto") stepRun(t.id === "step-next" ? "next" : "auto");
   else if (t.id === "clean-now") startClean();
   else if (t.dataset.replay) startReplay(t.dataset.replay);
   else if (t.dataset.node) { S.node = S.node === t.dataset.node && S.screen === "now" ? null : t.dataset.node; render(true); }
-  else if (t.dataset.sel) { S.sel = t.dataset.sel; S.selPinned = S.live && S.sel !== runInfo().current?.id; S.step = null; S.node = null; render(true); }
+  else if (t.dataset.sel) { S.sel = t.dataset.sel; S.selPinned = S.screen === "now" ? !!(S.lab?.active && !S.lab.running.includes(S.sel)) : S.live && S.sel !== runInfo().current?.id; S.step = null; S.node = null; render(true); }
   else if (t.dataset.dtab) { S.node = t.dataset.dtab === "node" ? (S.node || [...(S.testNodes || [])].find((n) => node(n)?.role !== "oracle") || (S.meta.topology.nodes || [])[0]?.id) : null; render(true); }
   else if (t.dataset.con) { if (t.dataset.con === "pause") { S.paused = !S.paused; S.pausedEvents = S.paused ? [...S.events] : null; } else S.con = t.dataset.con; render(true); }
   else if (t.dataset.words) { S.simple = t.dataset.words === "simple"; render(true); }
@@ -1044,7 +1216,8 @@ document.addEventListener("change", (ev) => {
   const t = ev.target;
   if (t.id === "practice") { S.start.practice = t.checked; render(true); }
   else if (t.id === "txnpick") { S.follow.txn = t.value; S.node = null; render(true); }
-  else if (t.id === "runpick") { location.hash = `#/${S.screen}?run=${encodeURIComponent(t.value)}`; }
+  else if (t.id === "runpick") { location.hash = `#/${S.screen === "now" || S.screen === "start" ? "run" : S.screen}?run=${encodeURIComponent(t.value)}`; }
+  else if (t.id === "labkind") { S.labKind = t.value; S.sel = null; S.selPinned = false; render(true); }
   else if (t.dataset.param) {
     const k = t.dataset.param, base = S.start.resolved?.values?.[k];
     if (String(base) === t.value) delete S.start.sets[k]; else S.start.sets[k] = t.value;
@@ -1063,7 +1236,7 @@ function route() {
 async function onRoute() {
   const r = route(), changed = r.screen !== S.screen;
   S.screen = r.screen; if (r.txn) S.follow.txn = r.txn;
-  if (r.run && r.run !== S.run) await openRun(r.run); else render();
+  if (r.run && r.run !== S.run && S.screen !== "now") await openRun(r.run); else render();
   if (changed) { window.scrollTo(0, 0); $("#view").focus({preventScroll: true}); }
 }
 async function init() {
@@ -1074,8 +1247,8 @@ async function init() {
   await loadRuns();
   window.addEventListener("hashchange", onRoute);
   const r = route(); S.screen = r.screen; if (r.txn) S.follow.txn = r.txn;
-  const first = r.run || S.meta.active || S.runs[0]?.id;
-  if (first) { await openRun(first); $("#runpick").value = first; } else render();
-  setInterval(async () => { if (!S.live) { const n = S.runs.length; await loadRuns().catch(() => {}); if (S.runs.length !== n && S.runs[0]?.state === "running" && S.runs[0].id !== S.run) location.hash = `#/now?run=${encodeURIComponent(S.runs[0].id)}`; } }, 6000);
+  await pollLab();
+  if (r.run && S.screen !== "now") { await openRun(r.run); $("#runpick").value = r.run; } else render();   // the lab starts with nothing open
+  setInterval(() => { if (!S.live) loadRuns().catch(() => {}); }, 6000);
 }
 init();

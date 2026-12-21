@@ -28,7 +28,7 @@ function element() {
 }
 
 // Load the console for one run and screen; returns {T, text()} where T holds the app's state and functions.
-async function open(run, screen = "now") {
+async function open(run, screen = "run") {   // "run": one run's page (the lab, "now", has its own test)
   const els = {};
   const document = {
     title: "", activeElement: null,
@@ -47,10 +47,10 @@ async function open(run, screen = "now") {
   vm.createContext(ctx);
   const src = APP.replace(/\ninit\(\);\s*$/, "\nglobalThis.__init = init();");
   assert.notEqual(src, APP, "app.js ends with init();");
-  vm.runInContext(src + "\n;globalThis.__T = {S, runInfo, derive, say, render, openRun, VIEWS};", ctx);
+  vm.runInContext(src + "\n;globalThis.__T = {S, runInfo, derive, say, render, openRun, VIEWS, pollLab};", ctx);
   const T = ctx.__T;
   await ctx.__init;          // init opens the run named in the hash and waits for its trace and logs
-  assert.ok(T.S.doc && T.S.doc.id === run, `run ${run} did not load`);
+  if (run) assert.ok(T.S.doc && T.S.doc.id === run, `run ${run} did not load`);
   clearTimeout(T.openRun.t);  // a starting run looks again every second: not in a test
   T.S.screen = screen;
   T.render();
@@ -148,3 +148,27 @@ test("a run started a moment ago (no plan written yet) shows as starting, not as
   assert.doesNotMatch(text(), /could not be drawn/);
   for (const screen of ["report", "follow", "start"]) { T.S.screen = screen; T.render(); assert.doesNotMatch(text(), /could not be drawn/, screen); }
 });
+
+test("the lab on launch: nothing running, Prep offered, every check not played, Play enabled for each", async () => {
+  const { T, text, html } = await open("", "now");
+  clearTimeout(T.pollLab.t);
+  assert.equal(T.S.lab.state, "cold");
+  assert.equal(T.S.lab.active, null);
+  assert.equal(T.S.run, null);                       // nothing is opened or started on launch
+  const t = text();
+  assert.doesNotMatch(t, /could not be drawn/);
+  assert.match(t, /Not ready/);
+  assert.match(t, /not played/);
+  assert.match(t, /Run all/);
+  const plays = (html().match(/data-lab-play=/g) || []).length;
+  assert.ok(plays > 5, `a Play button for each check, got ${plays}`);
+  assert.doesNotMatch(html(), /data-lab-play="[^"]+" disabled/);   // nothing runs, so nothing is greyed out
+  // something running: every other Play is greyed out, Stop is offered
+  Object.assign(T.S.lab, {busy: true, state: "warming", active: null});
+  T.render();
+  const all = (html().match(/data-lab-play="[^"]+"/g) || []).length, off = (html().match(/data-lab-play="[^"]+" disabled/g) || []).length;
+  assert.ok(all > 5 && off === all, `every Play greyed out while busy: ${off} of ${all}`);
+  assert.match(html(), /data-lab="stop"(?! disabled)/);
+  assert.match(text(), /Warming up/);
+});
+

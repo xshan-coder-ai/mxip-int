@@ -353,7 +353,9 @@ def friendly_name(args, selected, resolved, run_id, target):
     except Exception:
         pass
     title = lambda s: (plain.get(s["id"]) or {}).get("title") or s.get("title") or s["id"]
-    if args.scenario and len(impl) == 1:
+    if getattr(args, "prep", False):
+        what = "Warm-up"
+    elif args.scenario and len(impl) == 1:
         what = f"Replay: {title(impl[0])}"
     elif args.scenario:
         what = f"Replay of {len(impl)} checks"
@@ -415,7 +417,7 @@ def run(args, target, executor=default_exec, now=None):
         "profile": args.profile,
         "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env, "stack": args.stack},
         "change": change_summary(change),
-        "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs, "step": bool(args.step),
+        "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs, "step": bool(args.step), "warm": bool(args.warm), "prep": bool(args.prep),
         "config_hash": chash, "config_files": cfiles,
         "selected": [s["id"] for s in selected],
         "plan": [{"stack": st, "env": stacks[st]["env"], "groups": [{"group": g, "command": groups[g]["command"]} for g in gs]}
@@ -567,14 +569,14 @@ def run(args, target, executor=default_exec, now=None):
                                                             "vars": sorted(st.get("vars") or {})})
             stack_reason = STOPPED if skipped else "stack setup failed"
             pre = st.get("preflight")
-            if pre and not skipped:   # e.g. no stack left up by an earlier run: refuse early with the reason instead of failing later
+            if pre and not skipped and not args.warm:   # e.g. no stack left up by an earlier run: refuse early with the reason instead of failing later
                 rc, out, secs = executor(pre, root, env, 120, out_dir / "logs" / f"{it}-{stack}-preflight.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(preflight)", "rc": rc, "seconds": secs, "rerun": False})
                 if rc != 0:
                     stack_ok = False
                     stack_reason = "preflight: " + " ".join((out or "").split())[:300]
                     col.emit(ctx, "meta", "preflight_failed", detail={"reason": stack_reason[:200]})
-            if stack_ok and setup and not any(groups[g]["command"] == setup for g in gs):
+            if stack_ok and setup and not args.warm and not any(groups[g]["command"] == setup for g in gs):
                 rc, out, secs = executor(setup, root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-setup.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(setup)", "rc": rc, "seconds": secs, "rerun": False})
                 stack_ok = rc == 0
@@ -621,6 +623,11 @@ def run(args, target, executor=default_exec, now=None):
                     for s in members:
                         results.setdefault(s["id"], {}).update(status="not-run", reason=stack_reason, group=g,
                                                                case=s["driver"]["case"])
+                    continue
+                if args.warm and setup and d["command"] == setup:   # the warm-up ran it; rerunning it needs a fresh Prep
+                    for s in members:
+                        results[s["id"]] = {"status": "not-run", "reason": "part of the warm-up (Prep): play it by preparing again",
+                                            "group": g, "case": s["driver"]["case"], "selected": s["id"] in manifest["selected"]}
                     continue
                 wait_for_next(ctx, g, members)
                 if STOP.is_set():         # stopped while waiting for "Run next": this batch and the rest do not run
@@ -693,7 +700,7 @@ def run(args, target, executor=default_exec, now=None):
                 # diagnostics of a failed stack (container states and logs) before teardown removes them
                 rc, out, secs = executor(st["on_failure"], root, env, 180, out_dir / "logs" / f"{it}-{stack}-diagnostics.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(diagnostics)", "rc": rc, "seconds": secs, "rerun": False})
-            if st.get("teardown") and not args.keep_stack and not preflight_refused and not skipped:   # never tear down a stack we did not start
+            if st.get("teardown") and not args.keep_stack and not args.warm and not preflight_refused and not skipped:   # never tear down a stack we did not start
                 rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})
             if kube_dir:
@@ -896,6 +903,8 @@ def parse(argv):
     ap.add_argument("--timeout", type=int, default=5400, help="seconds per group")
     ap.add_argument("--no-prereqs", action="store_true", help="run only the selected groups (stack already prepared)")
     ap.add_argument("--keep-stack", action="store_true", help="skip stack teardown")
+    ap.add_argument("--warm", action="store_true", help="the stack is already up (the console's Prep): no preflight, no setup, no teardown")
+    ap.add_argument("--prep", action="store_true", help="mark this run as the console's warm-up (Prep): the stack setup and its checks")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--step", action="store_true", help="pause before each batch of checks until <run dir>/next appears; <run dir>/auto plays the rest")
     ap.add_argument("--reports", help="report directory (default: <harness>/reports)")
@@ -950,6 +959,8 @@ def watch(args, target):
     except KeyboardInterrupt:
         pass
     finally:
+        print("closing the console: cleaning up anything the lab started…", flush=True)
+        con.lab_shutdown()
         srv.shutdown()
     return rc
 

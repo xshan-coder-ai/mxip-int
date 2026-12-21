@@ -122,3 +122,10 @@
 - **Why:** soaks run for an hour and produce ~170k events; costs that grow with the run must not be paid per tick.
 - **Costs:** `append_only` trusts the target's statement that a log only grows (a shrink is read as a reset).
 
+### H-013 The console is a lab with a warm stack — Final (2026-12-21)
+- **Choice:** Prep warms one stack; plays run single groups on it (`--warm --no-prereqs --keep-stack`); one job at a
+  time; clean-up after Run all, on Clean up, after 20 idle minutes and on exit. Supersedes "clean up after every run"
+  for lab runs (runs started outside the lab keep it).
+- **Why:** the person plays checks one by one; starting the stack (minutes) for every check would make that unusable.
+- **Costs:** a group played alone does not go through the earlier groups first (see STATUS).
+
