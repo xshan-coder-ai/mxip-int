@@ -412,3 +412,10 @@ hint now names this cause in plain words and offers Clean up and Start again.
 - New console test: a just-started run (fixture with no manifest) shows as starting on every screen (7 console tests).
 - Still MXIP-side: the user's runs at 09:42 UTC again stopped on RabbitMQ's `.erlang.cookie: eacces`.
 
+
+## MXIP change, approved by the user: RabbitMQ gets a fixed lab cookie (2026-12-21)
+- `deploy/compose/docker-compose.yml`: the rabbitmq service sets `RABBITMQ_ERLANG_COOKIE` (a lab value). The broker and
+  the health check's `rabbitmq-diagnostics` (docker exec inherits the service environment) both use it, so neither
+  creates `/var/lib/rabbitmq/.erlang.cookie` and the start-up race behind "`.erlang.cookie: eacces`" / "rabbitmq
+  exited (1)" cannot happen. The only MXIP change of the harness work so far, made at the user's request.
+- To verify: MXIP's CI e2e job on main starts this compose file; then the next harness nightly e2e-main.
