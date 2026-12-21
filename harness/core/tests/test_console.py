@@ -238,6 +238,24 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(self.req("POST", f"/api/runs/{r['run']}/stop", {})[0], 404)       # finished: nothing to stop
 
 
+    def test_cleanup_runs_the_stack_teardown(self):
+        m, v, out = self.go("--scenario", "RN-A")
+        rid = m["run_id"]
+        self.assertEqual(self.req("POST", "/api/runs/nope-1/cleanup", {})[0], 404)
+        self.assertEqual(self.req("GET", f"/api/runs/{rid}/cleanup")[1]["state"], "none")
+        st, r = self.req("POST", f"/api/runs/{rid}/cleanup", {})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(r["stacks"], ["main"])
+        for _ in range(100):
+            state = self.req("GET", f"/api/runs/{rid}/cleanup")[1]["state"]
+            if state != "running":
+                break
+            time.sleep(0.1)
+        self.assertEqual(state, "done")
+        self.assertEqual((out / "logs" / "cleanup-main.log").read_text().strip(), "down")
+        self.assertIn("cleanup-main.log", self.req("GET", f"/api/runs/{rid}")[1]["logs"])
+
+
 class LiveFileTest(unittest.TestCase):
     def test_live_file_follows_and_is_removed(self):
         base = pathlib.Path(__import__("tempfile").mkdtemp())

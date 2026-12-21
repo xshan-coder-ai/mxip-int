@@ -55,7 +55,8 @@ class StackVarsMatchSutCi(unittest.TestCase):
 class MxipStopHintsTest(unittest.TestCase):
     """The console's stop hints match the failure texts seen on real runs (STATUS.md, 2026-12-20), first match wins."""
     SEEN = {
-        "a compose stack from an earlier run is still up (17 containers).": "referee",
+        "a compose stack from an earlier run is still up (17 containers).": None,
+        "stopped by the person running the test": None,
         "stack e2e-main did not start: container mxip-rabbitmq-1 exited (1)": "rabbitmq",
         "dependency rabbitmq failed to start: container mxip-rabbitmq-1 is unhealthy": "rabbitmq",
         "Bind for 0.0.0.0:5672 failed: port is already allocated": None,

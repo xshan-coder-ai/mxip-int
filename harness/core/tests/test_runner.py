@@ -79,6 +79,30 @@ class RunnerTest(unittest.TestCase):
         commands = [g["group"] for g in v["groups"]]
         self.assertEqual(commands, ["(setup)", "g1", "g2", "(teardown)"])
 
+    def test_stop_signal_tears_the_stack_down_and_runs_nothing_more(self):
+        self.make({"g1": self.G_OK, "g2": "echo '== W1'; exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("SN-W1", "g2", "W1", ("O9",), suite="sunny")])
+
+        def ex(command, cwd, env, timeout, log_path, on_line=None):
+            out = runner.default_exec(command, cwd, env, timeout, log_path, on_line)
+            if command == "bash s/g1.sh":
+                runner.on_stop_signal(15, None)      # as if the console pressed Stop while g1 ran
+            return out
+        try:
+            args = runner.parse(["--profile", "ci", "--reports", str(self.root.parent / "reports")])
+            m, v, out = runner.run(args, self.target, executor=ex)
+        finally:
+            runner.STOP.clear()
+        self.assertEqual([g["group"] for g in v["groups"]], ["(setup)", "g1", "(teardown)"])
+        for sid in ("RN-A", "RN-B", "SN-W1"):
+            self.assertEqual(self.status(v, sid), "not-run", sid)
+        self.assertEqual(v["results"]["RN-A"]["reason"], runner.STOPPED)
+        self.assertEqual(v["verdict"], "FAIL")
+        self.assertEqual(json.loads((out / "manifest.json").read_text())["stopped"], runner.STOPPED)
+        self.assertFalse(runner.ACTIVE.is_set())
+        with self.assertRaises(KeyboardInterrupt):    # outside a run a signal quits at once
+            runner.on_stop_signal(2, None)
+
     def test_headers_attribution(self):
         self.make({"g1": "echo '== Case A'; echo '== Case B'; echo 'CASE FAILED: B wrong'; exit 1\n", "g2": "exit 0\n"},
                   [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("RN-C", "g1", "C")],

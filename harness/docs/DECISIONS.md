@@ -86,3 +86,14 @@
 - **Costs:** a test's steps are a plan, not live progress, because a driver group reports only when it ends; the
   "what we saw" list and the map carry the live part. Scenarios without written steps show three generic phases.
 
+### H-009 A stop tears the stack down; leftovers are cleared only when the person asks — Final (2026-12-21)
+- **Problem:** a stopped run left its compose stack up, and the preflight (which never deletes) then refused every
+  later run, with no way out from the console.
+- **Choice:** the runner turns SIGTERM and SIGINT during a run into an orderly stop that still tears down every stack
+  it started. The preflight still never deletes. The console's Clean up runs the target's own teardown command for
+  the stacks of the refused run, only after the person confirms, never during a run.
+- **Why:** a person in front of the console should not need a terminal; deleting a stack the harness did not start
+  stays a human decision.
+- **Costs:** Clean up removes the stack's volumes (`down -v`), as the run's own teardown does; a second stop signal
+  still quits without teardown.
+

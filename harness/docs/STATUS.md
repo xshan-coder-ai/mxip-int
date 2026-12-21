@@ -274,3 +274,23 @@ check, limit or drain time was changed.
   or unhealthy → rabbitmq, port in use, disk full). The stopped screen was checked in the browser earlier on a run
   stopped by RabbitMQ.
 - Checks: 107 tests passed (core and target), lint PASS, seam PASS, `node --check` on both consoles.
+
+## Leftover stack on the user's machine (2026-12-21, console run of 16 checks)
+- Seen: the new console's stopped screen, "Leftovers from an earlier test are still running, so 0 of 16 checks ran".
+  The preflight did its job, but the hint said "Press Clean up" and the console had no such button, and "Try again"
+  only opened Start a test, so the person had no way forward without a terminal.
+- Likely cause of the leftover: the console's Stop sends SIGTERM to the run's process group, and the runner had no
+  handler, so it died before its stack teardown. Ctrl-C did the same.
+- Fixes:
+  - Runner: the first SIGTERM or SIGINT during a run sets a stop flag. The current command (signalled too) ends,
+    nothing more starts, the remaining scenarios are "not run" with the reason "stopped by the person running the
+    test", diagnostics are skipped, and every started stack is torn down as usual. A second signal quits at once. The
+    manifest records `stopped`.
+  - Console: Clean up (with a confirmation step) runs the run's stacks' own teardown commands from groups.yaml, one at
+    a time, never while a run is going, log in `logs/cleanup-<stack>.log`; then Start again repeats the run's choices
+    (profile, suites, scenarios, preset). A run stopped on purpose says "You stopped the test…". The leftover hint no
+    longer points at a part on the map, so the map is hidden for it.
+- Checks: 109 tests passed (new: stop signal tears down and runs nothing more; clean-up runs the teardown), lint PASS,
+  seam PASS, `node --check`. Browser check of the leftover screen: Clean up → confirm → cleaning → All clean, and the
+  failure path (Docker not reachable) shows the clean-up log.
+

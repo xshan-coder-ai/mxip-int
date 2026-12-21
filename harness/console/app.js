@@ -7,7 +7,7 @@
 
 const S = {
   meta: null, cat: null, presets: [], runs: [], run: null, doc: null, events: [], live: false, es: null, rev: 0,
-  screen: "now", node: null, simple: true, step: null, diag: "",
+  screen: "now", node: null, simple: true, step: null, diag: "", clean: {state: "none", ask: false, err: null},
   start: {kind: null, day: null, sets: {}, practice: true, resolved: null, err: null},
   follow: {txn: null, q: ""},
 };
@@ -158,7 +158,7 @@ function runLabel(r) {
 }
 async function openRun(id) {
   if (S.es) { S.es.close(); S.es = null; }
-  Object.assign(S, {run: id || null, events: [], doc: null, live: false, node: null, step: null, diag: ""});
+  Object.assign(S, {run: id || null, events: [], doc: null, live: false, node: null, step: null, diag: "", clean: {state: "none", ask: false, err: null}});
   S.follow.txn = null; S.rev++;
   if (!id) return render();
   try { S.doc = await api(`/api/runs/${encodeURIComponent(id)}`); } catch (e) { S.doc = null; toast(`That run was not found`); return render(); }
@@ -168,6 +168,8 @@ async function openRun(id) {
     S.events = (tr.events || []).sort((a, b) => ms(a) - ms(b));
     const diag = (S.doc.logs || []).find((f) => /diagnostics|preflight/.test(f));
     if (diag) S.diag = await fetch(`/api/runs/${encodeURIComponent(id)}/log/${encodeURIComponent(diag)}`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+    const c = await api(`/api/runs/${encodeURIComponent(id)}/cleanup`).catch(() => null);
+    if (c && c.state !== "none") { S.clean.state = c.state; if (c.state === "running") pollClean(id); }
   }
   S.rev++; render();
 }
@@ -302,6 +304,10 @@ function viewNow() {
     pill = '<span class="pill dim">Practice run · nothing was sent</span>';
     h1 = i.empty ? "Nothing needed to run." : `A practice run of ${plural(i.selected.length, "check")}.`;
     lead = esc(i.empty || "A practice run only shows the plan: which checks would run and in what order. Start a real test to run them.");
+  } else if (i.m.stopped) {
+    pill = '<span class="pill dim">Stopped by you</span>';
+    h1 = `You stopped the test after ${fmt(i.passed + i.failed)} of ${fmt(i.total)} checks.`;
+    lead = `${i.failed ? `${plural(i.failed, "check")} did not work before it stopped. ` : ""}After stopping, the test system is switched off again, so the next test can start cleanly.`;
   } else {
     const good = i.verdict === "PASS";
     pill = good ? '<span class="pill ok">Finished · all good</span>' : i.verdict === "VOID" ? '<span class="pill warn">Finished · not valid</span>' : '<span class="pill bad">Finished · something needs a look</span>';
@@ -426,18 +432,59 @@ function viewStopped(i) {
     <div class="grow stack" style="flex:1 1 560px;gap:14px"><span class="pill bad">Stopped before testing began</span>
       <h1 id="story">${esc(title)}, so 0 of ${fmt(i.total)} checks ran.</h1>
       <p class="lead">${esc(hint ? hint.plain : "Something the test needs did not start, so the test stopped safely. The payment code was never tested, so this does not mean it is broken.")}</p></div>
-    <div class="side"><a class="btn pri" href="#/start">Try again</a><a class="btn" href="#engineers">Show engineer details</a>
+    <div class="side">${hint?.action === "cleanup" && S.clean.state !== "done" ? `<button type="button" class="btn pri" id="clean" ${S.clean.state === "running" ? "disabled" : ""}>${S.clean.state === "running" ? "Cleaning up…" : "Clean up"}</button><button type="button" class="btn" id="again" ${S.clean.state === "running" ? "disabled" : ""}>Start again</button>` : `<button type="button" class="btn pri" id="again">Start again</button>`}<a class="btn" href="#engineers">Show engineer details</a>
       <p class="dim" style="font-size:13px;line-height:1.5">Is real money at risk? <b style="color:#0F172A">No.</b> Nothing was sent anywhere. This is a test lab with pretend money.</p></div>
   </section>
+  ${hint?.action === "cleanup" ? cleanPanel() : ""}
   <section class="grid3" aria-label="Explanation">
     ${hint?.why ? `<div class="card stack"><h3>Why this usually happens</h3><ul style="margin:0;padding-left:20px;line-height:1.6;color:#334155">${hint.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
     <div class="card stack"><h3>What to try</h3><ol style="margin:0;padding-left:20px;line-height:1.6;color:#334155">${(hint?.try || ["Start the test again", "Still stopped? Send the engineer details to the team"]).map((w) => `<li>${esc(w)}</li>`).join("")}</ol></div>
     <div class="card stack"><h3>What happened, exactly</h3><p class="muted" style="line-height:1.55">${esc(reason || "No reason was recorded.")}</p></div>
   </section>
-  ${journeyMap("stopped")}
+  ${hint?.node ? journeyMap("stopped") : ""}
   <section id="engineers" class="card stack" aria-labelledby="eng"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><h2 id="eng">Engineer details</h2><span class="dim">Only needed if trying again does not help</span></div>
     <pre class="code">${esc((S.diag || reason || "No diagnostics were saved for this run.").slice(0, 6000))}</pre>
     <div style="display:flex;flex-wrap:wrap;gap:8px">${(S.doc.logs || []).map((f) => `<a class="btn sm" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/log/${encodeURIComponent(f)}">${esc(f)}</a>`).join("")}</div></section>`;
+}
+
+function cleanPanel() {
+  const c = S.clean, log = (S.doc?.logs || []).filter((f) => f.startsWith("cleanup-"));
+  if (c.ask) return `<section class="card stack" role="alertdialog" aria-labelledby="cl-h" style="border-color:#C7D2FE;background:#F5F7FF"><h2 id="cl-h">Clean up the leftover test system?</h2>
+    <p class="lead" style="font-size:16px">This switches off every part of the test system that is still running from before and deletes its pretend data. Nothing outside the test lab is touched.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px"><button type="button" class="btn pri" id="clean-yes">Yes, clean up</button><button type="button" class="btn" id="clean-no">Cancel</button></div></section>`;
+  if (c.state === "running") return `<section class="card" style="display:flex;align-items:center;gap:14px"><span class="dot pulse" style="color:#4F46E5;width:12px;height:12px;border-radius:6px"></span><div><h3>Cleaning up…</h3><p class="muted">Switching the leftover test system off. This usually takes under a minute.</p></div></section>`;
+  if (c.state === "done") return `<section class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;border-color:#BBF7D0;background:#F0FDF4"><span style="width:32px;height:32px;border-radius:16px;background:#DCFCE7;display:flex;align-items:center;justify-content:center">${CHECK}</span><div style="flex:1 1 320px"><h3>All clean</h3><p class="muted">Nothing is left running. You can start the test again.</p></div><button type="button" class="btn pri" id="again">Start again</button></section>`;
+  if (c.state === "failed" || c.err) return `<section class="card stack" style="border-color:#F3C4C4;background:#FFFBFB"><h3>The clean-up did not finish</h3><p class="muted">${esc(c.err || "Something was still in the way.")} The log below says what happened; you can try Clean up again.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">${log.map((f) => `<a class="btn sm" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/log/${encodeURIComponent(f)}">${esc(f)}</a>`).join("")}</div></section>`;
+  return "";
+}
+function pollClean(id) {
+  clearTimeout(pollClean.t);
+  pollClean.t = setTimeout(async () => {
+    if (S.run !== id) return;
+    const c = await api(`/api/runs/${encodeURIComponent(id)}/cleanup`).catch(() => ({state: "failed"}));
+    S.clean.state = c.state;
+    if (c.state === "running") pollClean(id);
+    else { S.doc = await api(`/api/runs/${encodeURIComponent(id)}`).catch(() => S.doc); toast(c.state === "done" ? "All clean" : "The clean-up did not finish"); render(); }
+  }, 2000);
+}
+async function startClean() {
+  S.clean.ask = false; S.clean.err = null;
+  try { const c = await api(`/api/runs/${encodeURIComponent(S.run)}/cleanup`, {}); S.clean.state = c.state; pollClean(S.run); }
+  catch (e) { S.clean.err = e.message; S.clean.state = "failed"; }
+  render();
+}
+function againBody() {
+  const m = S.doc?.manifest || {}, f = m.filters || {};
+  const split = (v) => (v ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : undefined);
+  const body = {profile: m.profile || undefined, suites: split(f.suite), scenarios: split(f.scenario), preset: m.preset?.name || undefined};
+  return body.profile || body.suites || body.scenarios || body.preset ? body : null;
+}
+async function startAgain() {
+  const body = againBody();
+  if (!body) { location.hash = "#/start"; return; }
+  try { const r = await api("/api/runs", body); toast("The test is starting again…"); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
+  catch (e) { toast(`It could not start: ${e.message}`); }
 }
 
 /* ------------------------------------------------------------------ screen: start a test */
@@ -585,7 +632,7 @@ function render(live = false) {
   if (live) window.scrollTo(0, y);
 }
 document.addEventListener("click", (ev) => {
-  const t = ev.target.closest("[data-node],[data-words],[data-step],[data-kind],[data-day],#go,#stop");
+  const t = ev.target.closest("[data-node],[data-words],[data-step],[data-kind],[data-day],#go,#stop,#clean,#clean-yes,#clean-no,#again");
   if (!t) return;
   if (t.dataset.node) { S.node = t.dataset.node; render(true); }
   else if (t.dataset.words) { S.simple = t.dataset.words === "simple"; render(true); }
@@ -593,7 +640,11 @@ document.addEventListener("click", (ev) => {
   else if (t.dataset.kind) { S.start.kind = t.dataset.kind; render(true); }
   else if (t.dataset.day != null) { S.start.day = t.dataset.day; S.start.sets = {}; S.start.resolved = null; resolveDay(); render(true); }
   else if (t.id === "go") startRun();
-  else if (t.id === "stop") api(`/api/runs/${encodeURIComponent(S.run)}/stop`, {}).then(() => toast("Stopping the test…")).catch((e) => toast(e.message));
+  else if (t.id === "clean") { S.clean.ask = true; render(true); }
+  else if (t.id === "clean-yes") startClean();
+  else if (t.id === "clean-no") { S.clean.ask = false; render(true); }
+  else if (t.id === "again") startAgain();
+  else if (t.id === "stop") api(`/api/runs/${encodeURIComponent(S.run)}/stop`, {}).then(() => toast("Stopping the test. The system is switched off again before it ends.")).catch((e) => toast(e.message));
 });
 document.addEventListener("change", (ev) => {
   const t = ev.target;

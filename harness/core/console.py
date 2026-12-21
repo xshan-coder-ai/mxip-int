@@ -15,7 +15,8 @@ Generic core: every label, the topology and the metrics come from the target's `
   GET  /api/runs/<id>/file/<f>    a report file (whitelisted names only)
   GET  /api/runs/<id>/log/<f>     a driver or stack log (logs/*.log)
   POST /api/runs                  start run.sh with validated options (one run at a time)
-  POST /api/runs/<id>/stop        stop a run this console started
+  POST /api/runs/<id>/stop        stop a run this console started (the runner tears its stacks down)
+  POST /api/runs/<id>/cleanup     run the teardown of that run's stacks (a stack left up); GET it for progress
 POST needs the header X-Harness-Token (the token in /api/meta), and every request a loopback Host header.
 Usage: harness/core/console.py [--target NAME] [--port 8765] [--reports DIR]   (or harness/run.sh --watch)
 """
@@ -179,6 +180,7 @@ class Console:
         self.runner_cmd = runner_cmd or [sys.executable, str(HERE / "runner.py")]
         self.proc = None
         self.proc_run = None
+        self.cleaning = None      # {"run", "state": running|done|failed, "stacks"}: one clean-up at a time
         self.lock = threading.Lock()
 
     # ---------------------------------------------------------------- data
@@ -363,6 +365,8 @@ class Console:
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 return 409, {"error": f"run {self.proc_run} is still going; stop it first"}
+            if self.cleaning and self.cleaning["state"] == "running":
+                return 409, {"error": "a clean-up is still going; wait for it to finish"}
             run_id = time.strftime("%Y-%m-%dT%H%M%S", time.gmtime()) + "-console"
             out = self.reports / run_id
             out.mkdir(parents=True, exist_ok=True)
@@ -372,6 +376,46 @@ class Console:
             log.close()                       # the child keeps its own handle
             self.proc_run = run_id
         return 200, {"run": run_id, "args": args}
+
+    def cleanup(self, run_id):
+        """Tear down the stacks of a run's plan with the target's own teardown commands (groups.yaml `stacks`), for a
+        stack left up by an earlier run that the preflight refuses. The person asks for it from the console; nothing
+        else is removed. One at a time, never while a run is going; output in logs/cleanup-<stack>.log."""
+        d = self.run_dir(run_id)
+        if not d:
+            return 404, {"error": "run not found"}
+        stacks = self.catalogue()["groups"]["stacks"]
+        plan = [p.get("stack") for p in (read_json(d / "manifest.json", {}).get("plan") or [])]
+        todo = [(n, stacks[n]["teardown"]) for n in dict.fromkeys(plan) if n in stacks and stacks[n].get("teardown")]
+        if not todo:
+            return 400, {"error": "this run has no stack to clean up"}
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                return 409, {"error": f"run {self.proc_run} is still going; stop it first"}
+            if self.cleaning and self.cleaning["state"] == "running":
+                return 409, {"error": "a clean-up is already going"}
+            self.cleaning = {"run": run_id, "state": "running", "stacks": [n for n, _ in todo]}
+        env = dict(os.environ, HARNESS_TARGET_DIR=str(self.target.dir))
+        (d / "logs").mkdir(exist_ok=True)
+
+        def work():
+            ok = True
+            for name, cmd in todo:
+                with open(d / "logs" / f"cleanup-{name}.log", "w") as log:
+                    try:
+                        rc = subprocess.run(["bash", "-c", cmd], cwd=str(self.target.sut), env=env, stdout=log,
+                                            stderr=subprocess.STDOUT, timeout=900).returncode
+                    except (OSError, subprocess.TimeoutExpired) as e:
+                        log.write(f"\nclean-up did not finish: {e}\n")
+                        rc = 1
+                ok = ok and rc == 0
+            self.cleaning["state"] = "done" if ok else "failed"
+        threading.Thread(target=work, daemon=True).start()
+        return 200, dict(self.cleaning)
+
+    def cleanup_state(self, run_id):
+        c = self.cleaning
+        return 200, (dict(c) if c and c["run"] == run_id else {"run": run_id, "state": "none"})
 
     def stop_run(self, run_id):
         with self.lock:
@@ -433,6 +477,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send(200, c.resolve_doc((q.get("preset") or [""])[0], q.get("set", [])))
             if path == "/api/runs":
                 return self._send(200, c.runs())
+            m = re.match(r"^/api/runs/([^/]+)/cleanup$", path)
+            if m:
+                return self._send(*c.cleanup_state(urllib.parse.unquote(m.group(1))))
             m = re.match(r"^/api/runs/([^/]+)(?:/(trace|events|file|log)(?:/([^/]+))?)?$", path)
             if m:
                 d = c.run_dir(urllib.parse.unquote(m.group(1)))
@@ -522,6 +569,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         m = re.match(r"^/api/runs/([^/]+)/stop$", path)
         if m:
             return self._send(*self.console.stop_run(urllib.parse.unquote(m.group(1))))
+        m = re.match(r"^/api/runs/([^/]+)/cleanup$", path)
+        if m:
+            return self._send(*self.console.cleanup(urllib.parse.unquote(m.group(1))))
         return self._send(404, {"error": "not found"})
 
 

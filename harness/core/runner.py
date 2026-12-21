@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -216,6 +217,25 @@ def parse_oracle(output):
             for m in (BREAK_RE.match(x) for x in output.splitlines()) if m]
 
 
+# ------------------------------------------------------------------ stopping
+# A stop (the console's Stop sends SIGTERM to the run's process group; Ctrl-C sends SIGINT) must not leave a stack up:
+# the next run's preflight would refuse it. The first signal during a run sets STOP: the current command has been
+# signalled too and ends, nothing more starts, the remaining scenarios are not run, and every started stack is torn
+# down as usual. A second signal, or one outside a run, quits at once.
+STOP = threading.Event()
+ACTIVE = threading.Event()
+STOPPED = "stopped by the person running the test"
+
+
+def on_stop_signal(signum, frame):
+    if ACTIVE.is_set() and not STOP.is_set():
+        STOP.set()
+        print("stopping: the current step ends, then the stack is torn down (signal again to quit at once)",
+              file=sys.stderr, flush=True)
+        return
+    raise KeyboardInterrupt
+
+
 # ------------------------------------------------------------------ execution
 def default_exec(command, cwd, env, timeout, log_path, on_line=None):
     """Run one shell command, stream its output (on_line(ms, line) per line, for case timing), tee it to log_path,
@@ -383,6 +403,7 @@ def run(args, target, executor=default_exec, now=None):
             by_group.setdefault(s["driver"]["group"], []).append(s)
     base_env = env
     preset_keys = set((resolved or {}).get("env") or {})
+    ACTIVE.set()
     for it in range(1, args.repeat + 1):
         for stack, gs in steps:
             st = stacks[stack]
@@ -392,12 +413,15 @@ def run(args, target, executor=default_exec, now=None):
             setup = st.get("setup")
             pending = []          # scenarios waiting for the next oracle on this stack
             stack_ok = True
+            skipped = STOP.is_set()   # stopped before this stack began: start nothing, tear down nothing
+            if skipped:
+                stack_ok = False
             ctx = {"run": run_id, "iteration": it, "stack": stack, "env": st.get("env")}
             col.emit(ctx, "meta", "stack_started", detail={"env": st.get("env"), "groups": gs,
                                                             "vars": sorted(st.get("vars") or {})})
-            stack_reason = "stack setup failed"
+            stack_reason = STOPPED if skipped else "stack setup failed"
             pre = st.get("preflight")
-            if pre:   # e.g. no stack left up by an earlier run: refuse early with the reason instead of failing later
+            if pre and not skipped:   # e.g. no stack left up by an earlier run: refuse early with the reason instead of failing later
                 rc, out, secs = executor(pre, root, env, 120, out_dir / "logs" / f"{it}-{stack}-preflight.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(preflight)", "rc": rc, "seconds": secs, "rerun": False})
                 if rc != 0:
@@ -408,8 +432,12 @@ def run(args, target, executor=default_exec, now=None):
                 rc, out, secs = executor(setup, root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-setup.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(setup)", "rc": rc, "seconds": secs, "rerun": False})
                 stack_ok = rc == 0
+                if STOP.is_set():
+                    stack_ok, stack_reason = False, STOPPED
             col.start_polling(ctx)
             for g in gs:
+                if STOP.is_set() and stack_ok:
+                    stack_ok, stack_reason = False, STOPPED
                 d = groups[g]
                 cwd = root / d["workdir"] if d.get("workdir") else root
                 members = by_group.get(g, [])
@@ -448,6 +476,14 @@ def run(args, target, executor=default_exec, now=None):
                 col.emit(ctx, "meta", "group_started", group=g)
                 rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log",
                                          on_line=on_line)
+                if STOP.is_set():         # the stop signal ended this group too: its cases did not run to the end
+                    group_runs.append({"iteration": it, "stack": stack, "group": g, "rc": rc, "seconds": secs, "rerun": False})
+                    col.emit(ctx, "meta", "group_finished", group=g, detail={"rc": rc, "seconds": secs, "stopped": True})
+                    stack_ok, stack_reason = False, STOPPED
+                    for s in members:
+                        results[s["id"]] = {"status": "not-run", "reason": STOPPED, "group": g, "case": s["driver"]["case"],
+                                            "selected": s["id"] in manifest["selected"]}
+                    continue
                 res, why = attribute(d, rc, out, cases)
                 rerun = False
                 if rc != 0 and members and not any(s["no_rerun"] for s in members):
@@ -480,20 +516,21 @@ def run(args, target, executor=default_exec, now=None):
                         col.emit(ctx, "step", f"case_{status}", group=g, case=s["driver"]["case"], scenario=s["id"],
                                  detail={"reason": why[:200]} if status != "passed" else None)
                     pending.append(s)
-            if not stack_reason.startswith("preflight:"):   # a refused stack is not ours: read nothing from it
+            if not stack_reason.startswith("preflight:") and not skipped:   # a refused stack is not ours: read nothing from it
                 col.checkpoint(ctx)   # always otherwise: a failed stack's journal and mock records are the evidence most needed
             col.stop_polling()
             col.emit(ctx, "meta", "stack_finished", detail={"ok": stack_ok})
             preflight_refused = stack_reason.startswith("preflight:")
             any_failed = any(x["rc"] != 0 for x in group_runs if x["iteration"] == it and x["stack"] == stack
                              and x["group"] not in ("(preflight)", "(teardown)", "(diagnostics)"))
-            if (not stack_ok or any_failed) and st.get("on_failure") and not preflight_refused:
+            if (not stack_ok or any_failed) and st.get("on_failure") and not preflight_refused and not STOP.is_set():
                 # diagnostics of a failed stack (container states and logs) before teardown removes them
                 rc, out, secs = executor(st["on_failure"], root, env, 180, out_dir / "logs" / f"{it}-{stack}-diagnostics.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(diagnostics)", "rc": rc, "seconds": secs, "rerun": False})
-            if st.get("teardown") and not args.keep_stack and not preflight_refused:   # never tear down a stack we did not start
+            if st.get("teardown") and not args.keep_stack and not preflight_refused and not skipped:   # never tear down a stack we did not start
                 rc, out, secs = executor(st["teardown"], root, env, args.timeout, out_dir / "logs" / f"{it}-{stack}-teardown.log")
                 group_runs.append({"iteration": it, "stack": stack, "group": "(teardown)", "rc": rc, "seconds": secs, "rerun": False})
+    ACTIVE.clear()
     for s in selected:
         if not s["implemented"]:
             results[s["id"]] = {"status": "planned", "reason": s.get("gap", ""), "group": None, "case": None, "selected": True}
@@ -534,6 +571,8 @@ def run(args, target, executor=default_exec, now=None):
 def write_reports(out_dir, manifest, v, catalogue, selected, target, args):
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest["verdict"] = v["verdict"]
+    if STOP.is_set():
+        manifest["stopped"] = STOPPED
     manifest["state"] = "finished"
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     checks = {}
@@ -738,6 +777,9 @@ def watch(args, target):
 def main(argv=None):
     args = parse(argv if argv is not None else sys.argv[1:])
     target = lint.find_target(args.target, args.sut)
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, on_stop_signal)
+        signal.signal(signal.SIGINT, on_stop_signal)
     errs = lint.lint(target)[0]
     if errs:
         print("catalogue lint failed; fix it first (harness/core/lint.py):", *errs[:10], sep="\n  ")

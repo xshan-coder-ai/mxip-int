@@ -281,17 +281,23 @@ console:
     - {kind: fault, text: "The trouble maker changed the road to the bank"}
   # why a stack usually stops: the first hint whose pattern is found in the reason or the diagnostics log
   stop_hints:
+    - match: "stopped by the person running the test"
+      title: You stopped the test
+      plain: "The test was stopped on purpose. The system was switched off again afterwards, so the next test can start cleanly."
+      try: ["Press Start again when you are ready"]
     - match: "still up|earlier run"
       title: Leftovers from an earlier test are still running
       plain: "A test from before did not finish cleaning up. Starting on top of it would give wrong results, so we stopped."
-      node: referee
-      try: ["Press Clean up, or run the command shown below", "Then start the test again"]
+      action: cleanup
+      why: ["An earlier test was stopped, or the computer was turned off, before it could switch the system off", "Someone started the system by hand"]
+      try: ["Press Clean up. It switches off the leftover test system and deletes its pretend data", "Then press Start again"]
     - match: "rabbitmq.*exited|rabbit.*failed to start|dependency rabbitmq"
       title: The waiting line couldn't start
       plain: "The waiting line shut down a few seconds after it was switched on. Every other part depends on it, so the test stopped safely. The payment code was never tested, so this does not mean it is broken."
       node: rabbitmq
       why: ["The computer ran low on memory or disk space", "Another program is already using the waiting line's door (port 5672)", "Leftovers from an earlier test confuse it"]
-      try: ["Close other heavy programs and start again", "Still stopped? Clear the leftovers, then start again", "Still stopped? Send the engineer details to the team"]
+      action: cleanup
+      try: ["Close other heavy programs, press Clean up, then Start again", "Still stopped? Send the engineer details to the team"]
     - match: "port is already allocated|address already in use"
       title: Another program is using a door the system needs
       plain: "One of the system's network doors (ports) is taken by another program, so a part could not start."
