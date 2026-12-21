@@ -231,29 +231,30 @@ console:
     chaos: {name: Disasters, plain: "parts switched off, a whole building lost"}
   topology:
     nodes:
-      - {id: referee,       label: Payment oracle,     role: oracle, x: 0, y: 0, plain: The referee,         does: Checks no safety rule was broken,  what: "After each round of tests the referee reads the notebook and the bank's records and checks the safety rules: nobody is paid twice, no money disappears, every payment ends up finished."}
+      - {id: referee,       label: Payment oracle,     role: oracle, x: 0.67, y: 0, plain: The referee,         does: Checks no safety rule was broken,  what: "After each round of tests the referee reads the notebook and the bank's records and checks the safety rules: nobody is paid twice, no money disappears, every payment ends up finished."}
       - {id: partner,       label: Orbit Pay · k6,     role: client, x: 0, y: 1, plain: The shop,            does: Asks to pay someone,               what: "A pretend shop that sends payment requests, like a real company would. In heavy tests it sends hundreds of payments a minute."}
       - {id: apim,          label: APIM gateway,       role: system, x: 1, y: 1, plain: The front door,      does: Checks who is knocking,            what: "Every request comes in here first. The front door checks the shop's key and refuses anyone who is not allowed in, or who knocks too often."}
       - {id: mi,            label: Micro Integrator,   role: system, x: 2, y: 1, plain: The organiser,       does: Sends each job to the right place, what: "Reads each request and decides what happens next: write it in the notebook, ask the bank, ask the permit office, or send the shop a receipt."}
-      - {id: mxtl,          label: MXTL ledger,        role: store,  x: 3, y: 0, plain: The notebook,        does: Remembers every payment,           what: "Writes down every payment and every change to it, in order. Because it never forgets, the same payment can never be made twice."}
-      - {id: mxtl-dc2,      label: MXTL DC2,           role: store,  x: 4, y: 0, plain: The backup notebook, does: A copy in a second building,       what: "A copy of the notebook kept somewhere else. If the first building has a disaster, we switch to this copy and keep going."}
-      - {id: toxiproxy,     label: Fault proxy,        role: fault,  x: 3, y: 1, plain: The trouble maker,   does: Breaks things on purpose,          what: "Sits on the road to the bank and makes trouble on purpose: slows answers, cuts the line, loses messages. That is how we prove the system copes with a bad day."}
-      - {id: ngb-mock,      label: NGB mock,           role: mock,   x: 4, y: 1, plain: The bank,            does: Moves the money and says yes or no, what: "A pretend bank that behaves like the real one. It moves the money and answers yes, no, or sometimes nothing at all, so we can test every answer."}
+      - {id: mxtl,          label: MXTL ledger,        role: store,  x: 2, y: 0, plain: The notebook,        does: Remembers every payment,           what: "Writes down every payment and every change to it, in order. Because it never forgets, the same payment can never be made twice."}
+      - {id: mxtl-dc2,      label: MXTL DC2,           role: store,  x: 3.47, y: 0, plain: The backup notebook, does: A copy in a second building,       what: "A copy of the notebook kept somewhere else. If the first building has a disaster, we switch to this copy and keep going."}
+      - {id: toxiproxy,     label: Fault proxy,        role: fault,  x: 2.92, y: 1, badge: true, plain: The trouble maker,   does: Breaks things on purpose,          what: "Sits on the road to the bank and makes trouble on purpose: slows answers, cuts the line, loses messages. That is how we prove the system copes with a bad day."}
+      - {id: ngb-mock,      label: NGB mock,           role: mock,   x: 3.7, y: 1, plain: The bank,            does: Moves the money and says yes or no, what: "A pretend bank that behaves like the real one. It moves the money and answers yes, no, or sometimes nothing at all, so we can test every answer."}
       - {id: rabbitmq,      label: RabbitMQ,           role: store,  x: 2, y: 2, plain: The waiting line,    does: Holds jobs until someone is free,  what: "When many payments arrive at once they wait here in order, like a queue at a counter, so nothing is dropped and nobody pushes in."}
-      - {id: cpr-mock,      label: CPR mock,           role: mock,   x: 3, y: 2, plain: The permit office,   does: Issues permits for fees,           what: "A pretend government office. When someone pays a permit fee, the organiser asks this office to issue the permit, and refunds the money if it cannot."}
-      - {id: orbitpay-mock, label: Webhook receiver,   role: client, x: 1, y: 2, plain: The receipt,         does: Tells the shop how it ended,       what: "When a payment is finished, the shop gets a signed message saying how it ended, so it can tell its customer."}
+      - {id: cpr-mock,      label: CPR mock,           role: mock,   x: 3.47, y: 2, plain: The permit office,   does: Issues permits for fees,           what: "A pretend government office. When someone pays a permit fee, the organiser asks this office to issue the permit, and refunds the money if it cannot."}
+      - {id: orbitpay-mock, label: Webhook receiver,   role: client, x: 0.67, y: 2, plain: The receipt,         does: Tells the shop how it ended,       what: "When a payment is finished, the shop gets a signed message saying how it ended, so it can tell its customer."}
+    # hub layout: x is a column (0..~3.7, fractions allowed), y a row (0 records, 1 the road a payment takes, 2 hand-offs)
     edges:
-      - {from: partner, to: apim}
-      - {from: apim, to: mi}
-      - {from: mi, to: mxtl}
-      - {from: mxtl, to: mxtl-dc2, label: keeps a copy}
-      - {from: mi, to: toxiproxy}
+      - {from: partner, to: apim, label: pays}
+      - {from: apim, to: mi, label: lets in}
+      - {from: mi, to: toxiproxy, label: asks the bank}
       - {from: toxiproxy, to: ngb-mock}
-      - {from: mi, to: rabbitmq}
-      - {from: mi, to: cpr-mock}
-      - {from: mi, to: orbitpay-mock}
-      - {from: orbitpay-mock, to: partner, label: receipt goes back}
-      - {from: referee, to: mxtl, label: checks the notebook}
+      - {from: mi, to: mxtl, label: writes down}
+      - {from: mxtl, to: mxtl-dc2, label: keeps a copy}
+      - {from: referee, to: mxtl, label: checks}
+      - {from: mi, to: rabbitmq, label: queues}
+      - {from: mi, to: orbitpay-mock, label: sends receipt}
+      - {from: mi, to: cpr-mock, label: asks for permits}
+      - {from: orbitpay-mock, to: partner, label: receipt back}
   components: {mxtl: mxtl, mxtl-dc2: mxtl-dc2, ngb-mock: ngb-mock, cpr-mock: cpr-mock, orbitpay-mock: orbitpay-mock,
                toxiproxy: toxiproxy, rabbitmq: rabbitmq, oracle: referee, harness: referee, mi: mi, apim: apim, partner: partner}
   # what a payment's state means, as the notebook's line would be read out

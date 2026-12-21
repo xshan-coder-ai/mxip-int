@@ -108,3 +108,9 @@
 - **Costs:** a script that sets its own KUBECONFIG or `--context` bypasses the private file (MXIP's do not); a nightly
   delayed past 08:37 UTC runs twice (the dispatched one and the late one); images are recorded, not pinned.
 
+### H-011 The landing page: plan, steps, live map, details, console on one screen — Final (2026-12-21, approved mockup v3)
+- **Choice:** Overview shows everything about a run at once, in the user's layout; the map uses a hub layout set in
+  the target, curved links without arrows, and request/answer dots on live links.
+- **Why:** one screen answers "what is running, what should happen, what is the system doing, what went wrong".
+- **Costs:** the page is denser than v2; on narrow screens the columns stack.
+

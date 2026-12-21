@@ -69,8 +69,34 @@ test("a run of 16 chosen checks counts 16, not every scenario that ran with them
   assert.match(t, /14 of 16 checks passed\./);
   assert.match(t, /4 more checks that ran alongside yours also did not work/);
   assert.doesNotMatch(t, /77/);
-  const n = t.match(/Test (\d+) of 16/);
-  assert.ok(n && Number(n[1]) >= 1 && Number(n[1]) <= 16, "last-test number is among the 16");
+  const n = t.match(/Check (\d+) of 16/);
+  assert.ok(n && Number(n[1]) >= 1 && Number(n[1]) <= 16, "the selected check is numbered among the 16");
+});
+
+test("landing: plan, steps, live map, details and console are all there and follow a click", async () => {
+  const { T, text, html } = await open("real-16-checks");
+  const h = html();
+  assert.equal((h.match(/class="plan-item/g) || []).length, 16, "the plan lists the 16 chosen checks");
+  assert.match(h, /aria-labelledby="plan-h"/);
+  assert.match(h, /aria-labelledby="step-h"/);
+  assert.match(h, /<svg class="topo"/);
+  assert.equal((h.match(/class="tnode"/g) || []).length, 11, "every part of the system is on the map");
+  assert.doesNotMatch(h, /marker-end|<marker/, "no arrows on the map");
+  assert.match(h, /aria-labelledby="det-h"/);
+  assert.match(h, /aria-labelledby="con-h"/);
+  assert.match(text(), /Every message leaves the notebook/);
+  // a failed check is selected first, and its reason shows in Details
+  assert.equal(T.S.sel, "SN-OUTBOX-01");
+  assert.match(text(), /What went wrong/);
+  // pick another check and a part of the system
+  T.S.sel = "SN-PAY-01"; T.S.node = "ngb-mock"; T.render();
+  assert.match(text(), /A normal payment goes through/);
+  assert.match(text(), /The bank · NGB mock/);
+  // the console in raw words and problems only
+  T.S.node = null; T.S.con = "bad"; T.render();
+  assert.match(text(), /Did not work/);
+  T.S.con = "raw"; T.render();
+  assert.match(html(), /class="cl"/);
 });
 
 test("report card: chosen checks in the ring, the others apart, reasons kept short", async () => {

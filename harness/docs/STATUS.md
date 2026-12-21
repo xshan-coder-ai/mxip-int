@@ -379,3 +379,20 @@ hint now names this cause in plain words and offers Clean up and Start again.
 - Not checked here: a kind run with the lock and inventory on real Docker (kind is not installed on the user's
   machine and Docker Hub is not reachable in this workspace); the next CI nightly's kind job is the first.
 
+## Landing page (v3, approved 2026-12-21)
+- The console's Overview is now the approved landing layout: a status bar (headline, progress, Stop, Report card,
+  Follow a payment); **Plan** (the chosen checks in run order with worked / did not work / running / to come and their
+  time; click one); **Plan's step** (the selected check, why, its steps, its safety rules); **Live topology**;
+  **Details** (the selected step: what should happen, what we saw or what went wrong, the payment under test with a
+  link to follow it, a proof box; or the part clicked on the map); **Console** (live sentences, raw events, problems
+  only, pause). While a run is live the selected check follows the running one until a check is picked.
+- **Topology** (all screens): the hub layout from the target (`x` columns may be fractional; `badge: true` draws the
+  trouble maker as a badge on the road to the bank), straight lines in a row or column and soft curves between rows,
+  no arrows, a plain label on every link. Live links glow and carry dots: indigo out (request), green back (answer).
+  A clicked part keeps its own links bright and fades the rest. Parts on a live path count as working.
+- Steps of a running check stay the plan (drivers report at the end of a check); live progress is in "what we see
+  now", on the map and in the console.
+- Checks: 115 Python tests and 6 console tests (new: landing has the 16-check plan, every map part, no arrows, Details
+  follows a picked check and part, console filters), lint PASS, seam PASS, browser check on the saved real runs and on
+  a live run against the real mocks (dots moving, no page errors).
+

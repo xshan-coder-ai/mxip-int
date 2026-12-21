@@ -7,11 +7,11 @@
 
 const S = {
   meta: null, cat: null, presets: [], runs: [], run: null, doc: null, events: [], live: false, es: null, rev: 0,
-  screen: "now", node: null, simple: true, step: null, diag: "", clean: {state: "none", ask: false, err: null},
+  screen: "now", node: null, simple: true, step: null, diag: "", sel: null, con: "plain", paused: false, pausedEvents: null, clean: {state: "none", ask: false, err: null},
   start: {kind: null, day: null, sets: {}, practice: true, resolved: null, err: null},
   follow: {txn: null, q: ""},
 };
-const TABS = [["now", "What’s happening"], ["start", "Start a test"], ["follow", "Follow a payment"], ["report", "Report card"]];
+const TABS = [["now", "Overview"], ["start", "Start a test"], ["follow", "Follow a payment"], ["report", "Report card"]];
 const ROLE = {client: ["#FFF7ED", "#C2410C"], system: ["#EEF2FF", "#4338CA"], store: ["#ECFEFF", "#0E7490"],
               mock: ["#F5F3FF", "#6D28D9"], fault: ["#FEF2F2", "#B91C1C"], oracle: ["#F0FDF4", "#15803D"]};
 const STATUS = {working: ["Working", "#DCFCE7", "#15803D"], busy: ["Busy", "#FEF3C7", "#B45309"], stopped: ["Stopped", "#FEE2E2", "#B91C1C"],
@@ -169,7 +169,7 @@ function runLabel(r) {
 }
 async function openRun(id) {
   if (S.es) { S.es.close(); S.es = null; }
-  Object.assign(S, {run: id || null, events: [], doc: null, live: false, node: null, step: null, diag: "", clean: {state: "none", ask: false, err: null}});
+  Object.assign(S, {run: id || null, events: [], doc: null, live: false, node: null, step: null, sel: null, selPinned: false, paused: false, pausedEvents: null, diag: "", clean: {state: "none", ask: false, err: null}});
   S.follow.txn = null; S.rev++;
   if (!id) return render();
   try { S.doc = await api(`/api/runs/${encodeURIComponent(id)}`); } catch (e) { S.doc = null; toast(`That run was not found`); return render(); }
@@ -196,13 +196,12 @@ function follow(id) {
 }
 
 /* ------------------------------------------------------------------ journey map */
-function journeyMap(scene) {
+// The live map: nodes placed by the target (x: column 0..~4, y: row 0..2), the hub layout. A node with `badge: true`
+// is drawn as a small round badge sitting on its line (a test tool on a road). Straight lines in a row or a column,
+// soft curves between rows, no arrows. Live links glow and carry dots: indigo out (the request), green back (the answer).
+function topoState(scene) {
   const t = S.meta.topology, ns = t.nodes || [];
-  if (!ns.length) return "";
   const d = derive(), info = runInfo();
-  const cols = Math.max(...ns.map((n) => n.x)) + 1, rows = Math.max(...ns.map((n) => n.y)) + 1;
-  const W = 1180, NW = 190, NH = 136, H = 60 + (rows - 1) * 190 + NH;
-  const px = (n) => 30 + (cols > 1 ? n.x * ((W - 60 - NW) / (cols - 1)) : 0), py = (n) => 30 + n.y * 190;
   const now = d.t1 || Date.now();
   const hint = scene === "stopped" ? stopHint().hint : null;
   const followTxn = scene === "follow" ? d.txns.get(S.follow.txn) : null;
@@ -211,61 +210,127 @@ function journeyMap(scene) {
   const recent = (id) => { const e = d.lastNode[id]; return e && (now - ms(e)) < 15000; };
   const limit = (S.meta.metrics || []).find((m) => m.limit);
   const status = (n) => {
-    if (scene === "stopped") return hint && hint.node === n.id ? "stopped" : (n.role === "oracle" ? "waiting" : "waiting");
+    if (scene === "stopped") return hint && hint.node === n.id ? "stopped" : "waiting";
     if (scene === "follow") return steps[n.id] ? "done" : n.role === "oracle" ? "watching" : "unused";
     if (n.role === "oracle") return info.running ? "watching" : (d.oracle.length ? "done" : "waiting");
+    if (scene === "test") return S.testNodes && S.testNodes.has(n.id) ? (info.running && S.testRunning ? (recent(n.id) ? "working" : "waiting") : "done") : "unused";
     if (!info.running) return d.byNode[n.id] ? "done" : "waiting";
     if (limit && nodeOf((d.samples[limit.event] || []).slice(-1)[0]?.component || "") === n.id) {
       const v = metricValues(limit).slice(-1)[0], L = S.meta.limits[limit.limit]?.value;
       if (v != null && L && v >= 0.75 * L) return "busy";
     }
-    return recent(n.id) ? "working" : "waiting";
+    return recent(n.id) || onHot(n.id) ? "working" : "waiting";
   };
   const byId = Object.fromEntries(ns.map((n) => [n.id, n]));
-  const hotEdges = new Set();
-  const markPath = (a, b) => { const p = pathBetween(a, b); p.forEach((i) => hotEdges.add(i)); };
-  const windowEvents = scene === "follow" ? (followTxn?.events || []) : scene === "now" && info.running ? S.events.filter((e) => now - ms(e) < 15000) : scene === "now" ? S.events : [];
-  for (const e of windowEvents) {
+  const hot = new Set();
+  const markPath = (a, b) => pathBetween(a, b).forEach((i) => hot.add(i));
+  const evs = scene === "follow" ? (followTxn?.events || []) : scene === "test" ? (S.testEvents || [])
+    : info.running ? S.events.filter((e) => now - ms(e) < 15000) : scene === "now" ? S.events : [];
+  for (const e of evs) {
     const a = e.from && nodeOf(e.from), b = e.to && nodeOf(e.to), c = nodeOf(e.component);
     if (a && b && byId[a] && byId[b]) markPath(a, b);
     else if (byId[c] && byId[c].role !== "oracle") markPath(ns.find((n) => n.role === "client")?.id, c);
   }
-  const sel = S.node && byId[S.node] ? S.node : (scene === "stopped" && hint?.node) || (scene === "follow" ? Object.keys(steps)[2] || Object.keys(steps)[0] : null) || ns.find((n) => n.role === "mock")?.id || ns[0].id;
-  const pct = (v, of) => (100 * v / of).toFixed(3) + "%";
-  let edges = "", labels = "";
+  function onHot(id) { return [...hot].some((k) => { const e = (t.edges || [])[k]; return e && (e.from === id || e.to === id); }); }
+  return {ns, byId, status, hot, steps, hint, animate: info.running && S.live && scene !== "follow" && scene !== "stopped"};
+}
+function topoSvg(scene) {
+  const t = S.meta.topology, M = topoState(scene), {ns, byId, status, hot, steps, hint} = M;
+  if (!ns.length) return "";
+  const W = 108, H = 40, VW = 720, VH = 360, COL = 158, ROWY = [36, 160, 290];
+  const P = {};
+  for (const n of ns) {
+    const x = 14 + n.x * COL, y = ROWY[Math.round(n.y)] ?? 36 + n.y * 125;
+    P[n.id] = n.badge ? {badge: true, cx: x + W / 2, cy: y + H / 2, x: x + W / 2 - 15, y: y + H / 2 - 15, w: 30, h: 30}
+                      : {cx: x + W / 2, cy: y + H / 2, x, y, w: W, h: H};
+  }
+  const focus = S.node && byId[S.node] ? S.node : null;
+  const near = new Set(focus ? [focus] : []);
+  (t.edges || []).forEach((e) => { if (focus && (e.from === focus || e.to === focus)) { near.add(e.from); near.add(e.to); } });
+  const cub = (p0, c1, c2, p3, u) => [0, 1].map((k) => (1 - u) ** 3 * p0[k] + 3 * (1 - u) ** 2 * u * c1[k] + 3 * (1 - u) * u * u * c2[k] + u ** 3 * p3[k]);
+  let lines = "", texts = "";
   (t.edges || []).forEach((e, i) => {
-    const a = byId[e.from], b = byId[e.to]; if (!a || !b) return;
-    let dpath;
-    if (a.x !== b.x) {
-      const [l, r] = a.x < b.x ? [a, b] : [b, a];
-      const x1 = px(l) + NW, y1 = py(l) + NH / 2, x2 = px(r), y2 = py(r) + NH / 2, mx = (x1 + x2) / 2;
-      dpath = `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`;
-      if (e.label && x2 - x1 >= 110) labels += `<span class="jm-label" style="left:${pct(mx, W)};top:${pct((y1 + y2) / 2, H)}">${esc(e.label)}</span>`;
-      else if (e.label && x2 - x1 < 110) labels += `<span class="jm-label" style="left:${pct(mx, W)};top:${pct(Math.min(y1, y2) + NH / 2 + 2, H)};transform:translate(-50%,0)">${esc(e.label)}</span>`;
-    } else {
-      const [u, w] = a.y < b.y ? [a, b] : [b, a];
-      const x = px(u) + NW / 2;
-      dpath = `M${x} ${py(u) + NH} L${x} ${py(w)}`;
-      if (e.label) labels += `<span class="jm-label" style="left:${pct(x, W)};top:${pct((py(u) + NH + py(w)) / 2, H)}">${esc(e.label)}</span>`;
+    const A = P[e.from], B = P[e.to]; if (!A || !B) return;
+    let p0, p3, c1, c2;
+    if (Math.abs(A.cy - B.cy) < 2) {                                   // same row: side to side
+      const [L, R] = A.cx < B.cx ? [A, B] : [B, A];
+      p0 = [L.x + L.w, L.cy]; p3 = [R.x, R.cy];
+      if (A !== L) [p0, p3] = [p3, p0];
+    } else if (Math.abs(A.cx - B.cx) < 2) {                            // same column: top to bottom
+      const [U, D] = A.cy < B.cy ? [A, B] : [B, A];
+      p0 = [U.cx, U.y + U.h]; p3 = [D.cx, D.y];
+      if (A !== U) [p0, p3] = [p3, p0];
+    } else {                                                           // between rows: a soft curve
+      const down = B.cy > A.cy, off = (o, other) => (o.badge ? 0 : Math.sign(other.cx - o.cx) * (o.w / 2 - 14));
+      p0 = [A.cx + off(A, B), down ? A.y + A.h : A.y]; p3 = [B.cx + off(B, A) * 0, down ? B.y : B.y + B.h];
+      const dy = p3[1] - p0[1];
+      c1 = [p0[0], p0[1] + dy * 0.69]; c2 = [p3[0], p0[1] + dy * 0.36];
     }
+    const curve = !!c1, dd = curve ? `M${p0} C${c1} ${c2} ${p3}` : `M${p0} L${p3}`;
+    const rd = curve ? `M${p3} C${c2} ${c1} ${p0}` : `M${p3} L${p0}`;
+    const isHot = hot.has(i), watch = byId[e.from]?.role === "oracle" || byId[e.to]?.role === "oracle";
     const broken = scene === "stopped" && hint && (e.from === hint.node || e.to === hint.node);
-    const watch = a.role === "oracle" || b.role === "oracle";
-    const hot = hotEdges.has(i);
-    const cls = broken ? "bad" : hot ? "on" : watch ? "watch" : scene === "now" && info.running ? "" : "off";
-    edges += `<path class="jm-edge ${cls}" d="${dpath}" pathLength="100"/>`;
-    if (hot && scene === "now" && info.running) edges += `<path class="jm-pk" d="${dpath}" pathLength="100" style="animation-delay:${(-0.4 * i).toFixed(1)}s"/>`;
+    const on = !focus || (near.has(e.from) && near.has(e.to));
+    const len = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]), dur = Math.max(1.4, len / 70).toFixed(1);
+    lines += `<g opacity="${on ? 1 : 0.28}"><path id="tl${i}" d="${dd}" fill="none" stroke="${broken ? "#DC2626" : "#D3D8E2"}" stroke-width="1.6" stroke-linecap="round"${watch || broken ? ' stroke-dasharray="3 5"' : ""}/>`;
+    if (isHot) {
+      lines += `<path d="${dd}" fill="none" stroke="#C7D2FE" stroke-width="7" stroke-linecap="round" opacity=".55"/><path class="${M.animate ? "tflow" : ""}" d="${dd}" fill="none" stroke="#6366F1" stroke-width="2" stroke-linecap="round"${M.animate ? ' stroke-dasharray="5 9"' : ""}/>`;
+      if (M.animate) {
+        lines += `<path id="tr${i}" d="${rd}" fill="none" stroke="none"/>`
+          + [["tl", 0, "#4F46E5", 3.6], ["tl", dur / 2, "#4F46E5", 3.6], ["tr", 0.4, "#16A34A", 3.2]].map(([k, b, c, r]) =>
+            `<circle r="${r}" fill="${c}" filter="url(#tglow)"><animateMotion dur="${dur}s" begin="-${b}s" repeatCount="indefinite"><mpath href="#${k}${i}"/></animateMotion></circle>`).join("");
+      }
+    }
+    lines += "</g>";
+    if (e.label) {
+      const m = curve ? cub(p0, c1, c2, p3, 0.5) : [(p0[0] + p3[0]) / 2, (p0[1] + p3[1]) / 2];
+      const vertical = !curve && p0[0] === p3[0];
+      const badgeNear = Object.values(P).some((q) => q.badge && Math.abs(q.cx - m[0]) < 40 && Math.abs(q.cy - m[1]) < 10);
+      const x = vertical ? m[0] + 8 : m[0] - (badgeNear ? 40 : 0), y = vertical ? m[1] + 3 : m[1] - 7;
+      texts += `<text x="${x}" y="${y}" opacity="${on ? 1 : 0.3}" font-size="10" font-weight="${isHot ? 700 : 500}" fill="${isHot ? "#4338CA" : "#94A3B8"}" text-anchor="${vertical ? "start" : "middle"}" stroke="#fff" stroke-width="4" paint-order="stroke">${esc(e.label)}</text>`;
+    }
   });
-  const nodesHtml = ns.map((n) => {
-    const [label, bg, ink] = STATUS[status(n)];
-    const [tint, rink] = ROLE[n.role] || ROLE.system;
-    const title = S.simple ? (n.plain || n.label) : n.label, sub = S.simple ? (n.does || "") : (n.plain || "");
-    return `<button type="button" class="jm-node${sel === n.id ? " sel" : ""}${scene === "follow" && !steps[n.id] && n.role !== "oracle" ? " dimmed" : ""}" data-node="${esc(n.id)}" aria-pressed="${sel === n.id}"
-      aria-label="${esc((n.plain || n.label) + ", " + label + ". " + (n.does || ""))}" style="left:${pct(px(n), W)};top:${pct(py(n), H)};width:${pct(NW, W)};height:${pct(NH, H)}">
-      <div style="display:flex;align-items:center;gap:8px"><span class="ic" style="background:${tint}"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="${rink}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[n.role] || ICON.system}"/></svg></span>
-      <span class="st" style="background:${bg};color:${ink}"><span class="dot ${status(n) === "working" || status(n) === "busy" ? "pulse" : ""}" style="width:6px;height:6px"></span>${label}</span>
-      ${steps[n.id] ? `<span class="jm-step">${steps[n.id]}</span>` : ""}</div>
-      <div style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="tt">${esc(title)}</span><span class="ss">${esc(sub)}</span></div></button>`;
-  }).join("");
+  const STC = {working: ["Working", "#16A34A", 1], busy: ["Busy", "#D97706", 1], stopped: ["Stopped", "#DC2626", 0], waiting: ["Idle", "#94A3B8", 0],
+               watching: ["Watching", "#4F46E5", 0], done: ["Done", "#16A34A", 0], unused: ["Not used", "#94A3B8", 0]};
+  const TINT = {oracle: ["#DCFCE7", "#15803D"], client: ["#FFEDD5", "#C2410C"], system: ["#E0E7FF", "#4338CA"], store: ["#CFFAFE", "#0E7490"],
+                fault: ["#FEE2E2", "#B91C1C"], mock: ["#EDE9FE", "#6D28D9"]};
+  let boxes = "";
+  for (const n of ns) {
+    const p = P[n.id], st = status(n), [word, dot, pulse] = STC[st] || STC.waiting, [tint, ink] = TINT[n.role] || TINT.system;
+    const sel = S.node === n.id, used = !["waiting", "unused"].includes(st) || n.role === "oracle";
+    const op = focus ? (near.has(n.id) ? 1 : 0.35) : used ? 1 : 0.7;
+    const title = S.simple ? (n.plain || n.label) : n.label, tool = n.role === "oracle" || n.role === "fault";
+    const aria = `${n.plain || n.label}, ${word}. ${n.does || ""}`;
+    if (p.badge) {
+      boxes += `<g class="tnode" data-node="${esc(n.id)}" role="button" tabindex="0" aria-label="${esc(aria)}" opacity="${op}" transform="translate(${p.cx} ${p.cy})">
+        <circle r="15" fill="#fff" stroke="${sel ? "#4F46E5" : st === "stopped" ? "#DC2626" : "#FCA5A5"}" stroke-width="${sel ? 2 : 1.6}" stroke-dasharray="3 3"/><circle r="10.5" fill="${tint}"/>
+        <g transform="translate(-6 -6) scale(.5)"><path d="${ICON[n.role] || ICON.system}" fill="none" stroke="${ink}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+        <text y="30" font-size="9.5" font-weight="600" fill="${ink}" text-anchor="middle" stroke="#fff" stroke-width="4" paint-order="stroke">${esc(title)}</text></g>`;
+      continue;
+    }
+    boxes += `<g class="tnode" data-node="${esc(n.id)}" role="button" tabindex="0" aria-label="${esc(aria)}" opacity="${op}" transform="translate(${p.x} ${p.y})">
+      <rect width="${W}" height="${H}" rx="11" fill="#fff" stroke="${sel ? "#4F46E5" : st === "stopped" ? "#DC2626" : used ? "#C7D2FE" : "#E3E6ED"}" stroke-width="${sel || st === "stopped" ? 2 : 1.2}"${tool ? ' stroke-dasharray="3 3"' : ""}/>
+      <circle cx="20" cy="20" r="11" fill="${tint}"/><g transform="translate(14 14) scale(.5)"><path d="${ICON[n.role] || ICON.system}" fill="none" stroke="${ink}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></g>
+      <text x="37" y="17.5" font-size="10.8" font-weight="700" fill="#0F172A">${esc(title.length > 16 ? title.slice(0, 15) + "…" : title)}</text>
+      <circle cx="40" cy="28" r="2.8" fill="${dot}"${pulse ? ' class="pulse"' : ""}/><text x="46" y="31" font-size="9.3" font-weight="600" fill="${dot}">${word}</text>
+      ${steps[n.id] ? `<circle cx="${W - 2}" cy="2" r="9" fill="#4F46E5"/><text x="${W - 2}" y="5.5" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">${steps[n.id]}</text>` : ""}</g>`;
+  }
+  return `<svg class="topo" viewBox="0 0 ${VW} ${VH}" role="group" aria-label="Map of the system${M.animate ? ", live" : ""}" font-family="Inter, system-ui, sans-serif">
+    <defs><filter id="tglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <pattern id="tdots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#E5E8EF"/></pattern></defs>
+    <rect width="${VW}" height="${VH}" rx="14" fill="url(#tdots)"/>${lines}${texts}${boxes}</svg>`;
+}
+function topoLegend(scene) {
+  const anim = topoState(scene).animate;
+  return `<div class="legend" style="font-size:12.5px"><span><span class="sw" style="background:#16A34A;border-radius:5px"></span>Working</span><span><span class="sw" style="background:#D97706;border-radius:5px"></span>Busy</span><span><span class="sw" style="background:#DC2626;border-radius:5px"></span>Stopped</span><span><span class="sw" style="background:#94A3B8;border-radius:5px"></span>Idle</span>${anim ? '<span><span class="sw" style="background:#4F46E5;border-radius:5px;box-shadow:0 0 6px #818CF8"></span>request</span><span><span class="sw" style="background:#16A34A;border-radius:5px;box-shadow:0 0 6px #4ADE80"></span>answer</span>' : ""}<span><span class="sw" style="border:1.2px dashed #94A3B8;background:none;width:16px"></span>test tool</span></div>`;
+}
+function journeyMap(scene) {
+  const t = S.meta.topology, ns = t.nodes || [];
+  if (!ns.length) return "";
+  const d = derive(), info = runInfo(), {byId, steps, hint} = topoState(scene);
+  const followTxn = scene === "follow" ? d.txns.get(S.follow.txn) : null;
+  const limit = (S.meta.metrics || []).find((m) => m.limit);
+  const sel = S.node && byId[S.node] ? S.node : (scene === "stopped" && hint?.node) || (scene === "follow" ? Object.keys(steps)[2] || Object.keys(steps)[0] : null) || ns.find((n) => n.role === "mock")?.id || ns[0].id;
   const sn = byId[sel], [stint, sink] = ROLE[sn.role] || ROLE.system;
   const last = d.lastNode[sel];
   const nowText = scene === "stopped" && hint && hint.node === sel ? hint.plain
@@ -273,20 +338,20 @@ function journeyMap(scene) {
     : last ? `${say(last)?.t || "Busy"}${S.live ? ` (${ago(ms(last) + (Date.now() - (d.t1 || Date.now())))})` : ""}.` : (info.running ? "Nothing yet in this test." : "Not used in this run.");
   const facts = scene === "follow" ? [] : [[fmt(d.byNode[sel] || 0), "things it did in this run"], ...(limit && limitNodeId() === sel ? [[`${metricValues(limit).slice(-1)[0] ?? "—"} / ${S.meta.limits[limit.limit]?.value}`, "requests at once now / most allowed"]] : [])];
   const heading = scene === "stopped" ? "Where it stopped" : scene === "follow" ? "The path of this payment" : "How a payment travels through the system";
-  const subheading = scene === "stopped" ? "The red box could not start, so the parts after it never got their turn."
-    : scene === "follow" ? "The numbers show the order of each step. Click a box to read what happened there."
-    : info.running ? "Each box is one part of the system. The moving dots are payments being tested right now." : "Each box is one part of the system. Click one to see what it did in this run.";
-  return `<section class="card stack" aria-labelledby="jm-h" style="gap:18px">
+  const subheading = scene === "stopped" ? "The red part could not start, so the parts after it never got their turn."
+    : scene === "follow" ? "The numbers show the order of each step. Click a part to read what happened there."
+    : "Each box is one part of the system. Click one to see what it did in this run.";
+  return `<section class="card stack" aria-labelledby="jm-h" style="gap:16px">
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px"><div class="grow" style="flex:1 1 360px"><h2 id="jm-h">${heading}</h2><p class="muted" style="font-size:14px;margin-top:4px">${subheading}</p></div>
       <div class="seg" role="group" aria-label="Words on the map"><button type="button" data-words="simple" aria-pressed="${S.simple}">Simple words</button><button type="button" data-words="tech" aria-pressed="${!S.simple}">Engineer words</button></div></div>
-    <div class="jm-wrap"><div class="jm" style="aspect-ratio:${W} / ${H}"><svg aria-hidden="true" viewBox="0 0 ${W} ${H}">${edges}</svg>${labels}${nodesHtml}</div></div>
+    <div style="max-width:980px;width:100%;margin:0 auto">${topoSvg(scene)}</div>
     <div class="soft grid3" style="gap:18px;padding:20px">
       <div class="stack" style="gap:10px"><div style="display:flex;align-items:center;gap:12px"><span class="ic" style="width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:${stint}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="${sink}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[sn.role] || ICON.system}"/></svg></span>
         <div><div style="font-size:18px;font-weight:700">${esc(sn.plain || sn.label)}</div><div class="dim" style="font-size:13px">Engineers call it <b style="color:#334155">${esc(sn.label)}</b></div></div></div>
         <p style="line-height:1.55">${esc(sn.what || sn.does || "")}</p></div>
       <div class="stack" style="gap:10px"><div class="eyebrow">${scene === "follow" ? "For this payment" : scene === "stopped" ? "What happened here" : S.live ? "Right now" : "Last thing it did"}</div><p style="line-height:1.55">${esc(nowText)}</p>
         <div style="display:flex;flex-wrap:wrap;gap:10px">${facts.map(([v, k]) => `<div style="flex:1 1 140px;padding:10px 12px;border-radius:12px;background:#fff;border:1px solid var(--line)"><div style="font-size:20px;font-weight:700">${esc(v)}</div><div class="dim" style="font-size:12px">${esc(k)}</div></div>`).join("")}</div></div></div>
-    <div class="legend" style="font-size:13px"><span><span class="sw" style="background:#15803D;border-radius:5px"></span>Working</span><span><span class="sw" style="background:#B45309;border-radius:5px"></span>Busy</span><span><span class="sw" style="background:#B91C1C;border-radius:5px"></span>Stopped</span><span><span class="sw" style="background:#64748B;border-radius:5px"></span>Waiting its turn</span>${scene === "now" && info.running ? '<span><span class="sw" style="background:#4F46E5;border-radius:5px"></span>A payment on its way</span>' : ""}<span style="margin-left:auto">Click any box to see what it does</span></div>
+    ${topoLegend(scene)}
   </section>`;
 }
 function pathBetween(from, to) {
@@ -300,10 +365,7 @@ function pathBetween(from, to) {
 }
 
 /* ------------------------------------------------------------------ screen: what's happening */
-function viewNow() {
-  if (!S.run || !S.doc) return noRun();
-  const i = runInfo();
-  if (i.stopped) return viewStopped(i);
+function headline(i) {
   const pct = (n) => (i.total ? (100 * n / i.total).toFixed(2) : 0) + "%";
   const cur = i.running && i.current && scen(i.current.id);
   let pill, h1, lead;
@@ -328,33 +390,161 @@ function viewNow() {
       : i.verdict === "VOID" ? "The settings changed since this test was saved, so its result does not count."
       : `${i.failed ? `${plural(i.failed, "check")} did not work.` : "Your checks all worked."}${i.total - i.passed - i.failed > 0 ? ` ${plural(i.total - i.passed - i.failed, "check")} did not run.` : ""}${also} The report card explains each one in plain words.`;
   }
-  const d = i.d;
-  const lim = (S.meta.metrics || []).find((m) => m.limit);
-  const limVals = lim ? metricValues(lim) : [];
-  const L = lim ? S.meta.limits[lim.limit]?.value : null;
-  const rules = rulesOfRun();
-  const broken = rules.filter((r) => r.broken).length;
+  return {pill, h1, lead, cur};
+}
+
+function viewNow() {
+  if (!S.run || !S.doc) return noRun();
+  const i = runInfo();
+  if (i.stopped) return viewStopped(i);
+  return viewHome(i);
+}
+
+/* ------------------------------------------------------------------ landing: plan · steps · live map · details · console */
+function planOrder(i) {
+  const rank = {};
+  let k = 0;
+  for (const p of i.m.plan || []) for (const g of p.groups || []) if (!(g.group in rank)) rank[g.group] = k++;
+  return i.selected.map((id, n) => [id, n]).sort((a, b) => ((rank[scen(a[0])?.group] ?? 999) - (rank[scen(b[0])?.group] ?? 999)) || a[1] - b[1]).map((x) => x[0]);
+}
+function checkState(id, i) {
+  const r = (S.doc.results || []).find((x) => x.id === id), c = i.d.cases[id];
+  if (r && ["passed", "flaky"].includes(r.status)) return "ok";
+  if (r && r.status === "failed") return "bad";
+  if (r && r.status === "not-run") return "skip";
+  if (c && c.result) return c.result === "failed" ? "bad" : "ok";
+  if (c) return i.running ? "run" : "skip";
+  return i.running ? "next" : i.dry || i.empty != null ? "plan" : "skip";
+}
+const CHECK_LOOK = {
+  ok: ["#16A34A", "#fff", "#16A34A", "Worked", "#556070"], bad: ["#DC2626", "#fff", "#DC2626", "Did not work", "#B91C1C"],
+  run: ["#fff", "#4F46E5", "#4F46E5", "Running", "#4338CA"], next: ["#fff", "#94A3B8", "#CBD2DE", "To come", "#64748B"],
+  skip: ["#fff", "#94A3B8", "#CBD2DE", "Did not run", "#64748B"], plan: ["#fff", "#64748B", "#CBD2DE", "In the plan", "#64748B"],
+};
+function testWindow(id, i) {
+  const c = i.d.cases[id];
+  if (!c) return [];
+  const end = c.ended || (i.running ? Infinity : i.d.t1);
+  return S.events.filter((e) => ms(e) >= c.started && ms(e) <= end && !["meta", "step"].includes(e.kind));
+}
+function viewHome(i) {
+  const order = planOrder(i), states = Object.fromEntries(order.map((id) => [id, checkState(id, i)]));
+  const runningNow = i.running && i.current && states[i.current.id] ? i.current.id : null;
+  if (i.running && !S.selPinned && (runningNow || i.lastChosen)) S.sel = runningNow || i.lastChosen;   // follow the run until a check is picked
+  if (!S.sel || !states[S.sel]) S.sel = runningNow || order.find((id) => states[id] === "bad") || i.lastChosen || order[0];
+  const sc = scen(S.sel) || {id: S.sel, plain_title: S.sel, steps: [], oracle: []}, st = states[S.sel], c = i.d.cases[S.sel];
+  const win = testWindow(S.sel, i), liveTest = i.running && st === "run";
+  S.testEvents = win; S.testNodes = new Set(win.map((e) => nodeOf(e.component)).filter((n) => node(n)));
+  S.testRunning = liveTest;
+  const {pill, h1, lead} = headline(i);
+  const pct = (n) => (i.total ? (100 * n / i.total).toFixed(2) : 0) + "%";
+  const counts = {ok: 0, bad: 0, run: 0, next: 0, skip: 0, plan: 0};
+  order.forEach((id) => counts[states[id]]++);
+  // plan list, with a heading where the kind of check changes
+  let lastSuite = null;
+  const plan = order.map((id, n) => {
+    const s = scen(id) || {}, k = states[id], [bg, ink, line, word, noteInk] = CHECK_LOOK[k], cs = i.d.cases[id];
+    const secs = cs && cs.started ? ((cs.ended || i.d.t1) - cs.started) / 1000 : (S.doc.results || []).find((r) => r.id === id)?.seconds;
+    const head = s.suite !== lastSuite ? `<div class="plan-head">${esc(suiteName(s.suite))}</div>` : "";
+    lastSuite = s.suite;
+    return `${head}<button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
+      <span class="plan-mark${k === "run" ? " pulse-ring" : ""}" style="background:${bg};color:${ink};border-color:${line}">${k === "ok" ? "✓" : k === "bad" ? "!" : n + 1}</span>
+      <span class="plan-txt"><span class="t"${k === "run" ? ' style="font-weight:700"' : ""}>${esc(s.plain_title || id)}</span><span class="n" style="color:${noteInk}">${word}${secs && k !== "next" ? " · " + dur(secs) : ""}</span></span></button>`;
+  }).join("");
+  // steps of the selected check
+  const steps = sc.steps && sc.steps.length ? sc.steps : [["Get ready", "The parts this check needs are switched on and checked."], [sc.plain_title, sc.why || "The check runs."], ["The referee checks the rules", (sc.oracle || []).map(ruleWords).join(". ") || "No safety rule is involved."]];
+  const stepState = st === "ok" ? "done" : st === "next" || st === "skip" || st === "plan" ? "next" : "plan";
+  const SL = {done: ["Done", "#16A34A", "#fff", "#16A34A", "#DCFCE7", "#166534"], next: [st === "skip" ? "Did not run" : "To come", "#fff", "#64748B", "#CBD2DE", "#EEF1F5", "#475569"],
+              plan: [st === "run" ? "This check is running" : "In the plan", "#fff", st === "bad" ? "#B91C1C" : "#4F46E5", st === "bad" ? "#F3C4C4" : "#C7D2FE", st === "bad" ? "#FEF2F2" : "#EEF2FF", st === "bad" ? "#991B1B" : "#3730A3"]};
+  const pick = S.step != null && S.step < steps.length ? S.step : 0;
+  const [sw, sbg, sink, sline, spbg, spink] = SL[stepState];
+  const stepList = steps.map(([title, should], k) => `<li><button type="button" class="step-row${pick === k ? " sel" : ""}" data-step="${k}" aria-pressed="${pick === k}">
+      <span class="plan-mark" style="width:28px;height:28px;border-radius:14px;background:${sbg};color:${sink};border:2px solid ${sline}">${stepState === "done" ? "✓" : k + 1}</span>
+      <span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px"><span style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:14px">${esc(title)}</b>${k === 0 || stepState === "done" ? `<span class="spill" style="background:${spbg};color:${spink}">${stepState === "done" ? "Done" : esc(sw)}</span>` : ""}</span>
+      <span style="font-size:12.5px;line-height:1.45;color:#475569">${esc(should)}</span></span></button></li>`).join("");
+  const d = i.d, rules = (sc.oracle || []).map((ch) => {
+    const b = d.breaks.some((e) => e.detail?.check === ch), checked = d.oracle.some((e) => e.event === "oracle_clean" && c && ms(e) > c.started);
+    const k = b ? "bad" : checked || st === "ok" ? "ok" : "run";
+    return `<span class="chip ${k}" style="font-size:12px;padding:4px 10px">${k === "ok" ? "✓ " : k === "bad" ? "✕ " : "● "}${esc(ruleWords(ch))}</span>`;
+  }).join("");
+  const scene = liveTest ? "now" : "test";
+  const reason = (S.doc.results || []).find((r) => r.id === S.sel)?.reason || c?.reason;
+  // details: the selected step, or the part clicked on the map
+  const dtab = S.node ? "node" : "step";
+  let details;
+  if (dtab === "node") {
+    const n = node(S.node) || {}, last = [...win].reverse().find((e) => nodeOf(e.component) === S.node) || i.d.lastNode[S.node];
+    const lim = (S.meta.metrics || []).find((m) => m.limit), isLim = lim && limitNodeId() === S.node;
+    details = `<div class="det-grid" style="grid-template-columns:1.3fr 1fr 1fr">
+      <div class="soft stack" style="gap:6px"><div class="eyebrow">What this part does</div><p style="line-height:1.55">${esc(n.what || n.does || "")}</p><div class="dim" style="font-size:12.5px">Engineers call it <b style="color:#334155">${esc(n.label || S.node)}</b></div></div>
+      <div class="soft stack" style="gap:6px"><div class="eyebrow">${liveTest ? "Right now" : "In this check"}</div><p style="line-height:1.55">${esc(last ? say(last)?.t || "Busy" : "Not used by this check.")}</p></div>
+      <div style="display:flex;gap:10px">${[[fmt(d.byNode[S.node] || 0), "things it did in this run"], isLim ? [`${metricValues(lim).slice(-1)[0] ?? "—"} / ${S.meta.limits[lim.limit]?.value}`, "requests at once / most allowed"] : [fmt(win.filter((e) => nodeOf(e.component) === S.node).length), "in this check"]].map(([v, k]) => `<div class="fact"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join("")}</div></div>`;
+  } else {
+    const seen = st === "bad" && reason ? [brief(reason, 240)] : win.map(say).filter(Boolean).slice(-5).map((x) => x.t);
+    const txn = win.find((e) => e.txn)?.txn, T = txn ? d.txns.get(txn) : null;
+    const trail = T ? T.events.map((e) => say(e)).filter((x, k, a) => x && !(k && a[k - 1] && a[k - 1].t === x.t)).slice(0, 7) : [];
+    const proof = win.slice(-6).map((e) => `${new Date(ms(e)).toISOString().slice(11, 19)} ${e.component} ${e.event}${e.state ? " → " + e.state : ""}`).join("\n");
+    const seenLook = st === "bad" ? ["#FFFBFB", "#F3C4C4", "#B91C1C", "What went wrong"] : liveTest ? ["#EEF2FF", "#C7D2FE", "#4338CA", "What we see now"] : ["#F0FDF4", "#BBF7D0", "#15803D", "What we saw"];
+    details = `<div class="det-grid" style="grid-template-columns:1fr 1fr 1.25fr">
+      <div class="soft stack" style="gap:6px"><div class="eyebrow">This step</div><p style="line-height:1.55"><b>${esc(steps[pick][0])}</b></p><p class="dim" style="font-size:12.5px">${liveTest ? "Steps are the plan of this check: the tool that runs it reports when the whole check ends, so live progress is on the right and on the map." : "Step " + (pick + 1) + " of " + steps.length}</p></div>
+      <div class="soft stack" style="gap:6px"><div class="eyebrow">What should happen</div><p style="line-height:1.55">${esc(steps[pick][1])}</p></div>
+      <div class="stack" style="gap:6px;padding:14px 16px;border-radius:14px;background:${seenLook[0]};border:1px solid ${seenLook[1]}"><div class="eyebrow" style="color:${seenLook[2]}">${seenLook[3]}</div>${seen.length ? `<ul style="margin:0;padding-left:18px;line-height:1.6">${seen.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="muted">${st === "next" ? "This check has not started yet." : liveTest ? "Waiting for the first signs from the system…" : "Nothing recorded for this check."}</p>`}</div></div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:stretch">
+      <div class="stack" style="flex:1 1 520px;gap:8px"><div class="eyebrow">${T ? `The payment under test · ${esc(short(txn))}` : "The payment under test"}</div>
+        ${trail.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${trail.map((x, k) => `<span class="trail${k === trail.length - 1 && liveTest ? " now" : ""}"><b>${k + 1}</b> ${esc(brief(x.t, 60))}</span>${k < trail.length - 1 ? '<span class="dim">→</span>' : ""}`).join("")}</div>
+        <a class="btn sm" style="align-self:flex-start" href="#/follow?run=${encodeURIComponent(S.run)}&txn=${encodeURIComponent(txn)}">Follow this payment</a>` : '<p class="muted">No payment was recorded for this check.</p>'}</div>
+      <div class="proof"><div class="eyebrow" style="color:#94A3B8">Proof (for engineers)</div><pre class="mono">${esc(proof || "no events in this check's time window")}</pre><div class="mono" style="color:#64748B;font-size:11px">${esc(sc.id)} · ${esc(sc.group || "")} / ${esc(sc.case || "")}</div></div></div>`;
+  }
+  // console
+  const conSrc = S.paused ? S.pausedEvents || S.events : S.events;
+  const conLines = [];
+  for (let k = conSrc.length - 1; k >= 0 && conLines.length < 80; k--) {
+    const e = conSrc[k], x = say(e);
+    if (!x && S.con !== "raw") continue;
+    if (S.con === "bad" && !(x && (x.k === "bad" || x.k === "warn"))) continue;
+    const tag = S.con === "raw" ? (e.component || e.kind || "") : e.kind === "step" || e.kind === "meta" ? "Test" : plainNode(nodeOf(e.component));
+    const text = S.con === "raw" ? `${e.kind} ${e.event}${e.state ? " → " + e.state : ""}${e.txn ? " txn " + short(e.txn) : ""}${e.scenario ? " " + e.scenario : ""}` : x.t + (x.s && x.k === "bad" ? ": " + brief(x.s, 120) : "");
+    const kk = x ? x.k : "info", INK = {ok: ["#86EFAC", "#E2E8F0"], bad: ["#FCA5A5", "#FECACA"], warn: ["#FCD34D", "#FDE68A"], run: ["#A5B4FC", "#E2E8F0"], info: ["#93C5FD", "#CBD5E1"]}[kk] || ["#93C5FD", "#CBD5E1"];
+    conLines.push(`<div class="cl"><span class="ct">${new Date(ms(e)).toTimeString().slice(0, 8)}</span><span class="cg" style="color:${INK[0]}">${esc(brief(tag, 22))}</span><span style="color:${INK[1]}">${esc(text)}</span></div>`);
+  }
   return `
-  <section class="card hero" aria-labelledby="story">
-    <div class="grow stack" style="flex:1 1 560px;gap:14px">${pill}<h1 id="story">${esc(h1)}</h1><p class="lead">${lead}${i.running && i.left ? ` <b>${plural(i.left, "check")}</b> still to go.` : ""}</p>
-      ${i.total ? `<div class="stack" style="gap:8px"><div class="bar"><span style="width:${pct(i.passed)};background:#16A34A"></span><span style="width:${pct(i.failed)};background:#DC2626"></span><span style="width:${pct(i.current ? 1 : 0)};background:#4F46E5"></span></div>
-      <div class="legend"><span><span class="sw" style="background:#16A34A"></span><b style="color:#0F172A">${fmt(i.passed)}</b> passed</span><span><span class="sw" style="background:#DC2626"></span><b style="color:#0F172A">${fmt(i.failed)}</b> did not work</span>${!i.running && !i.dry && i.empty == null && i.total - i.passed - i.failed > 0 ? `<span><span class="sw" style="background:#D7DCE5"></span><b style="color:#0F172A">${fmt(i.total - i.passed - i.failed)}</b> did not run</span>` : ""}${i.running ? `<span><span class="sw" style="background:#4F46E5"></span><b style="color:#0F172A">${i.current ? 1 : 0}</b> running</span><span><span class="sw" style="background:#D7DCE5"></span><b style="color:#0F172A">${fmt(i.left)}</b> still to go</span>` : ""}</div></div>` : ""}</div>
-    <div class="side">${i.running && cur ? '<a class="btn pri" href="#current">See this test’s steps</a>' : !i.running && !i.dry ? `<a class="btn pri" href="#/report?run=${encodeURIComponent(S.run)}">Open the report card</a>` : ""}
-      <a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow one payment</a>${i.running && S.meta.active === S.run ? (S.stopping === S.run ? '<button type="button" class="btn" disabled>Stopping… switching the system off</button>' : '<button type="button" class="btn" id="stop">Stop the test</button>') : ""}
-      <p class="dim" style="font-size:13px;line-height:1.5">Is real money at risk? <b style="color:#0F172A">No.</b> This is a test lab: the bank and the shop are pretend, and so is the money.</p></div>
+  <section class="card statusbar" aria-labelledby="story">
+    <div class="grow stack" style="gap:8px;min-width:0">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">${pill}<h1 id="story" style="font-size:20px">${esc(h1)}</h1></div>
+      <p class="muted" style="font-size:14px">${lead}${i.running && i.left ? ` <b>${plural(i.left, "check")}</b> still to go.` : ""}</p>
+      ${i.total ? `<div class="bar thin"><span style="width:${pct(i.passed)};background:#16A34A"></span><span style="width:${pct(i.failed)};background:#DC2626"></span><span class="${i.running ? "pulse" : ""}" style="width:${pct(i.current ? 1 : 0)};background:#4F46E5"></span></div>` : ""}
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${i.running && S.meta.active === S.run ? (S.stopping === S.run ? '<button type="button" class="btn" disabled>Stopping… switching the system off</button>' : '<button type="button" class="btn" id="stop">Stop</button>') : ""}
+      ${!i.running && !i.dry ? `<a class="btn" href="#/report?run=${encodeURIComponent(S.run)}">Report card</a>` : ""}<a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow a payment</a></div>
   </section>
-  ${cur ? currentTest(i.current, cur, true) : !i.running && i.lastChosen ? currentTest(i.d.cases[i.lastChosen], scen(i.lastChosen), false) : ""}
-  <section class="grid4" aria-label="Key numbers">
-    ${kpi("Checks passed", fmt(i.passed), `of ${fmt(i.total)}`, i.failed ? `${plural(i.failed, "check")} did not work` : "None broken so far", i.failed ? "bad" : "ok")}
-    ${kpi("Pretend payments", fmt(d.txns.size), "", `${fmt(paymentsSent())} reached the bank; each one followed from start to finish`, "")}
-    ${lim ? kpi(lim.title, limVals.length ? fmt(limVals[limVals.length - 1]) : "—", L != null ? `of ${L} allowed` : "", limVals.length ? (Math.max(...limVals) > L ? `Went above the limit (${Math.max(...limVals)})` : `Never above the limit (most: ${Math.max(...limVals)})`) : "Not measured yet", limVals.length && Math.max(...limVals) > L ? "bad" : "ok") : ""}
-    ${kpi("Safety rules kept", fmt(rules.length - broken), `of ${fmt(rules.length)}`, broken ? `${plural(broken, "rule")} broken` : d.oracle.some((e) => e.event === "oracle_clean") ? "The referee found nothing wrong" : "The referee checks after each round", broken ? "bad" : "ok")}
+  <div class="home-row">
+    <section class="card col" aria-labelledby="plan-h">
+      <div class="col-head"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="plan-h" style="font-size:16px">Plan</h2><span class="dim" style="font-size:12px">${plural(order.length, "check")}, in order</span></div>
+        <div class="plan-counts">${counts.ok ? `<span><b style="color:#15803D">${counts.ok}</b> passed</span>` : ""}${counts.bad ? `<span><b style="color:#B91C1C">${counts.bad}</b> did not work</span>` : ""}${counts.run ? `<span><b style="color:#4338CA">${counts.run}</b> running</span>` : ""}${counts.next ? `<span><b>${counts.next}</b> to come</span>` : ""}${counts.skip ? `<span><b>${counts.skip}</b> did not run</span>` : ""}${counts.plan ? `<span><b>${counts.plan}</b> in the plan</span>` : ""}</div></div>
+      <div class="col-body" style="padding:6px">${plan || '<div class="empty">No checks in this run.</div>'}</div>
+    </section>
+    <section class="card col" aria-labelledby="step-h">
+      <div class="col-head" style="gap:6px"><div style="display:flex;align-items:center;gap:8px"><span class="eyebrow" style="color:${CHECK_LOOK[st][4]}">${CHECK_LOOK[st][3]}</span><span class="dim" style="font-size:12px">· ${!i.sel.has(S.sel) ? "Runs alongside your checks" : `Check ${order.indexOf(S.sel) + 1} of ${order.length}`}</span></div>
+        <h2 id="step-h" style="font-size:18px;line-height:1.3">${esc(sc.plain_title || S.sel)}</h2>${sc.why ? `<p style="font-size:13.5px;line-height:1.5;color:#334155"><b>Why:</b> ${esc(sc.why)}</p>` : ""}</div>
+      <ol class="col-body" style="list-style:none;margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:8px">${stepList}</ol>
+      <div class="col-foot"><span class="dim" style="font-size:12px;align-self:center">Safety rules:</span>${rules || '<span class="dim" style="font-size:12px">this check is not about money rules</span>'}</div>
+    </section>
+    <section class="card col" aria-labelledby="topo-h">
+      <div class="col-head" style="flex-direction:row;align-items:center;gap:12px;border:none"><div style="flex:1"><h2 id="topo-h" style="font-size:16px">Live topology</h2><div class="dim" style="font-size:12.5px">${liveTest ? "The parts this check uses light up. Dots are payments moving now." : "The parts this check used. Click a part to see what it does."}</div></div>
+        <div class="seg" role="group" aria-label="Words on the map"><button type="button" data-words="simple" aria-pressed="${S.simple}">Simple</button><button type="button" data-words="tech" aria-pressed="${!S.simple}">Engineer</button></div></div>
+      <div style="flex:1;min-height:0;padding:0 12px;display:flex;align-items:center">${topoSvg(scene)}</div>
+      <div style="padding:8px 18px 14px">${topoLegend(scene)}</div>
+    </section>
+  </div>
+  <section class="card stack" aria-labelledby="det-h" style="gap:14px;padding:18px 22px">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div style="flex:1"><div class="eyebrow">Details</div><h2 id="det-h" style="font-size:18px;margin-top:2px">${dtab === "node" ? esc((node(S.node) || {}).plain || S.node) + " · " + esc((node(S.node) || {}).label || "") : "Step " + (pick + 1) + " · " + esc(steps[pick][0])}</h2></div>
+      <div class="seg" role="group" aria-label="Details of"><button type="button" data-dtab="step" aria-pressed="${dtab === "step"}">This step</button><button type="button" data-dtab="node" aria-pressed="${dtab === "node"}">Part of the system</button></div></div>
+    ${details}
   </section>
-  ${journeyMap("now")}
-  <section class="row" aria-label="Diary">
-    <div class="card" style="flex:2 1 560px"><h2 style="margin-bottom:6px">What just happened</h2>${diary(10)}</div>
-    <div class="card stack" style="flex:1 1 320px"><h2>${i.running ? "Coming up next" : "In this run"}</h2>${i.running ? comingUp() : runFacts(i)}
-      <details class="soft" style="margin-top:auto;padding:12px 14px"><summary>For engineers</summary><div class="mono" style="margin-top:8px;font-size:12px;line-height:1.6;color:#334155">run ${esc(S.run)} · ${esc(i.m.profile || "")}${i.m.preset ? ` · preset ${esc(i.m.preset.name)}` : ""}<br>commit ${esc((i.m.commit || "").slice(0, 10))} · seed ${esc(i.m.seed ?? "")}<br>${fmt(S.events.length)} trace events</div></details></div>
+  <section class="console" aria-labelledby="con-h">
+    <div class="con-head"><h2 id="con-h">Console</h2><span class="con-live">${S.live && !S.paused ? '<span class="dot pulse" style="color:#22C55E;width:6px;height:6px"></span> live' : S.paused ? "paused" : "replay"} · ${fmt(S.events.length)} events</span>
+      <div style="margin-left:auto;display:flex;gap:6px">${[["plain", "Plain words"], ["raw", "Raw events"], ["bad", "Problems only"]].map(([k, n]) => `<button type="button" class="ctab${S.con === k ? " on" : ""}" data-con="${k}">${n}</button>`).join("")}${S.live ? `<button type="button" class="ctab${S.paused ? " on" : ""}" data-con="pause">${S.paused ? "Resume" : "Pause"}</button>` : ""}</div></div>
+    <div class="con-body mono" role="log" aria-live="off">${conLines.join("") || '<div class="cl" style="color:#64748B">Nothing to show.</div>'}</div>
   </section>`;
 }
 function kpi(k, v, small, note, cls) { return `<div class="card kpi"><div class="k">${esc(k)}</div><div class="v">${esc(v)}${small ? `<small>${esc(small)}</small>` : ""}</div><div class="n ${cls}">${esc(note)}</div></div>`; }
@@ -655,13 +845,21 @@ function render(live = false) {
   $("#nav").innerHTML = TABS.map(([k, t]) => `<a class="tab" href="#/${k}${S.run && k !== "start" ? `?run=${encodeURIComponent(S.run)}` : ""}" ${S.screen === k ? 'aria-current="page"' : ""}>${t}</a>`).join("");
   try { $("#view").innerHTML = VIEWS[S.screen](); } catch (e) { console.error(e); $("#view").innerHTML = `<div class="card err">This screen could not be drawn: ${esc(e.message)}</div>`; }
   if (live) window.scrollTo(0, y);
+  if (S.screen === "now" && S.sel && S._shownSel !== S.sel) {   // bring a newly selected check into view in the plan list
+    S._shownSel = S.sel;
+    const el = document.querySelector && document.querySelector(".plan-item.sel");
+    if (el && el.scrollIntoView) el.scrollIntoView({block: "nearest"});
+  }
 }
 document.addEventListener("click", (ev) => {
-  const t = ev.target.closest("[data-node],[data-words],[data-step],[data-kind],[data-day],#go,#stop,#clean,#clean-yes,#clean-no,#again");
+  const t = ev.target.closest("[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
   if (!t) return;
-  if (t.dataset.node) { S.node = t.dataset.node; render(true); }
+  if (t.dataset.node) { S.node = S.node === t.dataset.node && S.screen === "now" ? null : t.dataset.node; render(true); }
+  else if (t.dataset.sel) { S.sel = t.dataset.sel; S.selPinned = S.live && S.sel !== runInfo().current?.id; S.step = null; S.node = null; render(true); }
+  else if (t.dataset.dtab) { S.node = t.dataset.dtab === "node" ? (S.node || [...(S.testNodes || [])].find((n) => node(n)?.role !== "oracle") || (S.meta.topology.nodes || [])[0]?.id) : null; render(true); }
+  else if (t.dataset.con) { if (t.dataset.con === "pause") { S.paused = !S.paused; S.pausedEvents = S.paused ? [...S.events] : null; } else S.con = t.dataset.con; render(true); }
   else if (t.dataset.words) { S.simple = t.dataset.words === "simple"; render(true); }
-  else if (t.dataset.step != null) { S.step = Number(t.dataset.step); render(true); }
+  else if (t.dataset.step != null) { S.step = Number(t.dataset.step); S.node = null; render(true); }
   else if (t.dataset.kind) { S.start.kind = t.dataset.kind; render(true); }
   else if (t.dataset.day != null) { S.start.day = t.dataset.day; S.start.sets = {}; S.start.resolved = null; resolveDay(); render(true); }
   else if (t.id === "go") startRun();
@@ -670,6 +868,10 @@ document.addEventListener("click", (ev) => {
   else if (t.id === "clean-no") { S.clean.ask = false; render(true); }
   else if (t.id === "again") startAgain();
   else if (t.id === "stop") { S.stopping = S.run; render(true); api(`/api/runs/${encodeURIComponent(S.run)}/stop`, {}).then(() => toast("Stopping the test. The system is switched off again before it ends.")).catch((e) => toast(e.message)); }
+});
+document.addEventListener("keydown", (ev) => {
+  const g = ev.target.closest && ev.target.closest(".tnode");
+  if (g && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); g.dispatchEvent(new MouseEvent("click", {bubbles: true})); }
 });
 document.addEventListener("change", (ev) => {
   const t = ev.target;
