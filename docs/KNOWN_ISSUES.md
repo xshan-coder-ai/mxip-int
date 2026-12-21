@@ -98,10 +98,19 @@ demo console settlement-file name regex (ci 50213384317, M32).
   Pinned by `ReversalIT.refusedReversalLeavesTheFeeSagaInManualReviewUntilResolved` (request → MANUAL_REVIEW, step
   HELD; refusal and a timer tick change nothing; `resolve` refuses one person or no evidence; `NOT_RECORDED` → PAID
   with a new DUE REGISTER step, attempt 2, its event in the outbox). Runs in CI only (Maven is blocked here).
+- **`resolve` with a held step (bug, fixed).** The first CI run of that test (50873895662, `7c23eaa`) failed:
+  `resolve NOT_RECORDED` on a MANUAL_REVIEW saga with a HELD step threw `DuplicateKeyException` on
+  `mx_one_live_step`, so no saga held by a payment correction or the review clock could be resolved that way.
+  `SagaService.resolve` now retires unsent steps (DUE or HELD → DONE, outcome `RESOLVED_<decision>`, journal
+  `STEP_RETIRED`) before it applies the decision (`SagaRepository.retireUnsentSteps`). No other test or e2e case
+  resolved a saga with a held step, which is why it went unseen.
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even
   when nothing happened at CPR (P-018 costs).
+- A step held for a CPR window (`CPR_WINDOW`) whose saga meanwhile went to MANUAL_REVIEW is released to DUE when the
+  window ends. It cannot run (claims need PAID or LATE_REG_REQUESTED) and `resolve` retires it, but it is re-driven
+  while it waits. Unchanged.
 
 ## M37 First-install migration trap, replica-following PDB, alert test coverage (2026-12-18)
 

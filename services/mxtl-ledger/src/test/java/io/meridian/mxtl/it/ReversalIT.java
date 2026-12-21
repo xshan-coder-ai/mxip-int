@@ -249,7 +249,8 @@ class ReversalIT {
     /**
      * P-018: a reversal request on a fee payment moves a PAID saga to MANUAL_REVIEW with its step held
      * (PAYMENT_CORRECTION); NGB's refusal returns the payment but leaves the saga there, steps still held, through the
-     * timers too; only the four-eyes resolve on CPR's written answer (NOT_RECORDED) takes it out: PAID with a new step.
+     * timers too; only the four-eyes resolve on CPR's written answer (NOT_RECORDED) takes it out: the held step is retired
+     * (DONE, RESOLVED_NOT_RECORDED) and the saga is PAID with a new step.
      */
     @Test
     void refusedReversalLeavesTheFeeSagaInManualReviewUntilResolved() throws Exception {
@@ -297,7 +298,11 @@ class ReversalIT {
                 "CPR letter 2026-12-21: no registration recorded for this business reference");
         assertEquals(200, resolved.status(), resolved.detail());
         assertEquals("PAID", sagaState(sagaId));
-        assertEquals("HELD", stepStatus(step1));                                   // the held step is not reused
+        assertEquals("DONE", stepStatus(step1));                // the held step is retired by the decision, not reused
+        assertEquals("RESOLVED_NOT_RECORDED", jdbc.sql("SELECT outcome FROM mx_saga_step WHERE step_id = :s")
+                .param("s", step1).query(String.class).single());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_saga_journal WHERE saga_id = :s AND step_id = :st AND entry_type = 'STEP_RETIRED'")
+                .param("s", sagaId).param("st", step1).query(Integer.class).single());
         String step2 = jdbc.sql("SELECT step_id FROM mx_saga_step WHERE saga_id = :s AND step_id <> :old")
                 .param("s", sagaId).param("old", step1).query(String.class).single();
         assertEquals("DUE", stepStatus(step2));

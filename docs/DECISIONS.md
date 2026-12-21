@@ -266,9 +266,14 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   payment gets a four-eyes reversal request goes to MANUAL_REVIEW with its step HELD (`PAYMENT_CORRECTION`, claim
   refused `saga-not-runnable`); after NGB's refusal (payment back to COMPLETED) and a timer tick it is still
   MANUAL_REVIEW with the step HELD; `resolve` refuses one person and blank evidence (422); `resolve NOT_RECORDED`
-  moves it to PAID with a new DUE REGISTER step (attempt 2, its `saga.cpr_step` event in the outbox, claimable) while
-  the held step stays HELD. Only `CPR_WINDOW` holds are ever released (`CprWindowService`), so no timer frees a
-  `PAYMENT_CORRECTION` hold.
+  moves it to PAID with a new DUE REGISTER step (attempt 2, its `saga.cpr_step` event in the outbox, claimable).
+  Only `CPR_WINDOW` holds are ever released (`CprWindowService`), so no timer frees a `PAYMENT_CORRECTION` hold.
+- **Bug found by the proof, fixed with it:** `resolve` from MANUAL_REVIEW failed whenever the saga still had a HELD
+  step (any `PAYMENT_CORRECTION` or `REVIEW` hold): `NOT_RECORDED` inserted its new step while the held one still
+  counted as live on `mx_one_live_step` (S2), so the call threw `DuplicateKeyException` and the saga could not leave
+  review. `resolve` now first closes every live step not yet sent to CPR (DUE or HELD) as DONE with outcome
+  `RESOLVED_<decision>`, one `STEP_RETIRED` journal entry each (with both names), for all three decisions; OPEN
+  attempts are still refused (`attempt-open`). The test asserts the retired step and its journal entry.
 - **Revisit trigger:** refused reversals on fee payments becoming frequent, or a need for a four-eyes "release
   review" operation that restores the saga's last state from its journal without CPR evidence.
 

@@ -248,6 +248,18 @@ public class SagaRepository {
                 .param("r", reason).param("s", sagaId).update();
     }
 
+    /**
+     * Four-eyes resolve (P-018): the operators' decision supersedes every live step not yet sent to CPR (DUE or HELD,
+     * whatever held it), so it is closed DONE with the decision as outcome. Frees the one-live-step index for the step
+     * a NOT_RECORDED resolution creates. OPEN attempts are refused before this (attempt-open).
+     */
+    public java.util.List<String> retireUnsentSteps(String sagaId, String outcome) {
+        return jdbc.sql("""
+                UPDATE mx_saga_step SET status = 'DONE', outcome = :o, step_version = step_version + 1, deadline_at = NULL
+                 WHERE saga_id = :s AND status IN ('DUE','HELD') RETURNING step_id""")
+                .param("o", outcome).param("s", sagaId).query(String.class).list();
+    }
+
     public boolean hasOpenStep(String sagaId) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM mx_saga_step WHERE saga_id = :s AND status = 'OPEN')")
                 .param("s", sagaId).query(Boolean.class).single();

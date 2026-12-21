@@ -576,7 +576,16 @@ public class SagaService {
         ev.put("evidence", evidence);
         ev.put("operator", operator);
         ev.put("approver", approver);
-        switch (decision == null ? "" : decision) {
+        if (!Set.of("REGISTERED", "NOT_RECORDED", "WILL_NOT_REGISTER").contains(decision == null ? "" : decision)) {
+            return new OpResult(422, "validation", "decision", null);
+        }
+        // P-018: steps held (or released) while the saga waited are superseded by the decision; a NOT_RECORDED
+        // resolution's new step would otherwise collide with a held one on the one-live-step index (S2).
+        for (String retired : sagas.retireUnsentSteps(sagaId, "RESOLVED_" + decision)) {
+            sagas.journal(sagaId, "STEP_RETIRED", null, null, retired, null, "mxtl",
+                    Json.objectString(Map.of("decision", decision, "operator", operator, "approver", approver)));
+        }
+        switch (decision) {
             case "REGISTERED" -> move(s, REGISTERED, false, null, null, "RESOLVED_REGISTERED", ev);
             case "NOT_RECORDED" -> {
                 boolean late = sagas.lastStepKind(sagaId).map("LATE_REG"::equals).orElse(false);
