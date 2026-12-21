@@ -39,11 +39,14 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:
-      # Fixed lab cookie, read by the broker and by the health check's CLI alike, so neither has to create
-      # /var/lib/rabbitmq/.erlang.cookie. Without it the health check (docker exec, as root) could create the file
-      # before the broker and the broker then failed at boot with ".erlang.cookie: eacces" (seen in CI and locally,
-      # now and then). Lab only; the k8s charts mount the cookie from a secret.
+      # Fixed lab cookie given to the broker's and the CLI's Erlang VMs as -setcookie, so neither reads or creates
+      # /var/lib/rabbitmq/.erlang.cookie. Otherwise the health check (docker exec, as root) can create that file
+      # before the broker, which then fails at boot with ".erlang.cookie: eacces". RABBITMQ_ERLANG_COOKIE alone does
+      # not prevent this: both VMs start distribution (and read or create the file) before applying it. Reproduced
+      # 3/3 with it and 0/3 with -setcookie (scratch/rabbit-cookie-race). Lab only; k8s mounts the cookie from a secret.
       RABBITMQ_ERLANG_COOKIE: mxip-lab-erlang-cookie-not-secret
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-setcookie mxip-lab-erlang-cookie-not-secret"
+      RABBITMQ_CTL_ERL_ARGS: "-setcookie mxip-lab-erlang-cookie-not-secret"
     volumes:
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro

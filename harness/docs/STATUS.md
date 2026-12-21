@@ -413,12 +413,15 @@ hint now names this cause in plain words and offers Clean up and Start again.
 - Still MXIP-side: the user's runs at 09:42 UTC again stopped on RabbitMQ's `.erlang.cookie: eacces`.
 
 
-## MXIP change, approved by the user: RabbitMQ gets a fixed lab cookie (2026-12-21)
-- `deploy/compose/docker-compose.yml`: the rabbitmq service sets `RABBITMQ_ERLANG_COOKIE` (a lab value). The broker and
-  the health check's `rabbitmq-diagnostics` (docker exec inherits the service environment) both use it, so neither
-  creates `/var/lib/rabbitmq/.erlang.cookie` and the start-up race behind "`.erlang.cookie: eacces`" / "rabbitmq
-  exited (1)" cannot happen. The only MXIP change of the harness work so far, made at the user's request.
-- To verify: MXIP's CI e2e job on main starts this compose file; then the next harness nightly e2e-main.
+## MXIP change, approved by the user: RabbitMQ gets a fixed lab cookie (2026-12-21, corrected)
+- First attempt (bc25508) set only `RABBITMQ_ERLANG_COOKIE`. It did **not** fix the race: the local run
+  `2026-12-21T122454` (commit b8d6c8f) failed again with "`.erlang.cookie: eacces`". Both Erlang VMs (broker and the
+  health check's CLI) start distribution, which reads or creates the cookie file, before they apply that variable.
+- Fix: the same lab value passed as `-setcookie` to both VMs (`RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS`,
+  `RABBITMQ_CTL_ERL_ARGS`; docker exec inherits them), so no VM touches the file.
+- Proof: a scratch workflow (branch `scratch/rabbit-cookie-race`, run 50801151928) runs the health check as root
+  every 0.2 s from the container's first second: no setting 0/3 up, `RABBITMQ_ERLANG_COOKIE` only 0/3 up (eacces
+  every time), `-setcookie` 3/3 up.
 
 ## Performance review (2026-12-21)
 Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on live runs against the real mocks.
