@@ -269,6 +269,35 @@ class RunnerTraceTest(unittest.TestCase):
         self.assertEqual(v["verdict"], "PASS")
         self.assertIn("## Trace", (out / "summary.md").read_text())
 
+    def _steps_for(self, report, script, cases=None):
+        t, base = self.make(self.SRC)
+        g = {"stack": "main", "order": 1, "command": "bash s/g1.sh", "report": report}
+        if cases:
+            g["cases"] = cases
+        (base / "harness/targets/demo/groups.yaml").write_text(yaml.safe_dump({"stacks": {"main": {"env": "compose"}}, "groups": {
+            "g1": g, "ora": {"stack": "main", "order": 2, "kind": "oracle", "command": "bash s/oracle.sh"}}}))
+        (base / "sut/s/g1.sh").write_text(script)
+        m, v, out = runner.run(runner.parse(["--profile", "ci", "--reports", str(base / "reports")]), runner.lint.Target(t.dir))
+        return [(e["event"], e.get("scenario"), e["ts"]) for e in (json.loads(x) for x in (out / "trace.jsonl").read_text().splitlines())
+                if e["kind"] == "step" or e["event"] == "group_started"]
+
+    def test_whole_group_starts_all_its_checks_with_the_group(self):
+        steps = self._steps_for("whole", "sleep 0.3; exit 0\n")
+        names = [(e, s) for e, s, _ in steps]
+        self.assertEqual(names[:3], [("group_started", None), ("case_started", "RN-A"), ("case_started", "RN-B")])
+        self.assertEqual(names[3:], [("case_passed", "RN-A"), ("case_passed", "RN-B")])
+
+    def test_selftest_starts_the_next_check_after_each_result_line(self):
+        steps = self._steps_for("selftest", "sleep 0.2; echo '== First: PASS'; sleep 0.4; echo '== Second: PASS'; exit 0\n",
+                                cases={"A": "First", "B": "Second"})
+        names = [(e, s) for e, s, _ in steps]
+        self.assertEqual(names, [("group_started", None), ("case_started", "RN-A"), ("case_started", "RN-B"),
+                                 ("case_passed", "RN-A"), ("case_passed", "RN-B")])
+        ts = {(e, s): t for e, s, t in steps}
+        gap = (runner.dt.datetime.fromisoformat(ts[("case_started", "RN-B")].replace("Z", "+00:00"))
+               - runner.dt.datetime.fromisoformat(ts[("case_started", "RN-A")].replace("Z", "+00:00"))).total_seconds()
+        self.assertGreater(gap, 0.15)   # B starts when A's result line is printed, not with the group
+
     def test_no_trace_keeps_runner_events_only(self):
         t, base = self.make(self.SRC)
         args = runner.parse(["--profile", "ci", "--no-trace", "--reports", str(base / "reports")])

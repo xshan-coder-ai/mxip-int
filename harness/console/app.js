@@ -289,12 +289,24 @@ function topoState_(scene) {
 function topoSvg(scene) {
   const t = S.meta.topology, M = topoState(scene), {ns, byId, status, hot, steps, hint} = M;
   if (!ns.length) return "";
-  const W = 108, H = 40, VW = 720, VH = 360, COL = 158, ROWY = [36, 160, 290];
+  const W = 108, H = 40, VW = 780, VH = 360, COL = 158, ROWY = [36, 160, 290];
   const P = {};
   for (const n of ns) {
     const x = 14 + n.x * COL, y = ROWY[Math.round(n.y)] ?? 36 + n.y * 125;
     P[n.id] = n.badge ? {badge: true, cx: x + W / 2, cy: y + H / 2, x: x + W / 2 - 15, y: y + H / 2 - 15, w: 30, h: 30}
                       : {cx: x + W / 2, cy: y + H / 2, x, y, w: W, h: H};
+  }
+  // Boundaries: each zone is a soft box around its parts with its name on top (callers | our system | who we call).
+  let zones = "";
+  const ZT = {client: ["#FFF7ED", "#FDBA74", "#C2410C"], system: ["#EEF2FF", "#A5B4FC", "#4338CA"], store: ["#ECFEFF", "#67E8F9", "#0E7490"],
+              mock: ["#F5F3FF", "#C4B5FD", "#6D28D9"], fault: ["#FEF2F2", "#FCA5A5", "#B91C1C"], oracle: ["#F0FDF4", "#86EFAC", "#15803D"]};
+  for (const z of t.zones || []) {
+    const ps = (z.nodes || []).map((id) => P[id]).filter(Boolean); if (!ps.length) continue;
+    const x0 = Math.min(...ps.map((q) => q.x)) - 10, x1 = Math.max(...ps.map((q) => q.x + q.w)) + 10;
+    const y0 = Math.min(...ps.map((q) => q.y)) - 24, y1 = Math.max(...ps.map((q) => q.y + q.h)) + 10;
+    const [fill, line, ink] = ZT[z.tint] || ZT.system, name = S.simple ? (z.plain || z.label) : z.label;
+    zones += `<g class="tzone" data-zone="${esc(z.id)}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" rx="16" fill="${fill}" fill-opacity=".55" stroke="${line}" stroke-width="1.3" stroke-dasharray="6 5"/>`
+      + `<text x="${x0 + 12}" y="${y0 + 15}" font-size="9.5" font-weight="700" letter-spacing=".06em" fill="${ink}">${esc(name.toUpperCase())}</text></g>`;
   }
   const focus = S.node && byId[S.node] ? S.node : null;
   const near = new Set(focus ? [focus] : []);
@@ -370,7 +382,7 @@ function topoSvg(scene) {
   return `<svg class="topo" viewBox="0 0 ${VW} ${VH}" role="group" aria-label="Map of the system${M.animate ? ", live" : ""}" font-family="Inter, system-ui, sans-serif">
     <defs><filter id="tglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
     <pattern id="tdots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#E5E8EF"/></pattern></defs>
-    <rect width="${VW}" height="${VH}" rx="14" fill="url(#tdots)"/>${lines}${texts}${boxes}</svg>`;
+    <rect width="${VW}" height="${VH}" rx="14" fill="url(#tdots)"/>${zones}${lines}${texts}${boxes}</svg>`;
 }
 function topoLegend(scene) {
   const anim = topoState(scene).animate;
@@ -537,7 +549,7 @@ function viewHome(i) {
     const k = b ? "bad" : checked || st === "ok" ? "ok" : "run";
     return `<span class="chip ${k}" style="font-size:12px;padding:4px 10px">${k === "ok" ? "✓ " : k === "bad" ? "✕ " : "● "}${esc(ruleWords(ch))}</span>`;
   }).join("");
-  const scene = liveTest ? "now" : "test";
+  const scene = liveTest || (i.running && !i.current) ? "now" : "test";   // while the run goes and no check is known to be running (start-up, between groups), show live traffic, not a blank map
   const reason = resultOf(S.sel)?.reason || c?.reason;
   // details: the selected step, or the part clicked on the map
   const dtab = S.node ? "node" : "step";
@@ -602,7 +614,7 @@ function viewHome(i) {
       <div class="col-foot"><span class="dim" style="font-size:12px;align-self:center">Safety rules:</span>${rules || '<span class="dim" style="font-size:12px">this check is not about money rules</span>'}</div>
     </section>
     <section class="card col" aria-labelledby="topo-h">
-      <div class="col-head" style="flex-direction:row;align-items:center;gap:12px;border:none"><div style="flex:1"><h2 id="topo-h" style="font-size:16px">Live topology</h2><div class="dim" style="font-size:12.5px">${liveTest ? "The parts this check uses light up. Dots are payments moving now." : "The parts this check used. Click a part to see what it does."}</div></div>
+      <div class="col-head" style="flex-direction:row;align-items:center;gap:12px;border:none"><div style="flex:1"><h2 id="topo-h" style="font-size:16px">Live topology</h2><div class="dim" style="font-size:12.5px">${liveTest ? "The parts this check uses light up. Dots are payments moving now." : scene === "now" ? "What is moving in the system right now. Dots are payments." : "The parts this check used. Click a part to see what it does."}</div></div>
         <div class="seg" role="group" aria-label="Words on the map"><button type="button" data-words="simple" aria-pressed="${S.simple}">Simple</button><button type="button" data-words="tech" aria-pressed="${!S.simple}">Engineer</button></div></div>
       <div style="flex:1;min-height:0;padding:0 12px;display:flex;align-items:center">${topoSvg(scene)}</div>
       <div style="padding:8px 18px 14px">${topoLegend(scene)}</div>

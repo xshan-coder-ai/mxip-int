@@ -426,23 +426,49 @@ def run(args, target, executor=default_exec, now=None):
     windows = []           # (start_ms, end_ms, stack, iteration, scenario, group, case) for trace attribution
 
     def case_watcher(ctx, g, members):
-        """on_line callback for a headers group: the first line naming a case starts it (case_started event)."""
+        """Live start marks for a group's cases (case_started events), so the console knows which checks are running.
+        headers: the first output line naming a case starts it. selftest: the first case starts with the group, and each
+        "== <title>: PASS|FAIL" line starts the next. whole: the group runs its cases as one, so all start with it.
+        Returns (begin, on_line, marks); only headers marks feed trace attribution, as before."""
+        mode = groups[g].get("report", "headers")
         labels = {}
         for sc in members:
             for lab in lint.case_labels(sc["driver"]["case"]):
                 labels.setdefault(lab, []).append(sc["id"])
-        marks = []
+        by_case = {}
+        for sc in members:
+            by_case.setdefault(sc["driver"]["case"], []).append(sc["id"])
+        titles = groups[g].get("cases") or {}
+        order = [c for c in titles if c in by_case] + sorted(c for c in by_case if c not in titles)
+        marks, started = [], set()
+
+        def start(case, sids):
+            for sid in sids:
+                if sid not in started:
+                    started.add(sid)
+                    col.emit(ctx, "step", "case_started", group=g, case=case, scenario=sid, detail={"scenarios": sids})
+
+        def begin():
+            if mode == "whole":
+                for c in order:
+                    start(c, by_case[c])
+            elif mode == "selftest" and order:
+                start(order[0], by_case[order[0]])
 
         def on_line(ms, line):
-            if groups[g].get("report", "headers") != "headers" or not labels:
+            if mode == "selftest":
+                for i, c in enumerate(order[:-1]):
+                    if re.match(rf"^== {re.escape(titles.get(c, c))}: (PASS|FAIL)\s*$", line.strip()):
+                        start(order[i + 1], by_case[order[i + 1]])
+                return
+            if mode != "headers" or not labels:
                 return
             x = expand_ranges(line)
             for lab, sids in labels.items():
                 if lab not in {m[1] for m in marks} and label_seen(lab, x):
                     marks.append((ms, lab, sids))
-                    col.emit(ctx, "step", "case_started", group=g, case=lab, scenario=sids[0],
-                             detail={"scenarios": sids})
-        return on_line, marks
+                    start(lab, sids)
+        return begin, on_line, marks
 
     by_group = {}
     for s in catalogue["scenarios"].values():
@@ -528,9 +554,10 @@ def run(args, target, executor=default_exec, now=None):
                                                                case=s["driver"]["case"])
                     continue
                 cases = sorted({s["driver"]["case"] for s in members}) or ["(group)"]
-                on_line, marks = case_watcher(ctx, g, members)
+                begin, on_line, marks = case_watcher(ctx, g, members)
                 g_start = tracing.now_ms()
-                col.emit(ctx, "meta", "group_started", group=g)
+                col.emit(ctx, "meta", "group_started", group=g, detail={"scenarios": [s["id"] for s in members]})
+                begin()
                 rc, out, secs = executor(d["command"], cwd, env, args.timeout, out_dir / "logs" / f"{it}-{g}.log",
                                          on_line=on_line)
                 if STOP.is_set():         # the stop signal ended this group too: its cases did not run to the end

@@ -450,3 +450,18 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   calls `apim_import` / `apim_publish`; a retry imports with `--update`, so it updates instead of colliding.
 - Checked: `bash -n`, `tests/ci/test_apictl_retry.sh` all pass. Full compose run: MXIP CI e2e job, then a local run.
 
+## Live topology: boundaries, and interaction while checks run (2026-12-21)
+- Boundaries: `console.topology.zones` (new, generic; checked by `validate_console`: known nodes, one zone each) draws a
+  soft box around Callers | Our system (MXIP) | NGB & CPR. Test tools stay outside; the fault proxy sits on the
+  crossing to the bank. Nodes moved to give each zone its own columns.
+- No interaction while tests ran (user's live run `2026-12-21T141911`): groups reported `whole` or `selftest`
+  (baseline, demo-basic, demo-reset-wait) never emitted `case_started`, only their results at the end, so for the
+  first ~5 minutes no check was "running" and the map showed every part "Not used" with no moving lines.
+  - Runner: `whole` groups start all their checks with the group; `selftest` starts the first with the group and each
+    next one at the previous "== <title>: PASS|FAIL" line; `case_started` is emitted per scenario; `group_started`
+    lists its scenarios. Trace attribution windows unchanged. Tests: two new runner tests.
+  - Console: while a run goes and no check is known to be running (start-up, between groups), the map shows live
+    traffic instead of a blank map.
+  - Replayed the user's real run at 14:21:30 (mid-baseline): old console 0 moving lines, all "Not used"; new 5 lit
+    paths with moving dots (both with old and with new runner events).
+

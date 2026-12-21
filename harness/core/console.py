@@ -80,6 +80,15 @@ def lint_console(cfg, target=None, scenario_ids=None, checks=None, presets=None)
         for end in ("from", "to"):
             if e.get(end) not in nodes:
                 errs.append(f"console: edge {e.get('from')} -> {e.get('to')}: unknown node {e.get(end)!r}")
+    zoned = {}
+    for z in (con.get("topology") or {}).get("zones", []):
+        for n in z.get("nodes", []):
+            if n not in nodes:
+                errs.append(f"console: zone {z.get('id')!r}: unknown node {n!r}")
+            elif n in zoned:
+                errs.append(f"console: node {n!r} is in zones {zoned[n]!r} and {z.get('id')!r}")
+            else:
+                zoned[n] = z.get("id")
     for comp, node in (con.get("components") or {}).items():
         if node not in nodes:
             errs.append(f"console: component {comp!r} maps to unknown node {node!r}")
