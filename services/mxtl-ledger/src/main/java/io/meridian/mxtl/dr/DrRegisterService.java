@@ -31,8 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
  *       only four-eyes, operator and approver both verified; the holds end with the entry.</li>
  * </ul>
  * An unlisted MXE record stays UNMATCHED_BANK_RECORD and is never re-sent (D-CH33-3 (4)). Recreating the row and the
- * DR attempt are runbook steps (M11), and enforcing holds on the accept and claim paths extends D-011/D-016/D-021,
- * which this milestone leaves unchanged.
+ * DR attempt are runbook steps (M11). Holds are enforced elsewhere (P-010, extending D-011/D-016/D-021): the accept
+ * path refuses a held key or reference with 409 dr-hold (LedgerRepository.drHeld), claims and re-drive skip held rows,
+ * and the runbook's resume leaves them held until their entry ends.
  */
 @Service
 public class DrRegisterService {

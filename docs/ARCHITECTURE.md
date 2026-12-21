@@ -156,6 +156,7 @@ stateDiagram-v2
   SETTLED --> REVERSAL_PENDING: REVERSAL_REQUESTED
   REVERSAL_PENDING --> REVERSED: matched REV record (REVERSAL_CONFIRMED)
   REVERSAL_PENDING --> SETTLED: REVERSAL_REFUSED (back to the state before)
+  REVERSAL_PENDING --> COMPLETED: REVERSAL_REFUSED (back to the state before)
   COMPLETED --> REVERSAL_PENDING
   REVERSAL_PENDING --> REVERSED
 ```
@@ -174,17 +175,22 @@ REFUND transaction released by two people. An unknown is never compensated (CH-1
 
 **Settlement import (M5, CH-40).** `SettlementFileTask` lists NGB's folder over SFTP (File connector 7.x,
 read-only, host key pinned), asks MXTL which marked file is next, reads marker and data and posts the raw bytes;
-MXTL verifies the SHA-256, parses TBL-CH40-03 strictly (quarantine on any error, HELD on a sequence gap),
-stages records, and `ReconService` classifies each one (`mx_recon_classify`) and acts per TBL-CH40-04.
+MXTL verifies the SHA-256 against the marker (a mismatch is a partial transfer: 422, nothing stored, MI pulls
+again), parses TBL-CH40-03 strictly (quarantine on any parse or register error, HELD on a sequence gap), stages
+records, and `ReconService.classify` (the handbook's `mx_recon_classify`, in Java) classifies each one and acts per
+TBL-CH40-04. The second pass (COMPLETED rows missing from the file) waits while an earlier file is HELD, and while
+an earlier QUARANTINED file is within the missing tolerance of the file's business date (a quarantined file has no
+parsed business date, so its received date counts); past the tolerance the quarantined file no longer blocks it.
 
 **Reversals (M6, CH-40 D-CH40-3).** A reversal undoes a posting that should not exist and needs NGB's evidence:
 operations request it four-eyes (refused while the NGB profile's `reversal_mechanism` is `unknown`, or with a
-linked refund), NGB's REV record confirms it, NGB's written refusal returns the row. A refund and a reversal never
+linked refund), NGB's REV record confirms it (or operations confirm it four-eyes on NGB's letter or REV record),
+NGB's written refusal returns the row to COMPLETED or SETTLED, as before the request. A refund and a reversal never
 both: a REV for a refunded payment opens a P1 `REFUND_AND_REVERSAL` break. MI's settlement task ticks on a fixed
 trigger and takes MXTL's poll slot with its environment's cadence (`ngb.sftp.poll.seconds`).
 
 **Break workflow (M7, CH-40 §6).** Every break is owned, timed and evidenced in `mx_recon_break` with an
-append-only `mx_break_event` trail. A payment leaves RECON_EXCEPTION only through `mx_resolve`: a four-eyes
+append-only `mx_break_event` trail. A payment leaves RECON_EXCEPTION only through `mx_resolve` (`BreakService.resolve`, in Java): a four-eyes
 MANUAL_RESOLUTION applied when a proposal is approved (write-offs need two finance approvers), to the state the
 payment's own evidence proves (NGB's posting, REV record or letter). TIMING breaks close themselves when a later
 record matches; overdue breaks escalate. MI reports settlement-pull faults to MXTL, which exposes them as metrics.
@@ -203,13 +209,14 @@ sequence gap within a business year; it escalates like any break and closes itse
 NGB's sequence restarts every business year; one regular file per (year, sequence).
 
 **DR lost-window register (M10, CH-40 §6.3).** After a full-mode failover, Orbit Pay's list is loaded as entries
-holding their mx_txn_id and partner reference. Reconciliation proposes (a record with the derived e2e_id: MATCHED;
+holding their mx_txn_id, partner reference and, when listed, idempotency key. Reconciliation proposes (a record with the derived e2e_id: MATCHED;
 one unmatched record of equal amount and creditor: CANDIDATE; nothing by T+1 10:00: ESCALATED); people decide,
 four-eyes with verified tokens: Present citing the record, or Absent after the finality window on NGB's letter. The
 holds end with their entry. NGB holidays are part of the calendar used by both registers.
 
 **DR failover (M11, CH-33).** DC2 runs a streaming replica; on disaster DC1 is fenced, DC2 promoted and MXTL starts on
-it with the site hold on (no claims). The runbook (four-eyes, logged) declares the recovery mode, applies DR_EPOCH
+it with the site hold on (no claims) when `mxtl.dr.site-hold-on-start` is true (default false: the DR site must
+set it, as `deploy/compose/dr-site.yml` does with `MXTL_DR_SITE_HOLD_ON_START`). The runbook (four-eyes, logged) declares the recovery mode, applies DR_EPOCH
 (claim versions, webhook sequence floor and outbox identity past E), gives every pre-hold RECEIVED/SUBMITTING row a
 DR attempt resolved by inquiry, recreates Present lost-window entries under their mx_txn_id, and resumes dispatch.
 Held references and keys get `409 dr-hold`; held rows are never claimed (P-010).
@@ -221,7 +228,8 @@ before") without spending retries; a sweep re-triggers it. CPR operating windows
 the drain margin to the window end: no step event, claims refused, waiting saga clocks paused; at the end the paused
 time is added to the step clock and held steps are released once.
 
-**CPR window completion (M14).** While CPR is closed new fee quotes get 503 with Retry-After. After a window MXTL
+**CPR window completion (M14).** New fee quotes get 503 `cpr-window` with Retry-After as soon as a CPR window
+falls within the quote's validity plus the payment's resolution bound, so the cut-off starts before CPR closes. After a window MXTL
 asks for a test-permit call (MI's probe task calls CPR QuoteFee for the CPR test permit); held steps are released and
 clocks resumed only after an OK call completed after the window's end; past the end plus a grace the overrun resumes
 clocks and escalates while steps stay held. Windows can be cancelled or shortened four-eyes, never extended.

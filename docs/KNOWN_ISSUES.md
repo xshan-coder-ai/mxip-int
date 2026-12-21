@@ -56,6 +56,30 @@ Defects CI found in the same period (real failures, fixed in code, not flakes): 
 (nightly 49723442636); oracle O24 out-of-order outbox break (nightly 49764666870; fixed in M26, stress-tested in M27);
 demo console settlement-file name regex (ci 50213384317, M32).
 
+## M38 Second pass and quarantined files; docs aligned with the code walkthrough (2026-12-21)
+
+- **Quarantined files and the second pass (P-017).** The missing-in-file check ignored an earlier QUARANTINED file
+  (the query checked HELD only, though its comment named both). It now waits for such a file while the file is within
+  the missing tolerance of the business date (received date, as the file has no parsed business date), and stops
+  waiting after that. New `SecondPassQuarantineIT` covers both sides of the boundary.
+- **Comments brought up to date:** `SagaService` (CPR windows are driven), `ReconService` (corrections and the DR
+  re-read are built; `classify` is Java, not a database function), `DrRegisterService` (holds are enforced on accept,
+  claim and re-drive).
+- **`docs/ARCHITECTURE.md` aligned** with the walkthrough's section 4F: checksum mismatch stores nothing (422), quote
+  cut-off starts when a window falls within quote validity plus the resolution bound, DR site hold needs
+  `mxtl.dr.site-hold-on-start`, operations can confirm a reversal on NGB's letter, a refused reversal returns to
+  COMPLETED or SETTLED, DR holds include the idempotency key, `mx_recon_classify`/`mx_resolve` are Java methods.
+- **Verified in this workspace:** `make lint` (architecture lint, Spectral: 0 errors, one existing warning).
+- **Not run in this workspace:** `make test`: Maven Central and the CI mirror are both blocked by this workspace's
+  network settings, so the ledger build and `SecondPassQuarantineIT` run in CI only.
+
+### M38 limits
+- The Helm chart does not set `mxtl.dr.site-hold-on-start` (only `deploy/compose/dr-site.yml` sets
+  `MXTL_DR_SITE_HOLD_ON_START`); a Kubernetes DR site must set it in its values, or MXTL on DC2 can claim before the
+  runbook's `declare`.
+- `ReversalService.refuse` does not notify the fee saga; a saga moved to MANUAL_REVIEW by the reversal request stays
+  there after NGB refuses (people review it). Undocumented until now; unchanged.
+
 ## M37 First-install migration trap, replica-following PDB, alert test coverage (2026-12-18)
 
 - **First Dev install would have failed (P-016).** The migration Job is a `pre-install,pre-upgrade` hook and reads

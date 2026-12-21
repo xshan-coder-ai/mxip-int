@@ -23,9 +23,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Matching (D-CH40-2): key e2e_id, every field equal; only a full match settles; only a contradiction, or a
  * COMPLETED row still missing past the tolerance, opens RECON_EXCEPTION on an unflagged row; absence is never a
- * failure. Classification follows mx_recon_classify (CH-40 §5.1) branch by branch; actions follow TBL-CH40-04.
- * One record per transaction; a run first re-reads every record whose outcome is NULL (CARRY), so a crash costs
- * one run. Not built in the lab: lost-window register (UNMATCHED stays a break), corrections (`replaces`).
+ * failure. {@code classify} follows the handbook's mx_recon_classify (CH-40 §5.1) branch by branch (Java, not a
+ * database function); actions follow TBL-CH40-04. One record per transaction; a run first re-reads every record whose
+ * outcome is NULL (CARRY), so a crash costs one run. Labelled corrections (`replaces`) are reconciled after their
+ * original ({@code withdrawals}); UNMATCHED records are re-read each run, so a row recreated from the DR lost-window
+ * register (DrRunbookService) matches its waiting record.
  */
 @Service
 public class ReconService {
@@ -265,9 +267,18 @@ public class ReconService {
                 }).single();
         if (f.get("bd") == null || f.get("created") == null) return;
         LocalDate bd = (LocalDate) f.get("bd");
-        // Any earlier file still HELD or quarantined: no second pass yet.
-        boolean blocked = jdbc.sql("SELECT EXISTS (SELECT 1 FROM mx_settlement_file WHERE status IN ('HELD') AND business_date <= :bd)")
-                .param("bd", bd).query(Boolean.class).single();
+        // An earlier file still HELD blocks the second pass. So does an earlier QUARANTINED file, but only until the
+        // missing tolerance has passed since its date: its payments may be in it, yet a file nobody fixes must not stop
+        // missing-in-file detection for good. A quarantined file has no parsed business date (the parse failed), so its
+        // date is the day it was received (UTC); a fixed file is revalidated and staged under its real business date.
+        int tolerance = props.recon().missingToleranceDays();
+        boolean blocked = jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM mx_settlement_file
+                                WHERE (status = 'HELD' AND business_date <= :bd)
+                                   OR (status = 'QUARANTINED'
+                                       AND coalesce(business_date, CAST(received_at AT TIME ZONE 'UTC' AS date)) <= :bd
+                                       AND coalesce(business_date, CAST(received_at AT TIME ZONE 'UTC' AS date)) + :tol > :bd))""")
+                .param("bd", bd).param("tol", tolerance).query(Boolean.class).single();
         if (blocked) return;
         List<String[]> missing = jdbc.sql("""
                 SELECT t.mx_txn_id, t.e2e_id, CAST(t.completed_at AT TIME ZONE 'UTC' AS date)
@@ -280,7 +291,6 @@ public class ReconService {
                  FOR UPDATE OF t""")
                 .param("created", f.get("created")).param("bd", bd)
                 .query((rs, i) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).list();
-        int tolerance = props.recon().missingToleranceDays();
         for (String[] m : missing) {
             LocalDate expected = LocalDate.parse(m[2]);
             boolean past = !expected.plusDays(tolerance).isAfter(bd);

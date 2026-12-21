@@ -29,7 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * The permit-fee Process Manager (CH-45; D-026, D-CH45-1, D-CH45-2). The saga moves in the payment's own
  * transaction (S7); every CPR attempt is a fenced step row (S2); a refund needs CPR's definitive refusal (S1)
- * and exists once per saga (S3). Windows and paused clocks (D-CH43-2) are not driven in this build.
+ * and exists once per saga (S3). CPR operating windows (D-CH43-2, CprWindowService) refuse new quotes whose validity
+ * plus the payment's resolution bound reaches a window, refuse step claims while CPR is closed and hold new steps until
+ * the window ends; SagaTimers drives the window's pause and release before the saga timers.
  */
 @Service
 public class SagaService {

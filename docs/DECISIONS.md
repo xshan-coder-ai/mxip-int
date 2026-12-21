@@ -217,3 +217,21 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Revisit trigger:** a move from ESO to a CSI or agent-injected secret mechanism (see P-005), or Helm gaining ordered
   creation of normal resources before hooks.
 
+### P-017 A quarantined settlement file blocks the second pass only within the missing tolerance — Final (M38, requested by the owner 2026-12-21; refines CH-40 §5.2)
+- **Problem:** `ReconService.secondPass` (COMPLETED rows missing from a file) was meant to wait for any earlier HELD or
+  quarantined file, but its query checked only HELD. Payments carried by a quarantined file could get MISSING_IN_FILE
+  breaks and, past the tolerance, RECON_EXCEPTION, while NGB's file showing them sat in quarantine. Making a quarantined
+  file block unconditionally would have the opposite fault: one file nobody fixes stops missing-in-file detection for
+  every later file. Found in the code walkthrough (section 4F).
+- **Choice:** an earlier QUARANTINED file blocks the second pass while its date plus `mxtl.recon.missing-tolerance-days`
+  is after the reconciled file's business date; after that it no longer blocks. A quarantined file has no parsed
+  business date (the parse failed), so its date is the day it was received (UTC); a fixed file is revalidated four-eyes
+  and staged under its real business date. HELD files still block unconditionally.
+- **Costs:** a file whose second pass was skipped while blocked does not get one later (as before for HELD); its
+  missing rows are found by the next file's second pass. The received date is a proxy: a file received late blocks a
+  little longer, never shorter.
+- **Proof:** `SecondPassQuarantineIT` (tolerance 2): received 1 day before the business date blocks (no break, row
+  COMPLETED); received exactly 2 days before no longer blocks (MISSING_IN_FILE TIMING break, row COMPLETED).
+- **Revisit trigger:** NGB file IDs or business dates becoming recoverable from quarantined bytes, or a LOST_WINDOW-style
+  break for a quarantined file that outlives the tolerance.
+
