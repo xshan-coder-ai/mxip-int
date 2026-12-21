@@ -74,3 +74,15 @@
 - **Why:** CH-52 and CH-57 place the load profiles on LAB-5; a shared runner's limit is not the platform's.
 - **Costs:** P5 runs only when someone dispatches it and the mx-dev runner is online; the job does not set up Docker,
   Java or the images on mx-dev.
+
+### H-008 A plain-language console; the engineer console moves to /classic/ — Final (2026-12-21, approved mockups)
+- **Problem:** the M6 console spoke in scenario ids, check numbers and component names; people outside the team could
+  not tell what a run was doing or why it stopped.
+- **Choice:** a new main console (What's happening, Start a test, Follow a payment, Report card) whose every word about
+  the system comes from the target: `plain.yaml` for rules and scenarios, and `states`, `say`, `stop_hints`, `kinds`
+  and `days` in `target.yaml`. The six-screen console stays unchanged at `/classic/`. The lint checks the plain words
+  against the catalogue, oracle checks, suites, presets and nodes; the seam check keeps SUT names out of the code.
+- **Why:** the approved v2 mockups; plain words in target files keep `core/` and `console/` generic.
+- **Costs:** a test's steps are a plan, not live progress, because a driver group reports only when it ends; the
+  "what we saw" list and the map carry the live part. Scenarios without written steps show three generic phases.
+

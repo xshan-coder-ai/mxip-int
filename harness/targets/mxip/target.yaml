@@ -215,47 +215,111 @@ env:                                    # how resolved parameters reach MXIP's e
   NGB_LATENCY: {choose: lat, templates: {lognormal: "lognormal:{med}:0.6", fixed: "fixed:{med}", none: none}}
   HARNESS_SEED: "{seed}"
 # ---------------------------------------------------------------- console (core/console.py, harness/console)
-# What the generic console shows for this target: its name, the topology the Lifecycle and Overview screens draw (an
-# event lights the shortest path between its `from` and `to`, or its component's node), sample metrics for the stress
-# monitor (a `limit` draws the platform limit as a line), and the fault levels of the chaos screen.
+# What the generic console shows for this target, in words anyone can follow: its name, the parts of the system as a
+# journey map (an event lights the shortest path between its `from` and `to`, or its component's node), what each
+# state of a payment means, how to say each kind of event as a sentence, hints for why a stack stops, the kinds of
+# test and of day on "Start a test", and the metrics of the stress view. Scenario and rule wording: plain.yaml.
 console:
-  title: MXIP Harness
-  subtitle: Test and stress console
-  suites: {sunny: Sunny, rainy-edge: Rainy edge, rainy-partner: Rainy partner, stress: Stress, chaos: Chaos and DR}
+  title: MXIP Test Lab
+  subtitle: We test the payment system so real money stays safe
+  plain: plain.yaml
+  suites:
+    sunny: {name: Everyday payments, plain: "normal payments, receipts and permit fees"}
+    rainy-edge: {name: Mistakes at the front door, plain: "missing keys, repeats and bad requests"}
+    rainy-partner: {name: When the bank or a partner misbehaves, plain: "slow, silent or wrong answers"}
+    stress: {name: Busy days, plain: "lots of payments at once"}
+    chaos: {name: Disasters, plain: "parts switched off, a whole building lost"}
   topology:
     nodes:
-      - {id: partner,       label: Orbit Pay · k6,    role: client, x: 0, y: 1}
-      - {id: apim,          label: APIM gateway,      role: system, x: 1, y: 1}
-      - {id: mi,            label: MI,                role: system, x: 2, y: 1}
-      - {id: mxtl,          label: MXTL ledger,       role: system, x: 3, y: 0}
-      - {id: postgres,      label: Postgres,          role: store,  x: 4, y: 0}
-      - {id: rabbitmq,      label: RabbitMQ,          role: store,  x: 3, y: 1}
-      - {id: toxiproxy,     label: Fault proxy,       role: fault,  x: 3, y: 2}
-      - {id: ngb-mock,      label: NGB mock,          role: mock,   x: 4, y: 2}
-      - {id: cpr-mock,      label: CPR mock,          role: mock,   x: 4, y: 3}
-      - {id: orbitpay-mock, label: Webhook receiver,  role: mock,   x: 1, y: 3}
-      - {id: mxtl-dc2,      label: MXTL DC2,          role: system, x: 4, y: 1}
-      - {id: oracle,        label: Oracle,            role: oracle, x: 0, y: 3}
+      - {id: referee,       label: Payment oracle,     role: oracle, x: 0, y: 0, plain: The referee,         does: Checks no safety rule was broken,  what: "After each round of tests the referee reads the notebook and the bank's records and checks the safety rules: nobody is paid twice, no money disappears, every payment ends up finished."}
+      - {id: partner,       label: Orbit Pay · k6,     role: client, x: 0, y: 1, plain: The shop,            does: Asks to pay someone,               what: "A pretend shop that sends payment requests, like a real company would. In heavy tests it sends hundreds of payments a minute."}
+      - {id: apim,          label: APIM gateway,       role: system, x: 1, y: 1, plain: The front door,      does: Checks who is knocking,            what: "Every request comes in here first. The front door checks the shop's key and refuses anyone who is not allowed in, or who knocks too often."}
+      - {id: mi,            label: Micro Integrator,   role: system, x: 2, y: 1, plain: The organiser,       does: Sends each job to the right place, what: "Reads each request and decides what happens next: write it in the notebook, ask the bank, ask the permit office, or send the shop a receipt."}
+      - {id: mxtl,          label: MXTL ledger,        role: store,  x: 3, y: 0, plain: The notebook,        does: Remembers every payment,           what: "Writes down every payment and every change to it, in order. Because it never forgets, the same payment can never be made twice."}
+      - {id: mxtl-dc2,      label: MXTL DC2,           role: store,  x: 4, y: 0, plain: The backup notebook, does: A copy in a second building,       what: "A copy of the notebook kept somewhere else. If the first building has a disaster, we switch to this copy and keep going."}
+      - {id: toxiproxy,     label: Fault proxy,        role: fault,  x: 3, y: 1, plain: The trouble maker,   does: Breaks things on purpose,          what: "Sits on the road to the bank and makes trouble on purpose: slows answers, cuts the line, loses messages. That is how we prove the system copes with a bad day."}
+      - {id: ngb-mock,      label: NGB mock,           role: mock,   x: 4, y: 1, plain: The bank,            does: Moves the money and says yes or no, what: "A pretend bank that behaves like the real one. It moves the money and answers yes, no, or sometimes nothing at all, so we can test every answer."}
+      - {id: rabbitmq,      label: RabbitMQ,           role: store,  x: 2, y: 2, plain: The waiting line,    does: Holds jobs until someone is free,  what: "When many payments arrive at once they wait here in order, like a queue at a counter, so nothing is dropped and nobody pushes in."}
+      - {id: cpr-mock,      label: CPR mock,           role: mock,   x: 3, y: 2, plain: The permit office,   does: Issues permits for fees,           what: "A pretend government office. When someone pays a permit fee, the organiser asks this office to issue the permit, and refunds the money if it cannot."}
+      - {id: orbitpay-mock, label: Webhook receiver,   role: client, x: 1, y: 2, plain: The receipt,         does: Tells the shop how it ended,       what: "When a payment is finished, the shop gets a signed message saying how it ended, so it can tell its customer."}
     edges:
       - {from: partner, to: apim}
       - {from: apim, to: mi}
       - {from: mi, to: mxtl}
-      - {from: mxtl, to: postgres}
-      - {from: mxtl, to: rabbitmq}
-      - {from: rabbitmq, to: mi}
+      - {from: mxtl, to: mxtl-dc2, label: keeps a copy}
       - {from: mi, to: toxiproxy}
       - {from: toxiproxy, to: ngb-mock}
+      - {from: mi, to: rabbitmq}
       - {from: mi, to: cpr-mock}
       - {from: mi, to: orbitpay-mock}
-      - {from: postgres, to: mxtl-dc2, label: replication}
+      - {from: orbitpay-mock, to: partner, label: receipt goes back}
+      - {from: referee, to: mxtl, label: checks the notebook}
   components: {mxtl: mxtl, mxtl-dc2: mxtl-dc2, ngb-mock: ngb-mock, cpr-mock: cpr-mock, orbitpay-mock: orbitpay-mock,
-               toxiproxy: toxiproxy, rabbitmq: rabbitmq, oracle: oracle, harness: oracle}
+               toxiproxy: toxiproxy, rabbitmq: rabbitmq, oracle: referee, harness: referee, mi: mi, apim: apim, partner: partner}
+  # what a payment's state means, as the notebook's line would be read out
+  states:
+    RECEIVED: received
+    SUBMITTING: on its way to the bank
+    NOT_SENT: not sent (safe to send again)
+    UNKNOWN: in doubt (asking the bank)
+    COMPLETED: completed
+    FAILED: failed
+    SETTLED: settled (the bank's file agrees)
+    RECON_EXCEPTION: waiting for people to check
+    REVERSAL_PENDING: being reversed
+    REVERSED: reversed
+    REJECTED: refused
+    DELIVERED: delivered
+    UNDELIVERABLE: undeliverable
+  # each event as one sentence: the first rule that matches wins; {pay} is a short payment name, {state} its state words
+  say:
+    - {kind: state, component: mxtl, text: "The notebook marked payment {pay} as {state}"}
+    - {kind: call, component: ngb-mock, event: SubmitTransfer, text: "The bank was asked to pay {pay}"}
+    - {kind: call, component: ngb-mock, text: "We asked the bank about payment {pay}"}
+    - {kind: call, component: orbitpay-mock, text: "The shop got a receipt for payment {pay}: {state}"}
+    - {kind: call, component: cpr-mock, text: "The permit office was asked {event}"}
+    - {kind: fault, text: "The trouble maker changed the road to the bank"}
+  # why a stack usually stops: the first hint whose pattern is found in the reason or the diagnostics log
+  stop_hints:
+    - match: "still up|earlier run"
+      title: Leftovers from an earlier test are still running
+      plain: "A test from before did not finish cleaning up. Starting on top of it would give wrong results, so we stopped."
+      node: referee
+      try: ["Press Clean up, or run the command shown below", "Then start the test again"]
+    - match: "rabbitmq.*exited|rabbit.*failed to start|dependency rabbitmq"
+      title: The waiting line couldn't start
+      plain: "The waiting line shut down a few seconds after it was switched on. Every other part depends on it, so the test stopped safely. The payment code was never tested, so this does not mean it is broken."
+      node: rabbitmq
+      why: ["The computer ran low on memory or disk space", "Another program is already using the waiting line's door (port 5672)", "Leftovers from an earlier test confuse it"]
+      try: ["Close other heavy programs and start again", "Still stopped? Clear the leftovers, then start again", "Still stopped? Send the engineer details to the team"]
+    - match: "port is already allocated|address already in use"
+      title: Another program is using a door the system needs
+      plain: "One of the system's network doors (ports) is taken by another program, so a part could not start."
+      try: ["Close the other program, or restart the computer", "Then start the test again"]
+    - match: "no space left|disk"
+      title: The computer ran out of disk space
+      plain: "There was no room left to write, so the system could not start."
+      try: ["Free some disk space", "Then start the test again"]
+  # "Start a test": what to check (a selection) and how busy the day is (a built-in preset)
+  kinds:
+    - {id: quick, title: Quick check, text: "The most important everyday payments, like a normal payment and a refused one.", suites: [sunny], profile: ci}
+    - {id: everyday, title: Everyday payments, text: "Everything a shop and a bank do on a normal day, including mistakes the shop might make.", profile: ci}
+    - {id: trouble, title: When things go wrong, text: "The bank is slow, silent or down, messages get lost. The system must never pay twice.", suites: [rainy-partner]}
+    - {id: busy, title: A very busy day, text: "Lots of payments at once, to see how much the system can carry before it slows down.", suites: [stress]}
+    - {id: disaster, title: A disaster drill, text: "Switch off a whole building and carry on from the backup copy. Runs on the lab computer only.", profile: drill}
+  days:
+    - {preset: P1, title: Normal day, text: "10 payments a second for an hour", shape: [3, 5, 7, 8, 8, 8, 8, 8, 8, 8]}
+    - {preset: P2, title: Month-end rush, text: "25 a second, then a little more, to find the limit", shape: [4, 7, 9, 10, 11, 12, 12, 13, 14, 14]}
+    - {preset: P3, title: Slow bank, text: "The bank takes 14 seconds to answer for half an hour", shape: [8, 8, 8, 8, 8, 8, 8, 8, 8, 8]}
+    - {preset: P4, title: Long day, text: "Eight hours of normal traffic with a short rush", shape: [8, 8, 8, 13, 8, 8, 8, 8, 8, 8]}
+    - {preset: P5, title: Sudden crowd, text: "50 a second, then a jump to 70. Lab computer only.", shape: [5, 9, 12, 12, 12, 17, 18, 12, 12, 12]}
+    - {preset: P6, title: Bank is down, text: "The bank does not answer at all for a while", shape: [8, 8, 8, 1, 1, 1, 1, 8, 8, 8]}
   metrics:
-    - {id: in_flight, title: NGB calls in flight, event: in_flight, field: in_flight, limit: L, unit: calls}
-    - {id: queues, title: Queue depth, event: queue_depth, field: messages, series: name, unit: messages}
-    - {id: submits, title: NGB submissions (cumulative), event: in_flight, field: submits, unit: calls}
+    - {id: in_flight, title: Bank requests at once, event: in_flight, field: in_flight, limit: L, unit: requests}
+    - {id: queues, title: Jobs in the waiting line, event: queue_depth, field: messages, series: name, unit: jobs}
+    - {id: submits, title: Payments sent to the bank (total), event: in_flight, field: submits, unit: payments}
   fault_levels:
-    app: Mock modes (NGB, CPR, Orbit Pay)
-    http: Mock responses (WireMock stubs)
-    tcp: Fault proxy toxics
-    platform: Container and node faults
+    app: Pretend partners answer badly on purpose
+    http: Pretend partners send error answers
+    tcp: The trouble maker slows or cuts the road
+    platform: Servers or buildings are switched off

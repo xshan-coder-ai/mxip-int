@@ -122,24 +122,30 @@ python3 harness/core/ci_plan.py nightly --suite sunny,rainy-edge,rainy-partner -
 python3 harness/core/console.py --port 8765      # the same server on its own
 ```
 
-A dependency-free browser console (`harness/console`: one HTML page, one script, one stylesheet) served by
-`core/console.py` (Python standard library) on loopback only. Six screens:
+A dependency-free browser console served by `core/console.py` (Python standard library) on loopback only. The
+main console (`harness/console/`) is written so anyone can follow a test; the earlier engineer console stays at
+`/classic/` with its six screens (overview, live monitor, stress setup, failure injection, lifecycle, results).
 
 | Screen | What it shows |
 |---|---|
-| Overview | run state and progress, suites, pass count, trace events, the first metric with a limit, oracle; live topology (hops of the last 10 s while running, every hop of a finished run); event stream; faults; run list |
-| Live monitor | the run's preset with each value's origin and the driver environment; traffic seen by the mocks and the ledger; every target metric over time with its platform limit and breaches; calls by hop; pass criteria |
-| Stress setup | built-in (read-only) and saved presets; every parameter with its origin, range and help, checked live through the preset engine; platform limits (read-only); save as preset; the scenario catalogue with filters (suite, profile, env, change class, implemented, text) and run selected (dry run by default) |
-| Failure injection | fault-carrying scenarios by level, with their oracle checks and runner pins; queue and run them; the faults of the selected run and what followed each one (60 s propagation on the topology) |
-| Lifecycle | every transaction in the trace; one transaction's steps, events, final state and the checks of its scenario; replay of the whole run on the topology (play, speed, scrubber) |
-| Results | verdict, outcome ring, suites, failures to fix with the re-run command, scenario results (filters, search), JUnit, oracle runs, baseline diff, coverage matrix, report files |
+| What's happening | one sentence on where the run stands, progress (passed, did not work, running, still to go); the test running now with its plain title, why it matters, its steps (click a step for what should happen and what we saw) and the safety rules it checks; key numbers; the journey map; "what just happened" in sentences; what comes next. A run that stopped before testing shows the plain reason, why it usually happens, what to try, the red part on the map and the diagnostics log |
+| Start a test | two questions (what to check, how busy the day is), a summary, practice run by default; parameters folded for engineers, limits read-only |
+| Follow a payment | one payment's numbered steps with the part of the system and time of each, its path on the map, and the rules of its test |
+| Report card | outcome ring, verdict sentence, things to look at with "money safe?", each kind of check, every safety rule kept or broken, coverage, files and logs |
 
+- **Journey map:** the target's parts on a grid, each with a plain name, what it does and a longer note; status
+  (working, busy, stopped, waiting, done) from recent events; payments moving on active paths; click a part for its
+  panel; simple or engineer words. Moving dots stop with `prefers-reduced-motion`.
+- **Plain words:** `targets/<name>/plain.yaml` gives each safety rule and scenario a plain sentence (scenarios can add
+  steps as `[title, what should happen]`); `target.yaml` `console:` gives state words, sentence rules for events
+  (`say`), stop hints (a regex on the failure reason or diagnostics log, the part, why and what to try), kinds of test
+  and busy days. The lint checks that every word refers to a real scenario, check, suite, preset and node.
 - **Replay and live:** a finished run is read from `trace.jsonl`. While `run.sh` runs, the runner appends every kept
   event (same scrubbing and sampling as the trace) to `reports/<run-id>/live.jsonl` and writes the manifest with
   `state: running`; the console follows that file over Server-Sent Events and reloads the run when it finishes. The
   live file is deleted at the end, so only the linted `trace.jsonl` stays.
-- **Generic:** title, suite labels, topology (nodes, edges, which event component lights which node), metrics and
-  fault levels come from the target's `console:` section in `target.yaml`; the lint checks it, and the core seam check
+- **Generic:** title, suite labels, topology (nodes, edges, which event component lights which node), metrics,
+  fault levels and every plain word come from the target's `console:` section in `target.yaml`; the lint checks it, and the core seam check
   covers `harness/console` too. An event with `from` and `to` lights the shortest path between them.
 - **Safety:** loopback addresses only; requests with a non-loopback `Host` header are refused (DNS rebinding); every
   POST needs the per-start token from `/api/meta`; runs are started only with validated options (known profile,

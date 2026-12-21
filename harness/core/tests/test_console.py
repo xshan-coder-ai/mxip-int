@@ -20,7 +20,12 @@ import test_runner  # noqa: E402  (module import: its TestCase is not collected 
 import tracer  # noqa: E402
 
 sc = test_runner.sc
-CONSOLE = {"title": "Demo Harness", "subtitle": "fake", "suites": {"rainy-partner": "Rainy partner"},
+CONSOLE = {"title": "Demo Harness", "subtitle": "fake", "suites": {"rainy-partner": {"name": "When partners misbehave"}},
+           "plain": "plain.yaml", "states": {"COMPLETED": "completed"},
+           "say": [{"kind": "state", "text": "The notebook marked {pay} as {state}"}],
+           "stop_hints": [{"match": "rabbit", "title": "The waiting line couldn't start", "plain": "It stopped.", "node": "gw"}],
+           "kinds": [{"id": "all", "title": "Everything", "suites": ["rainy-partner"]}],
+           "days": [{"preset": "B1", "title": "Normal day"}],
            "topology": {"nodes": [{"id": "gw", "label": "Gateway", "role": "system", "x": 0, "y": 0},
                                   {"id": "bank", "label": "Bank mock", "role": "mock", "x": 1, "y": 0}],
                         "edges": [{"from": "gw", "to": "bank"}]},
@@ -40,6 +45,8 @@ class ConsoleTest(unittest.TestCase):
         t.update(console=CONSOLE, parameters={"rate": {"type": "int", "min": 1, "max": 50, "default": 5, "group": "load"}},
                  limits={"L": {"value": 8, "env": "BANK_L", "source": "fixture"}})
         (h / "target.yaml").write_text(yaml.safe_dump(t))
+        (h / "plain.yaml").write_text(yaml.safe_dump({"rules": {}, "scenarios": {
+            "RN-A": {"title": "A payment goes through", "why": "The basic job.", "steps": [["Ask", "It is accepted"], ["Pay", "The bank says yes"]]}}}))
         (h / "presets/builtin").mkdir(parents=True)
         (h / "presets/builtin/B1.yaml").write_text(yaml.safe_dump({"name": "B1", "builtin": True, "title": "Base", "values": {"rate": 10}}))
         self.target = runner.lint.Target(h)
@@ -101,6 +108,10 @@ class ConsoleTest(unittest.TestCase):
         bad = {"limits": {}, "console": {"topology": {"nodes": [{"id": "a"}, {"id": "a"}], "edges": [{"from": "a", "to": "z"}]},
                                          "components": {"x": "nope"}, "metrics": [{"id": "m", "limit": "L"}]}}
         self.assertEqual(len(console.lint_console(bad)), 4)
+        h = self.target.dir
+        (h / "plain.yaml").write_text(yaml.safe_dump({"rules": {"O99": "x"}, "scenarios": {"NOPE": {"title": "t"}, "RN-A": {"why": "no title"}}}))
+        errs = console.lint_console(yaml.safe_load((h / "target.yaml").read_text()), self.target, {"RN-A", "RN-B"}, {"O1"}, {"B1"})
+        self.assertEqual(len(errs), 3, errs)
 
     def test_static_and_meta(self):
         st, page = self.req("GET", "/")
@@ -113,6 +124,15 @@ class ConsoleTest(unittest.TestCase):
         st, cat = self.req("GET", "/api/catalogue")
         self.assertEqual([s["id"] for s in cat["scenarios"]], ["RN-A", "RN-B"])
         self.assertEqual(cat["scenarios"][0]["stack"], "main")
+        a = next(x for x in cat["scenarios"] if x["id"] == "RN-A")
+        self.assertEqual((a["plain_title"], a["why"], len(a["steps"])), ("A payment goes through", "The basic job.", 2))
+        b = next(x for x in cat["scenarios"] if x["id"] == "RN-B")
+        self.assertEqual(b["plain_title"], b["title"])                      # falls back to the engineer title
+        self.assertEqual(m["stop_hints"][0]["node"], "gw")
+        self.assertEqual(m["kinds"][0]["id"], "all")
+        st, page = self.req("GET", "/classic/")
+        self.assertEqual(st, 200)
+        self.assertIn(b"/classic/app.js", page)
         st, ps = self.req("GET", "/api/presets")
         self.assertEqual(ps[0]["name"], "B1")
 

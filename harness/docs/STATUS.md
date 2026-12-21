@@ -244,3 +244,14 @@ check, limit or drain time was changed.
   reads again after errors emits `source_ok`. The console decides a source's status by its latest read ("readable, no
   records yet", with a note that it failed while the stack was starting), counts only sources whose latest read
   failed as not readable, and says "not readable yet" while a run is live. CI annotations do the same.
+
+## M7 plain-language console (2026-12-21)
+- New main console from the approved v2 mockups; classic console at `/classic/`; plain words in
+  `targets/mxip/plain.yaml` (32 rules, 119 scenarios, steps for 8) and `target.yaml` `console:`.
+- Checked: core tests 93 passed; lint PASS; seam PASS; `node --check` on both consoles (CI now checks both).
+- Browser check (headless Chrome, no page errors) on demo runs: finished with failures, all green, practice run, a run
+  stopped by RabbitMQ exiting (stop hint matched, red part on the map, diagnostics shown), a live run followed over
+  SSE (167 → 1006 events, then reloaded as PASS), Start a test practice run, map words toggle and part panel.
+- Not checked: a live run against the real stack in this console (Docker run of the previous milestone used the
+  classic console).
+

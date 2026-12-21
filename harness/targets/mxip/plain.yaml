@@ -1,0 +1,440 @@
+# Plain words for the console (core/console.py, harness/console): what each test and each safety rule means for
+# someone who has never seen the code. The console falls back to a scenario's own title where one is missing.
+# scenarios.<id>: title (a short sentence), why (why we test it), steps (optional: [title, should] pairs, in order)
+# rules.<check>: one short promise, as the person reading the report would say it
+
+rules:
+  O1: Nobody is paid twice
+  O2: Every answer to the shop matches what really happened
+  O4: A payment is only marked failed with proof
+  O5: The bank's records and the notebook agree
+  O9: Every receipt tells the truth
+  O10: Every change to a payment is written down
+  O11: A permit fee is never both granted and refunded
+  O12: A payment is only settled when the bank's file matches
+  O13: A payment is only reversed with the bank's proof
+  O14: Every problem is closed by two people
+  O15: Problems are fixed only through the proper route
+  O16: Corrected bank files never undo anything by themselves
+  O17: Every sensitive action is approved by a second person
+  O18: A missing bank file is always noticed
+  O19: After a disaster, every payment in doubt is checked by two people
+  O20: After a disaster, nobody is paid twice across the two buildings
+  O21: After a disaster, receipts never go backwards
+  O22: After a disaster, every step of the plan is approved by two people
+  O23: No amount has more decimal places than allowed
+  O24: No message is lost on the way
+  O25: A receipt sent again is exactly the same receipt
+  O26: Nothing is sent to the permit office while it is closed
+  O27: No fee price is given while the permit office is closed
+  O28: Waiting permits are released only when the office really works again
+  O29: No fee price runs into a planned closure
+  O30: Every message to the permit office is properly signed
+  O31: A payment in doubt is only failed after the bank confirms it never happened
+  O32: The bank is never asked more than 8 things at once
+
+scenarios:
+  # ---------------------------------------------------------------- everyday payments (sunny)
+  SN-PAY-01:
+    title: A normal payment goes through
+    why: The most basic job of the system. If this fails, nothing else matters.
+    steps:
+      - ["The shop asks to pay", "The front door lets the request in and the notebook writes it down as received."]
+      - ["The bank is asked once", "The organiser sends the payment to the bank one time."]
+      - ["The bank says yes", "The notebook marks the payment completed."]
+      - ["The shop gets its receipt", "A signed message says the payment is completed."]
+  SN-SMOKE-01:
+    title: A quick first payment through the front door
+    why: Before the big tests, we check the whole road works end to end.
+  SN-GET-01:
+    title: The shop asks how its payment is doing
+    why: Shops check on payments all the time. The answer must match the notebook.
+  SN-IDEM-01:
+    title: The same request sent twice makes only one payment
+    why: On a slow connection a shop may press "Pay" twice. The customer must still be charged once.
+    steps:
+      - ["Send a payment", "It is accepted and written down as received."]
+      - ["Send it again exactly the same", "The system recognises it and answers with the first payment."]
+      - ["Wait for the bank", "The bank is asked only once."]
+      - ["Count the payments at the bank", "Exactly one."]
+      - ["Check the shop's receipts", "One receipt saying completed."]
+  SN-IDEM-02:
+    title: Sending the same payment twice
+    why: On a slow connection a shop may press "Pay" again, or its computer may resend. The customer must still be charged only once.
+    steps:
+      - ["Send a payment", "It is accepted and written down as received."]
+      - ["Send it again exactly the same", "The system answers with the first result instead of making a new payment."]
+      - ["Wait for the bank", "The bank gets one request and says yes."]
+      - ["Count the payments at the bank", "Exactly one. Two would mean the customer paid twice."]
+      - ["Check the shop's receipts", "One receipt saying completed, matching the notebook."]
+  SN-WH-01:
+    title: The shop gets a receipt for a finished payment
+    why: The shop needs to know how each payment ended, so it can tell its customer.
+  SN-FEE-01:
+    title: Pay a permit fee and get the permit
+    why: People pay fees for permits. The permit must be issued exactly once.
+    steps:
+      - ["Ask for the fee price", "The permit office gives a price."]
+      - ["Pay the fee", "The bank takes the money once."]
+      - ["Ask for the permit", "The permit office is asked once."]
+      - ["Permit issued", "The fee is marked registered and never refunded."]
+  SN-FEE-02:
+    title: A permit fee with a properly signed message
+    why: The permit office only trusts messages with our signature.
+  SN-PROF-01:
+    title: Amounts follow each shop's rules for decimals
+    why: Some shops may use more decimal places than others. Every payment must still reach the bank once.
+  SN-OUTBOX-01:
+    title: Every message leaves the notebook
+    why: The notebook passes messages on to other parts. None may be left behind.
+  SN-REC-01:
+    title: The bank's daily file matches a payment
+    why: Every day the bank sends a list of what it paid. Matching payments become settled.
+  SN-OPS-01:
+    title: The system's counters match the notebook
+    why: Operators watch these numbers. They must tell the truth.
+  SN-OPS-02:
+    title: The operators' dashboards are ready
+    why: When something goes wrong at night, operators need their screens.
+  SN-K8S-01:
+    title: A payment on the production-style setup
+    why: Real servers run differently from a laptop. We try the same payment there.
+  SN-RESET-01:
+    title: Resetting the demo settles waiting payments
+    why: After a demo, payments waiting for the bank's file are tidied up.
+  SN-RESET-02:
+    title: Resetting the demo for the next audience
+    why: The demo starts clean every time.
+  # ---------------------------------------------------------------- mistakes at the front door (rainy-edge)
+  RN-EDGE-400-NOKEY:
+    title: A payment without a request number is turned away
+    why: Without the number we cannot spot repeats, so the front door refuses it.
+  RN-EDGE-401-NOTOKEN:
+    title: A request without a key is turned away
+    why: Only shops we know may come in.
+  RN-EDGE-401-NOCERT:
+    title: A key without the right certificate is turned away
+    why: A stolen key alone must not be enough to get in.
+  RN-EDGE-400-CA:
+    title: A certificate from an unknown issuer is turned away
+    why: Only certificates from issuers we trust are accepted.
+  RN-EDGE-403-SCOPE:
+    title: A key without permission to pay is turned away
+    why: A key that may only read must not be able to pay.
+  RN-EDGE-422-KEYREUSE:
+    title: The same request number with a different amount is refused
+    why: It looks like a repeat but asks for different money, so it must be refused.
+  RN-EDGE-422-DECIMALS:
+    title: An amount with too many decimal places is refused
+    why: The bank cannot pay fractions smaller than allowed.
+  RN-EDGE-409-DUPREF:
+    title: A second request for the same order is refused
+    why: One order must never become two payments.
+  RN-EDGE-KEY-BODY-L2:
+    title: Same request number, different details, refused and not stored
+    why: A changed request must not sneak in under an old number.
+  RN-EDGE-PARALLEL-KEY:
+    title: Many copies at the same moment make only one payment
+    why: Copies may arrive at exactly the same time. Still only one payment.
+  RN-EDGE-APPROVER:
+    title: Bad approval passes are refused
+    why: Sensitive actions need a real, fresh approval from a second person.
+  RN-EDGE-OPERATOR:
+    title: One person cannot approve their own action
+    why: Two different people must agree on sensitive actions.
+  RN-EDGE-OPS-READ:
+    title: Operators need their own key to look at payments
+    why: Even looking at payments is only for allowed staff.
+  RN-EDGE-ZONE:
+    title: Parts of the system can only talk to their neighbours
+    why: If one part is broken into, the others stay safe.
+  RN-EDGE-400-SCHEMA:
+    title: A badly formed request is refused before the notebook
+    why: Broken requests must not get anywhere near the money.
+  RN-EDGE-404:
+    title: Asking about an unknown payment gets a clear "not found"
+    why: The shop must get a clear answer, not an error.
+  RN-EDGE-409-INFLIGHT:
+    title: Copies arriving while the first is still busy
+    why: The second copy must wait or get the same answer, never a new payment.
+  RN-EDGE-429:
+    title: Knocking too often gets a polite "slow down"
+    why: One busy shop must not crowd out the others.
+  RN-EDGE-503-BACKLOG:
+    title: When the queue is full, new payments are asked to wait
+    why: Better to say "try again soon" than to lose a payment.
+  # ---------------------------------------------------------------- when partners misbehave (rainy-partner)
+  RN-NGB-A:
+    title: The bank's door is closed, so we try again
+    why: If the bank refuses the connection, nothing was paid, so it is safe to send again.
+    steps:
+      - ["Send to the bank", "The bank refuses the connection."]
+      - ["Mark it \"not sent\"", "Nothing was paid, so it can be sent again safely."]
+      - ["Send again with the same number", "The bank says yes."]
+      - ["Finish", "The payment is completed, paid once."]
+  RN-NGB-B:
+    title: The bank paid but its answer got lost
+    why: The money may have moved. Sending again could pay twice, so we ask the bank instead.
+    steps:
+      - ["Send to the bank", "The bank pays, but its answer never arrives."]
+      - ["Mark it \"unknown\"", "We do not know if it was paid, so we never send it again."]
+      - ["Ask the bank", "The bank says it was paid."]
+      - ["Finish", "The payment is completed, paid once."]
+  RN-NGB-C:
+    title: The bank answered too late
+    why: A late answer must not confuse us. We ask the bank and ignore the late reply.
+  RN-NGB-C2:
+    title: The bank is slow, so we check before answering
+    why: A slow bank must not make us guess.
+  RN-NGB-D:
+    title: The bank says no with a reason
+    why: A clear "no" from the bank means the payment failed, with the bank's reason.
+  RN-NGB-D2:
+    title: A customer with too little money is refused politely
+    why: The bank says no. The payment is marked failed and the shop is told why.
+  RN-NGB-N1:
+    title: A payment the bank never received
+    why: We wait long enough to be sure the bank never got it, then mark it failed.
+    steps:
+      - ["Send to the bank", "The payment is lost on the way."]
+      - ["Mark it \"unknown\"", "We wait and keep asking the bank."]
+      - ["Bank says \"never seen it\"", "Too early to be sure, so it stays unknown."]
+      - ["Waiting time is over", "Now it is safe to mark it failed."]
+  RN-NGB-N2:
+    title: A late answer arrives before we give up
+    why: If the bank answers within the waiting time, the payment completes, never fails.
+  RN-WH-W2:
+    title: The shop gets a receipt for a failed payment
+    why: Failures need receipts too, so the shop can tell its customer.
+  RN-WH-W3:
+    title: The shop's receiver is busy, so we try again
+    why: The receipt must arrive in the end, each try freshly signed.
+  RN-WH-W4:
+    title: The shop's receiver is down for good
+    why: After the last try we mark the receipt undeliverable, and the shop can still ask.
+  RN-WH-H1:
+    title: Sending a lost receipt again, with approval
+    why: An operator resends it, approved by a second person. It must be the same receipt.
+  RN-WH-H2:
+    title: The shop says "try later", so we wait
+    why: We wait the time the shop asked for, then deliver.
+  RN-WH-H3:
+    title: A very short "try later" is an ordinary retry
+    why: Tiny waits are handled like any other retry.
+  RN-CPR-F2:
+    title: The permit office goes silent
+    why: We do not know if the permit was issued, so no refund until two people decide.
+  RN-CPR-F3:
+    title: The permit office says no, so the fee is refunded
+    why: No permit means the money goes back, released by two people.
+  RN-CPR-F4:
+    title: The fee price expired, but the permit still comes
+    why: A late permit request is still handled properly.
+  RN-CPR-F5:
+    title: A broken permit request is never sent
+    why: Better to stop than to send nonsense to the permit office.
+  RN-CPR-K1:
+    title: Changing the permit office's closing times needs two people
+    why: Closures affect every fee, so they need approval.
+  RN-CPR-K2:
+    title: No fee prices while the permit office is closed
+    why: The shop is told to try again later.
+  RN-CPR-K3:
+    title: A fee paid during a closure waits patiently
+    why: The permit is requested once the office opens.
+  RN-CPR-K4:
+    title: Waiting permits are released only when the office really works
+    why: We test the office first, then release once.
+  RN-CPR-K5:
+    title: Planned closures can be changed with approval
+    why: Closing times change. Two people must agree.
+  RN-CPR-K6:
+    title: No fee prices that would run into a closure
+    why: A price must stay valid while the office is open.
+  RN-CPR-K7:
+    title: The permit office stays closed longer than planned
+    why: Operators are warned, and waiting permits go once it opens.
+  RN-CPR-S1:
+    title: An unsigned message to the permit office is refused
+    why: The office only trusts signed messages.
+  RN-CPR-S2:
+    title: A changed message to the permit office is refused
+    why: A signature proves nobody changed the message.
+  RN-CPR-S4:
+    title: The permit office uses a different key
+    why: We treat it as unknown and never refund by mistake.
+  RN-REC-R2:
+    title: The bank's file shows a different amount
+    why: A mismatch opens a problem for people to check. The shop still sees completed.
+  RN-REC-R3:
+    title: A payment is missing from the bank's file
+    why: Missing payments are flagged for people to check.
+  RN-REC-R4:
+    title: The bank's file has a payment we never made
+    why: It is flagged. Nothing is created from it.
+  RN-REC-R5:
+    title: A cut-off bank file is put aside
+    why: A broken file must not be half read.
+  RN-LW-L1:
+    title: A bank file that never arrived is noticed
+    why: Every working day needs its file. Weekends and holidays do not.
+  RN-LW-L2:
+    title: A late bank file closes the warning by itself
+    why: When the file arrives, everything matches up again.
+  RN-LW-L3:
+    title: Two bank files claiming the same day
+    why: The second one is put aside for people to check.
+  RN-BRK-X1:
+    title: Fixing a wrong amount, approved by a second person
+    why: Nobody may approve their own fix.
+  RN-BRK-X2:
+    title: Fixing a payment missing from the bank's file
+    why: It is only settled with the bank's proof.
+  RN-BRK-X3:
+    title: Closing a strange bank record without touching payments
+    why: Cleaning up must not change any payment.
+  RN-BRK-X4:
+    title: The bank reverses a payment unexpectedly
+    why: We follow the reversal step by step.
+  RN-BRK-X5:
+    title: A note about a settled payment changes nothing
+    why: Settled payments stay settled.
+  RN-BRK-X6:
+    title: Writing off a loss needs two finance people
+    why: Losing money needs two approvals.
+  RN-BRK-X7:
+    title: The bank reverses the same payment twice
+    why: The second reversal is closed without changing anything.
+  RN-BRK-X8:
+    title: The bank's file server is down
+    why: Operators get warned.
+  RN-COR-C1:
+    title: A correction arrives before the file it corrects
+    why: It is put aside until things make sense.
+  RN-COR-C2:
+    title: The bank corrects its file
+    why: Corrections are checked by people, never applied blindly.
+  RN-COR-C3:
+    title: A second correction of the same file
+    why: It is put aside for people to check.
+  RN-COR-C4:
+    title: Closing correction problems with two people
+    why: Every fix needs two people.
+  RN-REV-V1:
+    title: Asking the bank to reverse a payment
+    why: Reversals need two people, and the shop is told.
+  RN-REV-V2:
+    title: The bank refuses a reversal
+    why: The payment goes back to how it was.
+  RN-REV-V3:
+    title: Reversals that are not allowed are refused
+    why: A failed or refunded payment cannot be reversed.
+  RN-REV-V4:
+    title: Reversals listed in the bank's file
+    why: Each kind of reversal is handled the right way.
+  RN-REV-V5:
+    title: The bank lists the same reversal twice
+    why: The payment stays reversed once.
+  RN-DR-G1:
+    title: Starting the disaster checklist needs two people
+    why: Big decisions are never made alone.
+  RN-DR-G2:
+    title: Checking payments in doubt after a disaster
+    why: Each one is matched against the bank's file.
+  RN-DR-G3:
+    title: Mistakes in the disaster checklist are refused
+    why: The checklist only accepts correct entries.
+  RN-DR-G4:
+    title: Releasing held payments after a disaster, with two people
+    why: Each held payment is released only when two people agree.
+  RN-OPS-FOUREYES:
+    title: The bank reports a different amount, and two people fix it
+    why: Money mistakes are fixed by two people, never one.
+  RN-NGB-LAT:
+    title: The bank answers in 2 seconds
+    why: We never ask the bank more than 8 things at once, even when it is slow.
+  RN-SFTP-STALL:
+    title: The bank's file server freezes after login
+    why: Operators must be warned, not left waiting.
+  # ---------------------------------------------------------------- busy days (stress)
+  ST-OPEN-10:
+    title: A normal day, 10 payments a second
+    why: We check the system keeps up with a normal day without dropping anything.
+  ST-RAMP-19:
+    title: Slowly turning up the traffic
+    why: We find the point where the system starts to slow down.
+  ST-SPIKE-32:
+    title: A sudden rush of payments
+    why: Traffic doubles for 30 seconds. The system must recover and never overload the bank.
+  ST-SOAK-1000:
+    title: 1,000 payments in a row
+    why: Every one of them must complete.
+  ST-FAULT-ROUNDS:
+    title: Bank problems while it is busy
+    why: The bank's bad days happen under load too.
+  ST-FEE-20:
+    title: 20 permit fees in a row
+    why: Each permit is issued exactly once.
+  ST-ORDER-2400:
+    title: Many updates to the same payments at once
+    why: Updates must never overtake each other.
+  ST-P3-CATCHUP:
+    title: The bank is very slow for half an hour
+    why: Payments pile up and must all go through afterwards.
+  ST-P4-SOAK8H:
+    title: An eight-hour day
+    why: Nothing may slowly leak or fill up.
+  ST-P5-SPIKE70:
+    title: A sudden crowd of 70 payments a second
+    why: Above the limit, shops are politely told to wait, nothing breaks.
+  ST-FD-2XP2:
+    title: Twice the usual connections
+    why: The servers must not run out of connections.
+  # ---------------------------------------------------------------- disasters (chaos)
+  CX-MXTL-RESTART:
+    title: The notebook restarts in the middle of a rush
+    why: Every payment it was handling must still finish once, within a minute.
+  CX-DR-S0:
+    title: The backup building copies the notebook
+    why: The copy must be ready before a disaster.
+  CX-DR-S1:
+    title: The copy line breaks while the bank is slow
+    why: The backup still knows a payment is on its way.
+  CX-DR-S2:
+    title: Payments made in the last moments before the disaster
+    why: The backup building did not see them, so they need care.
+  CX-DR-S3:
+    title: Switching to the backup building
+    why: The first building is shut off safely and the backup takes over.
+    steps:
+      - ["Shut off the first building", "It can no longer make payments."]
+      - ["Wake up the backup", "The backup notebook takes over."]
+      - ["Hold new payments", "Nothing is sent until people have checked."]
+      - ["Check the payments in doubt", "Each one is asked about at the bank, never resent."]
+  CX-DR-S4:
+    title: Following the disaster checklist
+    why: Payments in doubt are checked with the bank, never sent again.
+  CX-DR-S5:
+    title: Shops retry while we recover
+    why: They are told to wait, and nothing is lost.
+  CX-DR-S6:
+    title: Starting payments again after the disaster
+    why: Every payment reaches the bank exactly once.
+  CX-MI-KILL:
+    title: One organiser server stops during a busy hour
+    why: The others carry on, and nothing is lost.
+  CX-NGB-DOWN-30:
+    title: The bank is down for half an hour
+    why: Nothing is thrown away, and everything goes through when it is back.
+  CX-BROKER-LOSS:
+    title: Part of the waiting line breaks
+    why: No message may be lost.
+  CX-PG-FAILOVER:
+    title: The notebook's database switches to its spare
+    why: Nothing written may be lost.
+  CX-GC-PAUSE:
+    title: The servers freeze for a moment
+    why: Short pauses must stay short.
+  CX-IKEV2:
+    title: The secure line to the bank changes its keys
+    why: Payments must keep flowing during the change.

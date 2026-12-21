@@ -239,7 +239,17 @@ def lint(target: Target):
     import classes as change_classes   # lazy: classes imports lint
     errs += [f"targets/{target.name}/{e}" for e in change_classes.lint_classes(c.get("classes") or {})]
     import console as console_srv   # lazy, like presets and classes
-    errs += [f"targets/{target.name}/target.yaml {e}" for e in console_srv.lint_console(c.get("target") or {})]
+    try:
+        known_presets = set(presets.load_presets(target))
+    except Exception:  # noqa: BLE001  (presets report their own errors)
+        known_presets = None
+    try:
+        known_checks = oracle_checks(target) if (c.get("target") or {}).get("checks") else None
+    except OSError:          # a missing SUT is reported above
+        known_checks = None
+    errs += [f"targets/{target.name}/target.yaml {e}" for e in console_srv.lint_console(
+        c.get("target") or {}, target, {s["id"] for s in c["scenarios"].values() if isinstance(s, dict)},
+        known_checks, known_presets)]
     cov = {"items": items, "implemented": implemented_by_item, "planned": planned_by_item}
     return errs, c, cov
 

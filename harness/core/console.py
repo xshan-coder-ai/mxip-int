@@ -40,7 +40,11 @@ import presets  # noqa: E402
 
 UI = HERE.parent / "console"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/app.css": ("app.css", "text/css; charset=utf-8")}
+          "/app.css": ("app.css", "text/css; charset=utf-8"),
+          # the first, engineer-oriented console, kept beside the plain-language one
+          "/classic/": ("classic/index.html", "text/html; charset=utf-8"),
+          "/classic/app.js": ("classic/app.js", "text/javascript; charset=utf-8"),
+          "/classic/app.css": ("classic/app.css", "text/css; charset=utf-8")}
 REPORT_FILES = {"manifest.json", "results.json", "oracle.json", "junit.xml", "summary.md", "coverage-matrix.md",
                 "baseline-diff.md", "trace.jsonl", "console.log"}
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
@@ -48,8 +52,23 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 MAX_TRACE = 50000
 
 
-def lint_console(cfg):
-    """Errors in a target's console section: edges and components naming unknown nodes, metric limits not declared."""
+def load_plain(target, cfg=None):
+    """The target's plain words (console.plain, a YAML file beside target.yaml): {"scenarios": {...}, "rules": {...}}."""
+    import yaml
+    name = ((cfg or target.cfg).get("console") or {}).get("plain")
+    if not name:
+        return {"scenarios": {}, "rules": {}}
+    path = target.dir / name
+    doc = yaml.safe_load(path.read_text()) if path.exists() else None
+    if not isinstance(doc, dict):
+        raise ValueError(f"console.plain: {name} is missing or not a mapping")
+    return {"scenarios": doc.get("scenarios") or {}, "rules": doc.get("rules") or {}}
+
+
+def lint_console(cfg, target=None, scenario_ids=None, checks=None, presets=None):
+    """Errors in a target's console section: edges and components naming unknown nodes, metric limits not declared,
+    and, given the target, plain words for unknown scenarios or checks, kinds naming unknown suites, days naming
+    unknown presets, stop hints with a bad pattern or node."""
     con = cfg.get("console") or {}
     errs = []
     nodes = [n["id"] for n in (con.get("topology") or {}).get("nodes", [])]
@@ -65,6 +84,33 @@ def lint_console(cfg):
     for m in con.get("metrics", []):
         if m.get("limit") and m["limit"] not in (cfg.get("limits") or {}):
             errs.append(f"console: metric {m['id']}: limit {m['limit']!r} is not a declared limit")
+    for h in con.get("stop_hints", []):
+        try:
+            re.compile(h["match"])
+        except re.error as e:
+            errs.append(f"console: stop hint {h.get('title')!r}: bad pattern ({e})")
+        if h.get("node") and h["node"] not in nodes:
+            errs.append(f"console: stop hint {h.get('title')!r}: unknown node {h['node']!r}")
+    if target is not None:
+        try:
+            plain = load_plain(target, cfg)
+        except Exception as e:  # noqa: BLE001
+            return errs + [f"console: {e}"]
+        if scenario_ids is not None:
+            errs += [f"console: plain words for unknown scenario {k!r}" for k in plain["scenarios"] if k not in scenario_ids]
+            for k, v in plain["scenarios"].items():
+                if not isinstance(v, dict) or not v.get("title"):
+                    errs.append(f"console: plain words for {k}: a title is required")
+                for st in (v or {}).get("steps") or []:
+                    if not (isinstance(st, list) and len(st) == 2):
+                        errs.append(f"console: plain words for {k}: each step is [title, should]")
+        if checks is not None:
+            errs += [f"console: plain words for unknown check {k!r}" for k in plain["rules"] if k not in checks]
+        suites = set((con.get("suites") or {}).keys())
+        for k in con.get("kinds", []):
+            errs += [f"console: kind {k['id']!r}: unknown suite {x!r}" for x in k.get("suites", []) if suites and x not in suites]
+        if presets is not None:
+            errs += [f"console: day {d['title']!r}: unknown preset {d['preset']!r}" for d in con.get("days", []) if d["preset"] not in presets]
     return errs
 
 
@@ -139,6 +185,12 @@ class Console:
     def catalogue(self):
         return lint.load(self.target)
 
+    def plain(self):
+        try:
+            return load_plain(self.target)
+        except Exception:  # noqa: BLE001  (the lint reports it; the console falls back to the engineer titles)
+            return {"scenarios": {}, "rules": {}}
+
     def meta(self):
         c = self.catalogue()
         cfg = c["target"]
@@ -148,6 +200,8 @@ class Console:
                 "suites": con.get("suites", {}), "topology": con.get("topology", {"nodes": [], "edges": []}),
                 "components": con.get("components", {}), "metrics": con.get("metrics", []),
                 "fault_levels": con.get("fault_levels", {}), "parameters": cfg.get("parameters", {}),
+                "states": con.get("states", {}), "say": con.get("say", []), "stop_hints": con.get("stop_hints", []),
+                "kinds": con.get("kinds", []), "days": con.get("days", []), "rules": self.plain()["rules"],
                 "limits": cfg.get("limits", {}), "profiles": ["ci", "nightly", "drill"],
                 "sources": [{"name": x["name"], "when": x.get("when", "checkpoint"), "live": bool(x.get("live")),
                              "optional": bool(x.get("optional")), "type": x.get("type"),
@@ -171,6 +225,10 @@ class Console:
                            "stack": groups[g]["stack"] if g in groups else None,
                            "given": (s.get("then") or {}).get("given") or s.get("given"),
                            "case": (s.get("driver") or {}).get("case")})
+        words = self.plain()["scenarios"]
+        for s in scen:
+            w = words.get(s["id"]) or {}
+            s.update(plain_title=w.get("title") or s["title"], why=w.get("why") or "", steps=w.get("steps") or [])
         cov = lint.lint(self.target)[2]
         return {"scenarios": sorted(scen, key=lambda x: x["id"]), "stacks": c["groups"]["stacks"],
                 "groups": {k: {"stack": v["stack"], "order": v.get("order", 0), "kind": v.get("kind", "driver")} for k, v in groups.items()},
