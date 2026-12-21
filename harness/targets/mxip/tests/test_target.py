@@ -57,6 +57,7 @@ class MxipStopHintsTest(unittest.TestCase):
     SEEN = {
         "a compose stack from an earlier run is still up (17 containers).": None,
         "stopped by the person running the test": None,
+        "preflight: tools not installed on this computer: kind helm. Install them, or leave out the checks": None,
         "stack e2e-main did not start: container mxip-rabbitmq-1 exited (1)": "rabbitmq",
         "dependency rabbitmq failed to start: container mxip-rabbitmq-1 is unhealthy": "rabbitmq",
         "Bind for 0.0.0.0:5672 failed: port is already allocated": None,

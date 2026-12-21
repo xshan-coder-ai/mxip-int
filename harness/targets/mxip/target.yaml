@@ -298,6 +298,11 @@ console:
       why: ["The computer ran low on memory or disk space", "Another program is already using the waiting line's door (port 5672)", "Leftovers from an earlier test confuse it"]
       action: cleanup
       try: ["Close other heavy programs, press Clean up, then Start again", "Still stopped? Send the engineer details to the team"]
+    - match: "tools not installed"
+      title: A tool this test needs is not installed
+      plain: "This computer is missing a program the test uses (named below), so those checks could not run. Nothing was started."
+      why: ["The Kubernetes checks need kind, kubectl and helm, which are not always installed"]
+      try: ["Install the program named below and start again", "Or choose a test without the production-style setup"]
     - match: "port is already allocated|address already in use"
       title: Another program is using a door the system needs
       plain: "One of the system's network doors (ports) is taken by another program, so a part could not start."

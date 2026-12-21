@@ -32,6 +32,7 @@ const ms = (e) => e._ms ?? (e._ms = Date.parse(e.ts));
 const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many || one + "s"}`;
 const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
 const dur = (s) => (s == null ? "—" : s < 1 ? `${s.toFixed(2)} s` : s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+const brief = (t, n = 180) => { const v = String(t || "").replace(/\s+/g, " ").trim(); return v.length > n ? v.slice(0, n - 1) + "…" : v; };
 const short = (txn) => (txn ? "…" + String(txn).slice(-6) : "");
 async function api(path, body) {
   const init = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Harness-Token": S.meta.token}, body: JSON.stringify(body)};
@@ -60,7 +61,7 @@ function say(e) {
     case "case_started": return {t: `Started: ${title}`, s: sc?.why || "", k: "run"};
     case "case_passed": return {t: `${title}`, s: "Worked as it should", k: "ok"};
     case "case_flaky": return {t: `${title}`, s: "Worked on the second try", k: "warn"};
-    case "case_failed": return {t: `${title}`, s: `Did not work: ${e.detail?.reason || "see the report"}`, k: "bad"};
+    case "case_failed": return {t: `${title}`, s: `Did not work: ${brief(e.detail?.reason, 140) || "see the report"}`, k: "bad"};
     case "oracle_clean": return {t: "The referee checked the safety rules", s: "All rules were kept", k: "ok"};
     case "oracle_failed": return {t: "The referee found a broken safety rule", s: "See the report card", k: "bad"};
     case "break": return {t: `Safety rule broken: ${ruleWords(e.detail?.check)}`, s: e.detail?.text || "", k: "bad"};
@@ -70,7 +71,8 @@ function say(e) {
   if (["meta", "step", "sample", "oracle"].includes(e.kind)) return null;
   const rule = (S.meta.say || []).find((r) => (!r.kind || r.kind === e.kind) && (!r.component || r.component === e.component) && (!r.event || r.event === e.event));
   const vars = {pay: short(e.txn), state: stateWords(e.state || e.detail?.status), event: String(e.event || "").replace(/_/g, " "), node: plainNode(nodeOf(e.component))};
-  const text = rule ? rule.text.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "") : `${vars.node}: ${vars.event}`;
+  const text = rule && !(rule.text.includes("{state}") && !vars.state) ? rule.text.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "")
+    : e.txn ? `${vars.node} updated payment ${vars.pay}` : `${vars.node}: ${vars.event}`;
   return {t: text.replace(/:\s*$/, ""), k: e.kind === "fault" ? "warn" : "info"};
 }
 
@@ -105,21 +107,30 @@ function derive() {
 }
 
 function runInfo() {
-  const m = S.doc?.manifest || {}, d = derive(), res = S.doc?.results || [];
+  const m = S.doc?.manifest || {}, d = derive();
   const selected = (m.selected || []).filter((id) => scen(id)?.implemented !== false);
+  const sel = new Set(selected);
+  // a group also runs the scenarios it carries that were not chosen (and prerequisite groups run whole): those results
+  // count apart ("also ran"), never in "X of Y", where Y is the chosen checks
+  const all = S.doc?.results || [];
+  const res = all.filter((r) => sel.has(r.id));
+  const extra = all.filter((r) => !sel.has(r.id) && ["passed", "failed", "flaky"].includes(r.status));
   const count = (st) => res.filter((r) => r.status === st).length;
-  const liveDone = Object.values(d.cases).filter((c) => c.result);
+  const liveDone = Object.values(d.cases).filter((c) => c.result && sel.has(c.id));
   const passed = res.length ? count("passed") + count("flaky") : liveDone.filter((c) => c.result !== "failed").length;
   const failed = res.length ? count("failed") : liveDone.filter((c) => c.result === "failed").length;
   const running = S.live || m.state === "running";
-  const current = [...d.order].reverse().map((id) => d.cases[id]).find((c) => c && !c.result);
+  const open = [...d.order].reverse().map((id) => d.cases[id]).filter((c) => c && !c.result);
+  const current = open.find((c) => sel.has(c.id)) || open[0];
+  const lastChosen = [...d.order].reverse().find((id) => sel.has(id));
   const verdict = m.verdict || d.finished?.detail?.verdict;
   const executed = res.filter((r) => ["passed", "failed", "flaky"].includes(r.status)).length;
   const stopped = !running && verdict === "FAIL" && passed === 0 && (d.preflight || executed <= 1 || res.every((r) => r.status !== "passed"))
                   && (res.filter((r) => r.status === "not-run").length >= Math.max(1, selected.length * 0.6));
   const total = selected.length;
   const left = Math.max(0, total - passed - failed - (current ? 1 : 0));
-  return {m, d, res, selected, passed, failed, running, current, verdict, stopped, total, left,
+  const extraFailed = extra.filter((r) => r.status === "failed").length;
+  return {m, d, res, extra, extraFailed, sel, lastChosen, selected, passed, failed, running, current, verdict, stopped, total, left,
           dry: S.doc && !S.doc.results && !running, empty: m.empty};
 }
 
@@ -312,7 +323,10 @@ function viewNow() {
     const good = i.verdict === "PASS";
     pill = good ? '<span class="pill ok">Finished · all good</span>' : i.verdict === "VOID" ? '<span class="pill warn">Finished · not valid</span>' : '<span class="pill bad">Finished · something needs a look</span>';
     h1 = `${fmt(i.passed)} of ${fmt(i.total)} checks passed.`;
-    lead = good ? "Every check worked and every safety rule was kept." : i.verdict === "VOID" ? "The settings changed since this test was saved, so its result does not count." : `${plural(i.failed, "check")} did not work. The report card explains each one in plain words.`;
+    const also = i.extraFailed ? ` ${plural(i.extraFailed, "more check")} that ran alongside yours also did not work.` : "";
+    lead = good ? `Every check worked and every safety rule was kept.${i.extra.length ? ` ${plural(i.extra.length, "more check")} ran alongside yours, because they share a step.` : ""}`
+      : i.verdict === "VOID" ? "The settings changed since this test was saved, so its result does not count."
+      : `${i.failed ? `${plural(i.failed, "check")} did not work.` : "Your checks all worked."}${i.total - i.passed - i.failed > 0 ? ` ${plural(i.total - i.passed - i.failed, "check")} did not run.` : ""}${also} The report card explains each one in plain words.`;
   }
   const d = i.d;
   const lim = (S.meta.metrics || []).find((m) => m.limit);
@@ -329,10 +343,10 @@ function viewNow() {
       <a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow one payment</a>${i.running && S.meta.active === S.run ? '<button type="button" class="btn" id="stop">Stop the test</button>' : ""}
       <p class="dim" style="font-size:13px;line-height:1.5">Is real money at risk? <b style="color:#0F172A">No.</b> This is a test lab: the bank and the shop are pretend, and so is the money.</p></div>
   </section>
-  ${cur ? currentTest(i.current, cur, true) : !i.running && i.d.order.length ? currentTest(i.d.cases[i.d.order[i.d.order.length - 1]], scen(i.d.order[i.d.order.length - 1]), false) : ""}
+  ${cur ? currentTest(i.current, cur, true) : !i.running && i.lastChosen ? currentTest(i.d.cases[i.lastChosen], scen(i.lastChosen), false) : ""}
   <section class="grid4" aria-label="Key numbers">
     ${kpi("Checks passed", fmt(i.passed), `of ${fmt(i.total)}`, i.failed ? `${plural(i.failed, "check")} did not work` : "None broken so far", i.failed ? "bad" : "ok")}
-    ${kpi("Pretend payments sent", fmt(paymentsSent()), "", "Each one followed from start to finish", "")}
+    ${kpi("Pretend payments", fmt(d.txns.size), "", `${fmt(paymentsSent())} reached the bank; each one followed from start to finish`, "")}
     ${lim ? kpi(lim.title, limVals.length ? fmt(limVals[limVals.length - 1]) : "—", L != null ? `of ${L} allowed` : "", limVals.length ? (Math.max(...limVals) > L ? `Went above the limit (${Math.max(...limVals)})` : `Never above the limit (most: ${Math.max(...limVals)})`) : "Not measured yet", limVals.length && Math.max(...limVals) > L ? "bad" : "ok") : ""}
     ${kpi("Safety rules kept", fmt(rules.length - broken), `of ${fmt(rules.length)}`, broken ? `${plural(broken, "rule")} broken` : d.oracle.some((e) => e.event === "oracle_clean") ? "The referee found nothing wrong" : "The referee checks after each round", broken ? "bad" : "ok")}
   </section>
@@ -395,7 +409,7 @@ function currentTest(c, sc, running) {
   return `<section id="current" class="card stack" aria-labelledby="ct-title" style="gap:20px">
     <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px 24px">
       <div class="stack" style="flex:1 1 520px;gap:8px"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px"><span class="eyebrow" style="color:#4338CA">${running ? "The test running right now" : "The last test in this run"}</span>
-        <span class="pill ${running ? "run" : failed ? "bad" : "ok"}" style="padding:3px 10px;font-size:12px">${running ? '<span class="dot pulse"></span>' : ""}Test ${running ? Math.min(runInfo().total, runInfo().passed + runInfo().failed + 1) : d.order.indexOf(c.id) + 1} of ${runInfo().total}${running ? "" : failed ? " · did not work" : " · worked"}</span></div>
+        <span class="pill ${running ? "run" : failed ? "bad" : "ok"}" style="padding:3px 10px;font-size:12px">${running ? '<span class="dot pulse"></span>' : ""}${!runInfo().sel.has(c.id) ? "Runs alongside your checks" : `Test ${running ? Math.min(runInfo().total, runInfo().passed + runInfo().failed + 1) : [...new Set(d.order.filter((x) => runInfo().sel.has(x)))].indexOf(c.id) + 1} of ${runInfo().total}`}${running ? "" : failed ? " · did not work" : " · worked"}</span></div>
         <h2 id="ct-title" style="font-size:26px;line-height:1.25;letter-spacing:-.015em">${esc(sc.plain_title)}</h2>
         ${sc.why ? `<p class="lead" style="font-size:16px"><b>Why we test this:</b> ${esc(sc.why)}</p>` : ""}</div>
       <div class="soft stack" style="flex:0 1 280px;gap:8px;padding:14px 16px"><div style="display:flex;justify-content:space-between;font-size:14px"><span class="muted">${running ? "Running for" : "Took"}</span><b>${dur(Math.max(0, el))}</b></div>
@@ -552,7 +566,7 @@ function viewFollow() {
   const T = d.txns.get(S.follow.txn), sc = scen(T.scenario);
   const e0 = ms(T.events[0]), took = (ms(T.events[T.events.length - 1]) - e0) / 1000;
   const fin = T.state, good = /COMPLETED|SETTLED/.test(fin || ""), bad = /FAILED|REJECTED/.test(fin || "");
-  const steps = T.events.map((e) => ({e, s: say(e)})).filter((x) => x.s);
+  const steps = T.events.map((e) => ({e, s: say(e)})).filter((x, k, a) => x.s && !(k && a[k - 1].s && a[k - 1].s.t === x.s.t));
   const bankNode = limitNodeId(), bankCalls = T.events.filter((e) => e.kind === "call" && (!bankNode || nodeOf(e.component) === bankNode)).length;
   const rules = (sc?.oracle || []).map((c) => ({text: ruleWords(c), broken: d.breaks.some((b) => b.detail?.check === c)}));
   return `
@@ -584,6 +598,8 @@ function viewReport() {
   const res = S.doc.results.filter((r) => r.selected !== false && r.status !== "planned");
   const passed = res.filter((r) => r.status === "passed" || r.status === "flaky").length, total = res.length;
   const fails = res.filter((r) => r.status === "failed"), notrun = res.filter((r) => r.status === "not-run");
+  const extraFails = S.doc.results.filter((r) => r.selected === false && r.status === "failed");
+  const extraRan = S.doc.results.filter((r) => r.selected === false && ["passed", "failed", "flaky"].includes(r.status)).length;
   const rules = rulesOfRun(), broken = rules.filter((r) => r.broken);
   const pct = total ? passed / total : 0, C = 2 * Math.PI * 70;
   const good = i.verdict === "PASS";
@@ -593,17 +609,17 @@ function viewReport() {
   <section class="card hero" aria-labelledby="grade">
     <div style="flex:none;position:relative;width:168px;height:168px"><svg aria-hidden="true" width="168" height="168" viewBox="0 0 168 168"><circle cx="84" cy="84" r="70" fill="none" stroke="#EEF1F6" stroke-width="16"/><circle cx="84" cy="84" r="70" fill="none" stroke="${good ? "#16A34A" : pct > 0.9 ? "#16A34A" : "#F59E0B"}" stroke-width="16" stroke-linecap="round" stroke-dasharray="${(C * pct).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 84 84)"/></svg>
       <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><div style="font-size:36px;font-weight:700">${fmt(passed)}</div><div class="dim" style="font-size:14px">of ${fmt(total)} passed</div></div></div>
-    <div class="grow stack" style="flex:1 1 480px;gap:12px"><span class="pill ${good ? "ok" : broken.length ? "bad" : "warn"}">${good ? "All good" : broken.length ? "A safety rule was broken" : `${plural(fails.length + notrun.length, "thing")} to look at`}</span>
-      <h1 id="grade">${good ? "The payment system passed every check." : broken.length ? "A safety rule was broken. This needs attention." : "The payment system did well, but some checks need a look."}</h1>
+    <div class="grow stack" style="flex:1 1 480px;gap:12px"><span class="pill ${good ? "ok" : broken.length ? "bad" : "warn"}">${good ? "All good" : broken.length ? "A safety rule was broken" : `${plural(fails.length + notrun.length + extraFails.length, "thing")} to look at`}</span>
+      <h1 id="grade">${good ? "The payment system passed every check." : broken.length ? "A safety rule was broken. This needs attention." : passed === total && extraFails.length ? "Your checks passed, but checks that ran alongside need a look." : "The payment system did well, but some checks need a look."}</h1>
       <p class="lead">${broken.length ? `The referee found ${plural(broken.length, "broken rule")}: ${esc(broken.map((r) => r.text.toLowerCase()).join("; "))}.` : `Every safety rule held: <b>${esc(rules.slice(0, 2).map((r) => r.text.toLowerCase()).join(" and ") || "no money rule was involved")}</b>.`}${fails.length && !broken.length ? " The checks that failed did not lose or double any money." : ""}</p>
       <div class="dim" style="font-size:14px">${esc((i.m.started || "").replace("T", " ").slice(0, 16))} · ${i.m.preset ? esc(dayTitle(i.m.preset.name)) + " · " : ""}${esc(i.m.profile || "")}</div></div>
     <div class="side"><a class="btn pri" href="#/start">Run it again</a><a class="btn" href="#/now?run=${encodeURIComponent(S.run)}">What happened</a></div>
   </section>
-  ${fails.length || notrun.length ? `<section class="card stack" aria-labelledby="fix-h"><h2 id="fix-h">${plural(fails.length + notrun.length, "thing")} to look at</h2><div class="grid3" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
-    ${[...fails, ...notrun].slice(0, 12).map((r) => { const sc = scen(r.id) || {}; return `<div class="fix"><div style="display:flex;align-items:center;gap:10px"><span style="width:28px;height:28px;border-radius:14px;background:#FEE2E2;display:flex;align-items:center;justify-content:center;flex:none">${CROSS}</span><div style="font-size:16px;font-weight:700">${esc(sc.plain_title || r.title || r.id)}</div></div>
-      <p style="line-height:1.55;color:#334155">${r.status === "not-run" ? "It never ran: " : "It did not work: "}${esc(r.reason || "no reason recorded")}</p>
+  ${fails.length || notrun.length || extraFails.length ? `<section class="card stack" aria-labelledby="fix-h"><h2 id="fix-h">${plural(fails.length + notrun.length + extraFails.length, "thing")} to look at</h2>${extraRan ? `<p class="muted">${plural(extraRan, "more check")} ran alongside the ones you chose, because they share a step. They are not counted in the ${fmt(total)}, but a problem in them still shows here.</p>` : ""}<div class="grid3" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
+    ${[...fails, ...notrun, ...extraFails].slice(0, 12).map((r) => { const sc = scen(r.id) || {}; return `<div class="fix">${r.selected === false ? '<span class="pill dim" style="font-size:12px;padding:2px 10px">Ran alongside your checks</span>' : ""}<div style="display:flex;align-items:center;gap:10px"><span style="width:28px;height:28px;border-radius:14px;background:#FEE2E2;display:flex;align-items:center;justify-content:center;flex:none">${CROSS}</span><div style="font-size:16px;font-weight:700">${esc(sc.plain_title || r.title || r.id)}</div></div>
+      <p style="line-height:1.55;color:#334155">${r.status === "not-run" ? "It never ran: " : "It did not work: "}${esc(brief(r.reason) || "no reason recorded")}</p>
       <p class="muted" style="font-size:14px"><b>Money safe?</b> ${broken.some((b) => (sc.oracle || []).includes(b.check)) ? "Check: a safety rule this test watches was broken." : "Yes. The referee found no broken safety rule for it."}</p>
-      <details style="font-size:13px;color:var(--muted)"><summary>Engineer details</summary><div class="mono" style="margin-top:6px">${esc(r.id)} · ${esc(r.group || "")} · re-run: ./harness/run.sh --scenario ${esc(r.id)} --seed ${esc(i.m.seed ?? 4711)}</div></details></div>`; }).join("")}</div></section>` : ""}
+      <details style="font-size:13px;color:var(--muted)"><summary>Engineer details</summary><div class="mono" style="margin-top:6px;white-space:pre-wrap;word-break:break-word">${r.reason && r.reason.length > 180 ? esc(r.reason) + "<br><br>" : ""}${esc(r.id)} · ${esc(r.group || "")} · re-run: ./harness/run.sh --scenario ${esc(r.id)} --seed ${esc(i.m.seed ?? 4711)}</div></details></div>`; }).join("")}</div></section>` : ""}
   <section class="row"><div class="card stack" style="flex:3 1 600px;gap:16px"><h2>How each kind of check went</h2>${Object.entries(groups).map(([s, g]) => `<div class="stack" style="gap:6px">
       <div style="display:flex;justify-content:space-between;gap:12px;font-size:15px"><span><b>${esc(suiteName(s))}</b> <span class="muted">· ${esc(((S.meta.suites || {})[s] || {}).plain || "")}</span></span><span style="font-weight:600;color:${g.f ? "#B91C1C" : g.p === g.n ? "#166534" : "#92400E"}">${g.p} of ${g.n}</span></div>
       <div class="bar thin"><span style="width:${(100 * g.p / g.n).toFixed(1)}%;background:#16A34A"></span><span style="width:${(100 * g.f / g.n).toFixed(1)}%;background:#DC2626"></span></div></div>`).join("")}</div>

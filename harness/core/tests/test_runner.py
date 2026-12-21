@@ -103,6 +103,13 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):    # outside a run a signal quits at once
             runner.on_stop_signal(2, None)
 
+    def test_failure_reason_prefers_the_error_line(self):
+        out = "== 0. Cluster\nscripts/k8s-e2e/run.sh: line 39: kind: command not found\n== DIAGNOSTICS\n" + \
+              "\n".join(f"kube-system pod-{i} 1/1 Running" for i in range(9)) + "\nNo resources found\n"
+        self.assertEqual(runner.last_lines(out), "scripts/k8s-e2e/run.sh: line 39: kind: command not found")
+        k6 = 'time="x" level=error msg="thresholds on metrics \'checks\' have been crossed"\nCASE FAILED: k6 burst (batch)\n'
+        self.assertIn("thresholds", runner.last_lines(k6))
+
     def test_headers_attribution(self):
         self.make({"g1": "echo '== Case A'; echo '== Case B'; echo 'CASE FAILED: B wrong'; exit 1\n", "g2": "exit 0\n"},
                   [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("RN-C", "g1", "C")],

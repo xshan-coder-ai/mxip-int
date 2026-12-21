@@ -311,3 +311,28 @@ GitHub started it about 5.5 hours after the 00:43 UTC cron.
 - **Noise fixed:** optional sources (journal-dc2 outside the DR drill) were listed as "trace sources without
   events" warnings; they are now a note ("optional, not on this stack").
 - p1-soak and p2-soak were still running at the time of writing; their results and P1's k6 cause follow when they end.
+
+## User's real-stack run 2026-12-21T061558-console (WSL, Docker Desktop, commit 2d00532): 14 of 16 passed
+Console run of the 16 everyday checks (suite sunny, profile ci) on the real compose stack, 34 min. The e2e-main
+stack came up and ran all 20 groups; the oracle was clean (no safety rule broken). Results:
+- **SN-OUTBOX-01 failed:** MXIP's relay benchmark, k6 `checks` threshold crossed in batch mode ("400 accepts, 40 VUs");
+  some requests got an unexpected answer. A product or machine-load finding, not a harness one; nothing changed.
+- **SN-K8S-01 failed** (and 4 kind scenarios that run with it): `kind` is not installed on that machine, so MXIP's
+  `scripts/k8s-e2e/run.sh` stopped with "command not found"; its diagnostics then listed the pods of Docker Desktop's
+  own cluster, which became the failure reason.
+- **Console problems found and fixed:**
+  1. "77 of 16 checks passed": the console counted every result, including the 67 scenarios that ran only because
+     they share a group or a prerequisite group with the chosen ones. Counts, progress, "Test N of 16" and the last
+     test now use the chosen checks only; the others are told apart ("4 more checks that ran alongside yours also did
+     not work") and listed on the report card with a "Ran alongside your checks" label.
+  2. Unreadable reasons (a pod table) are shortened in plain view; the full text stays in Engineer details.
+  3. "The notebook marked payment … as" with no state word: a sentence without its state now says the part updated
+     the payment.
+  4. Follow a payment repeated "settled" three times: repeated identical steps are shown once.
+  5. Payments: "780 sent" next to "785 followed": one number (785 payments), with "780 reached the bank".
+- **Runner and target fixes:** a failure reason prefers the error line ("command not found", "level=error",
+  "No such file or directory") over the last lines of output; the stack preflight refuses a stack whose tools are not
+  installed (kind stack: docker, kind, kubectl, helm, jq, curl, openssl; compose stacks: docker, curl, jq), naming
+  them, with a stop hint in plain words.
+- Checks: 110 tests passed, lint PASS, seam PASS, browser check of the console on this real run (copied read-only).
+

@@ -207,7 +207,8 @@ def expand_ranges(line):
 
 def last_lines(output, n=6):
     lines = [x for x in output.strip().splitlines() if x.strip()]
-    fail = [x for x in lines if re.search(r"FAILED|FAIL|ERROR|TIMEOUT", x)]
+    fail = [x for x in lines if re.search(r"FAILED|FAIL|ERROR|TIMEOUT|level=error|command not found|"
+                                          r"No such file or directory|not installed", x)]
     pick = (fail[-2:] if fail else []) or lines[-n:]
     return " | ".join(x.strip()[:240] for x in pick)
 
