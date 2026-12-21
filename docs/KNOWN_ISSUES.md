@@ -95,6 +95,9 @@ demo console settlement-file name regex (ci 50213384317, M32).
 - **Refused reversal and the fee saga (P-018).** Decided: a saga moved to MANUAL_REVIEW by a reversal request stays
   there after NGB refuses, as after a break resolved back to COMPLETED or SETTLED; people take it out with the
   four-eyes `resolve` on CPR's written answer. No code change (calling `onPaymentState` from `refuse` would be a no-op).
+  Pinned by `ReversalIT.refusedReversalLeavesTheFeeSagaInManualReviewUntilResolved` (request → MANUAL_REVIEW, step
+  HELD; refusal and a timer tick change nothing; `resolve` refuses one person or no evidence; `NOT_RECORDED` → PAID
+  with a new DUE REGISTER step, attempt 2, its event in the outbox). Runs in CI only (Maven is blocked here).
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even

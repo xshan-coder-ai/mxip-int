@@ -262,8 +262,13 @@ the precision they already had, so no partner's behaviour changed on upgrade.
     costs little.
 - **Costs:** a reviewer must obtain CPR's written answer even when nothing happened at CPR; the saga's clocks do not
   run while it waits.
-- **Proof:** by reading `SagaService.onOriginal`/`correction`/`resolve` and `ReversalService.refuse` (no behaviour
-  change, so no new test). `ReversalIT` and the e2e cases V1-V5 keep covering the reversal paths.
+- **Proof:** `ReversalIT.refusedReversalLeavesTheFeeSagaInManualReviewUntilResolved` pins it: a PAID fee saga whose
+  payment gets a four-eyes reversal request goes to MANUAL_REVIEW with its step HELD (`PAYMENT_CORRECTION`, claim
+  refused `saga-not-runnable`); after NGB's refusal (payment back to COMPLETED) and a timer tick it is still
+  MANUAL_REVIEW with the step HELD; `resolve` refuses one person and blank evidence (422); `resolve NOT_RECORDED`
+  moves it to PAID with a new DUE REGISTER step (attempt 2, its `saga.cpr_step` event in the outbox, claimable) while
+  the held step stays HELD. Only `CPR_WINDOW` holds are ever released (`CprWindowService`), so no timer frees a
+  `PAYMENT_CORRECTION` hold.
 - **Revisit trigger:** refused reversals on fee payments becoming frequent, or a need for a four-eyes "release
   review" operation that restores the saga's last state from its journal without CPR evidence.
 

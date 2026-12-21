@@ -9,6 +9,7 @@ import io.meridian.mxtl.recon.ReconService;
 import io.meridian.mxtl.recon.SettlementIngest;
 import io.meridian.mxtl.repo.LedgerRepository;
 import io.meridian.mxtl.reversal.ReversalService;
+import io.meridian.mxtl.saga.SagaTimers;
 import io.meridian.mxtl.service.AcceptService;
 import io.meridian.mxtl.service.DispatchService;
 import io.meridian.mxtl.service.SagaService;
@@ -60,6 +61,7 @@ class ReversalIT {
     @Autowired ReconService recon;
     @Autowired ReversalService reversals;
     @Autowired SagaService sagas;
+    @Autowired SagaTimers timers;
     @Autowired JdbcClient jdbc;
 
     private static final String CLIENT = "orbit-pay";
@@ -242,5 +244,91 @@ class ReversalIT {
         assertEquals("reconciliation-p1", jdbc.sql(
                 "SELECT owner FROM mx_recon_break WHERE mx_txn_id = :id AND break_type = 'REFUND_AND_REVERSAL'")
                 .param("id", pay.mxTxnId()).query(String.class).single());                      // P1
+    }
+
+    /**
+     * P-018: a reversal request on a fee payment moves a PAID saga to MANUAL_REVIEW with its step held
+     * (PAYMENT_CORRECTION); NGB's refusal returns the payment but leaves the saga there, steps still held, through the
+     * timers too; only the four-eyes resolve on CPR's written answer (NOT_RECORDED) takes it out: PAID with a new step.
+     */
+    @Test
+    void refusedReversalLeavesTheFeeSagaInManualReviewUntilResolved() throws Exception {
+        SagaService.QuoteResult q = sagas.recordQuote(CLIENT, "P-RVS-1", "CPRQ-RVS-1", "3100", "IQD",
+                OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(30), "<QuoteFeeResponse/>");
+        assertEquals(201, q.status(), q.detail());
+        AcceptOutcome pay = accept.accept(CLIENT, UUID.randomUUID(), new PaymentRequest("FEE-" + UUID.randomUUID(),
+                "3100", "IQD", "NGB0012345678", "PERMIT_FEE", q.quote().quoteId()), null);
+        assertEquals(202, pay.status());
+        complete(pay.mxTxnId(), "NGB-RVS-1");
+        String sagaId = jdbc.sql("SELECT saga_id FROM mx_saga WHERE quote_id = :q").param("q", q.quote().quoteId())
+                .query(String.class).single();
+        String step1 = jdbc.sql("SELECT step_id FROM mx_saga_step WHERE saga_id = :s").param("s", sagaId)
+                .query(String.class).single();
+        assertEquals("PAID", sagaState(sagaId));
+        assertEquals("DUE", stepStatus(step1));
+
+        // Reversal requested (four-eyes): the payment is corrected, the saga goes to MANUAL_REVIEW, its step is held.
+        assertEquals(200, reversals.request(pay.mxTxnId(), "ops.a", "ops.b", "duplicate posting").status());
+        assertEquals("REVERSAL_PENDING", state(pay.mxTxnId()));
+        assertEquals("MANUAL_REVIEW", sagaState(sagaId));
+        assertEquals("HELD", stepStatus(step1));
+        assertEquals("PAYMENT_CORRECTION", heldReason(step1));
+        assertEquals("saga-not-runnable", sagas.claimStep(step1, stepVersion(step1)).problem());
+
+        // NGB refuses: the payment returns to COMPLETED, the saga stays in MANUAL_REVIEW with its step held (P-018) ...
+        ReversalService.Result r = reversals.refuse(pay.mxTxnId(), "ops.a", "ops.b", "NGB letter: posting is valid");
+        assertEquals(200, r.status());
+        assertEquals("COMPLETED", state(pay.mxTxnId()));
+        assertEquals("MANUAL_REVIEW", sagaState(sagaId));
+        assertEquals("HELD", stepStatus(step1));
+        assertEquals("PAYMENT_CORRECTION", heldReason(step1));
+        // ... the timers (CPR window release, re-drive, review) release nothing ...
+        timers.tick();
+        assertEquals("MANUAL_REVIEW", sagaState(sagaId));
+        assertEquals("HELD", stepStatus(step1));
+        assertEquals(409, sagas.claimStep(step1, stepVersion(step1)).status());
+        assertEquals(1, steps(sagaId));
+
+        // ... and only the four-eyes resolve on CPR's written answer takes it out.
+        assertEquals(422, sagas.resolve(sagaId, "NOT_RECORDED", "ops.a", "ops.a", "CPR letter").status());   // two people
+        assertEquals(422, sagas.resolve(sagaId, "NOT_RECORDED", "ops.a", "ops.b", " ").status());            // evidence
+        assertEquals("MANUAL_REVIEW", sagaState(sagaId));
+        SagaService.OpResult resolved = sagas.resolve(sagaId, "NOT_RECORDED", "ops.a", "ops.b",
+                "CPR letter 2026-12-21: no registration recorded for this business reference");
+        assertEquals(200, resolved.status(), resolved.detail());
+        assertEquals("PAID", sagaState(sagaId));
+        assertEquals("HELD", stepStatus(step1));                                   // the held step is not reused
+        String step2 = jdbc.sql("SELECT step_id FROM mx_saga_step WHERE saga_id = :s AND step_id <> :old")
+                .param("s", sagaId).param("old", step1).query(String.class).single();
+        assertEquals("DUE", stepStatus(step2));
+        assertEquals(2, jdbc.sql("SELECT attempt_no FROM mx_saga_step WHERE step_id = :s").param("s", step2)
+                .query(Integer.class).single());
+        assertEquals("REGISTER", jdbc.sql("SELECT kind FROM mx_saga_step WHERE step_id = :s").param("s", step2)
+                .query(String.class).single());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_outbox WHERE routing_key = 'saga.cpr_step' AND payload->>'step_id' = :s")
+                .param("s", step2).query(Integer.class).single());
+        assertEquals(200, sagas.claimStep(step2, stepVersion(step2)).status());   // the new step runs
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM mx_saga_journal WHERE saga_id = :s AND entry_type = 'RESOLVED_NOT_RECORDED' AND from_state = 'MANUAL_REVIEW' AND to_state = 'PAID'")
+                .param("s", sagaId).query(Integer.class).single());
+    }
+
+    private String sagaState(String sagaId) {
+        return jdbc.sql("SELECT state FROM mx_saga WHERE saga_id = :s").param("s", sagaId).query(String.class).single();
+    }
+
+    private String stepStatus(String stepId) {
+        return jdbc.sql("SELECT status FROM mx_saga_step WHERE step_id = :s").param("s", stepId).query(String.class).single();
+    }
+
+    private String heldReason(String stepId) {
+        return jdbc.sql("SELECT held_reason FROM mx_saga_step WHERE step_id = :s").param("s", stepId).query(String.class).single();
+    }
+
+    private long stepVersion(String stepId) {
+        return jdbc.sql("SELECT step_version FROM mx_saga_step WHERE step_id = :s").param("s", stepId).query(Long.class).single();
+    }
+
+    private int steps(String sagaId) {
+        return jdbc.sql("SELECT count(*) FROM mx_saga_step WHERE saga_id = :s").param("s", sagaId).query(Integer.class).single();
     }
 }
