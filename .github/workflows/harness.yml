@@ -10,7 +10,9 @@ name: harness
 #   dispatch      mode nightly | drill | lab | plan; drill and lab run only on [self-hosted, mx-dev] behind a runner guard
 #                 (lab: the load presets the target pins to mx-dev, H-007: P5)
 #                 (H-001 option (a): the DR drill and MXTL restart stay in MXIP's own CI and in the PR selection)
-run-name: ${{ github.event.schedule == '37 8 * * *' && 'harness nightly watchdog' || 'harness' }}
+# the watchdog's runs carry their own name (ci_watchdog.py tells them apart by it); every other run keeps GitHub's
+# usual name: the commit message of a push, the title of a pull request, the workflow name for schedule and dispatch
+run-name: ${{ github.event.schedule == '37 8 * * *' && 'harness nightly watchdog' || github.event.head_commit.message || github.event.pull_request.title || github.workflow }}
 
 on:
   pull_request:
