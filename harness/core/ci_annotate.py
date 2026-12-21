@@ -26,9 +26,11 @@ def lines(manifest):
     if srcs:
         ok = [f"{k} {v.get('events', 0)}" for k, v in sorted(srcs.items()) if v.get("events")]
         bad = [f"{k}: " + ("readable, no records" if v.get("last") == "ok" else (v.get("errors") or ["no events"])[-1][:140])
-               for k, v in sorted(srcs.items()) if not v.get("events")]
+               for k, v in sorted(srcs.items()) if not v.get("events") and not v.get("optional")]
+        absent = [k for k, v in sorted(srcs.items()) if not v.get("events") and v.get("optional")]
         out.append(("notice", "Trace sources",
-                    f"events by source: {', '.join(ok) or 'none'}; trace {tr.get('events', 0)} events, lint {tr.get('lint')}"))
+                    f"events by source: {', '.join(ok) or 'none'}; trace {tr.get('events', 0)} events, lint {tr.get('lint')}"
+                    + (f"; optional, not on this stack: {', '.join(absent)}" if absent else "")))
         if bad:
             out.append(("warning", "Trace sources without events", "; ".join(bad)))
     return out
@@ -41,11 +43,15 @@ def tails(run_dir, manifest, n=80):
         if g.get("rc") == 0 and g.get("group") != "(diagnostics)":
             continue
         p = run_dir / g.get("log", "")
+        diag = g.get("group") == "(diagnostics)"
         try:
-            lines = p.read_text(errors="replace").splitlines()[-n:]
+            all_lines = p.read_text(errors="replace").splitlines()
         except OSError:
-            lines = [f"(no log at {p})"]
-        out.append(f"::group::{g['stack']}/{g['group']} exit {g['rc']}: last {len(lines)} lines of {g.get('log')}")
+            all_lines = [f"(no log at {p})"]
+        # diagnostics put the states and the logs of stopped or unhealthy parts first: show its head, not its tail
+        lines = all_lines[:400] if diag else all_lines[-n:]
+        where = "first" if diag else "last"
+        out.append(f"::group::{g['stack']}/{g['group']} exit {g['rc']}: {where} {len(lines)} of {len(all_lines)} lines of {g.get('log')}")
         out += lines
         out.append("::endgroup::")
     return out

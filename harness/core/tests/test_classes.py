@@ -222,6 +222,10 @@ class AnnotateTest(unittest.TestCase):
         self.assertIn("journal 4", out[1][2])
         self.assertIn("queues: exit 1", out[2][2])
         self.assertEqual(ci_annotate.lines({"verdict": "FAIL", "state": "finished"})[0][0], "error")
+        m["trace"]["sources"]["journal-dc2"] = {"events": 0, "errors": ["service not running"], "optional": True}
+        out = ci_annotate.lines(m)
+        self.assertNotIn("journal-dc2", out[2][2])                     # optional and absent: not a warning
+        self.assertIn("optional, not on this stack: journal-dc2", out[1][2])
 
     def test_tails_of_failed_groups(self):
         import ci_annotate
@@ -232,9 +236,15 @@ class AnnotateTest(unittest.TestCase):
         m = {"group_runs": [{"stack": "s", "group": "(setup)", "rc": 0, "log": "logs/1-s-setup.log"},
                             {"stack": "s", "group": "soak", "rc": 1, "log": "logs/1-soak.log"}]}
         out = ci_annotate.tails(d, m, 5)
-        self.assertEqual(out[0], "::group::s/soak exit 1: last 5 lines of logs/1-soak.log")
+        self.assertEqual(out[0], "::group::s/soak exit 1: last 5 of 200 lines of logs/1-soak.log")
         self.assertEqual(out[1:6], [f"line {i}" for i in range(195, 200)])
         self.assertEqual(out[-1], "::endgroup::")
+        # diagnostics list the stopped parts' logs first: their head is shown
+        (d / "logs/1-s-diagnostics.log").write_text("\n".join(["== containers", "rabbitmq exited (1)"] + ["x"] * 900))
+        m["group_runs"].append({"stack": "s", "group": "(diagnostics)", "rc": 0, "log": "logs/1-s-diagnostics.log"})
+        out = ci_annotate.tails(d, m, 5)
+        i = out.index("::group::s/(diagnostics) exit 0: first 400 of 902 lines of logs/1-s-diagnostics.log")
+        self.assertEqual(out[i + 2], "rabbitmq exited (1)")
 
     def test_env_omit_if(self):
         import presets

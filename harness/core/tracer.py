@@ -269,6 +269,8 @@ class Collector:
 
     def read(self, source, ctx, diff=False):
         st = self._stat(source["name"])
+        if source.get("optional"):
+            st["optional"] = True      # absent on some stacks by design (e.g. DC2 outside the DR drill)
         try:
             records = fetch(source, self.sut, self.lab_hosts)
         except Exception as e:  # a source that cannot be read never stops the run; it is recorded

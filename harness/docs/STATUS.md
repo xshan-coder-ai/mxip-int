@@ -294,3 +294,20 @@ check, limit or drain time was changed.
   seam PASS, `node --check`. Browser check of the leftover screen: Clean up → confirm → cleaning → All clean, and the
   failure path (Docker not reachable) shows the clean-up log.
 
+
+## Second nightly (scheduled run 50741564372, 2026-12-21 06:16 UTC, commit 2d00532)
+GitHub started it about 5.5 hours after the 00:43 UTC cron.
+- **finality: PASS** (2 scenarios). Sources: journal 225, ngb-calls 60, ngb-in-flight 98, **queues 238**, webhooks 55;
+  trace 687 events, lint PASS.
+- **kind: PASS** (5 scenarios), no compose source read (no source warnings). **ledger-it: PASS** (3), no source read.
+- **e2e-main: FAIL**, harness worked as designed: preflight ok, then MXIP's `scripts/e2e/run.sh` (baseline) stopped
+  with `dependency failed to start: container mxip-rabbitmq-1 exited (1)`; every scenario not run, diagnostics then
+  teardown ran. Same failure as the user's local run 2026-12-20T200014. RabbitMQ started normally in the finality job
+  of the same nightly on the same compose file, so it is not every start. The image is the floating
+  `rabbitmq:4-management-alpine` tag (MXIP, not changed here).
+- **Harness gap found:** the job log showed only the last 80 lines of the diagnostics log, which are healthy
+  containers' tails; RabbitMQ's own log (written first) was cut off, so the cause is still not visible. Fixed:
+  `ci_annotate` prints the head (first 400 lines) of a diagnostics log, where the stopped parts' logs are.
+- **Noise fixed:** optional sources (journal-dc2 outside the DR drill) were listed as "trace sources without
+  events" warnings; they are now a note ("optional, not on this stack").
+- p1-soak and p2-soak were still running at the time of writing; their results and P1's k6 cause follow when they end.
