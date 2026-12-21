@@ -472,3 +472,29 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
 - Not offered while the run is still going; the server still refuses a second run (409). Browser-checked on the saved
   run real-16-checks: the button posts `{"scenarios":["SN-OUTBOX-01"],"seed":4711}`.
 
+## Step by step, replay all failed, clean-up, evidence, run names (2026-12-21)
+- **Step by step / auto-play:** `run.sh --step` (console default; choose "Auto-play" on Start a test) waits before each
+  batch until `<run dir>/next` (console: ▶ Run next) and plays the rest on `<run dir>/auto` (⏩ Auto-play the rest).
+  A batch is one driver group: its script runs its checks together, so the runner cannot pause inside it. Stop works
+  while waiting; 30 minutes without an answer stops the run (`step_wait_expired`) and its stack is torn down.
+  Timeouts per group are unchanged (the wait is outside the group). Events: `waiting_next`, `next_go`, `auto_play`.
+- **Replay all failed:** one button in the plan header starts one run of every failed check (same seed/preset).
+- **Clean up:** a Clean up button on every finished run; and the console cleans up by itself when a run it started
+  ends, however it ends (stopped, failed, refused, passed), with the stacks' own idempotent teardowns. The CLI runner
+  still tears down only stacks it started.
+- **Evidence:** `core/evidence.py` writes `evidence/<ID>.html` (+ `.json`) per check and `evidence-report.html` with all
+  of them: what the check expects, result, reason, timing, events attributed to it and payment paths, the referee's
+  rules, the check's part of the driver log, versions and images, and the reproduce command. Log lines are scrubbed
+  like the trace plus password arguments/variables (tested). Console: "Evidence report" on the run, a small
+  "Evidence" button on each finished check in the plan, and "Evidence for this check" in its panel.
+  A fault while writing evidence is recorded in `manifest.evidence.error`, never hidden.
+- **Run names:** `manifest.name`, e.g. "Full check · Mellow Crane" or "Replay: A normal payment goes through · Swift
+  Otter"; `--name` / the console's "Name this test" wins. Run folders keep their timestamp ids.
+- **Stop hints:** the failure's own reason is matched first, the diagnostics only after; the waiting-line hint no
+  longer matches RabbitMQ's normal "0 servers failed to start", the disk hint no longer matches the free-space line,
+  and a new hint explains an APIM API upload that did not finish (run 2026-12-21T130110 had been shown as a
+  RabbitMQ failure).
+- Checked: 126 Python tests (new: step mode in runner and console, auto clean-up, evidence and names, log scrubbing),
+  7 console tests, lint, seam; browser on saved and replayed real runs (evidence pages 200, bad check id 404, step
+  banner posts `next`, replay-all posts the failed ids, start posts `step` and `name`).
+

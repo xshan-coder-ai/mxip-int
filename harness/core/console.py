@@ -16,6 +16,8 @@ Generic core: every label, the topology and the metrics come from the target's `
   GET  /api/runs/<id>/log/<f>     a driver or stack log (logs/*.log)
   POST /api/runs                  start run.sh with validated options (one run at a time)
   POST /api/runs/<id>/stop        stop a run this console started (the runner tears its stacks down)
+  GET  /api/runs/<id>/evidence[/<check>]  the evidence report of a finished run, or one check's evidence page
+  POST /api/runs/<id>/next|auto   step mode: run the next batch of checks, or play the rest without pausing
   POST /api/runs/<id>/cleanup     run the teardown of that run's stacks (a stack left up); GET it for progress
 POST needs the header X-Harness-Token (the token in /api/meta), and every request a loopback Host header.
 Usage: harness/core/console.py [--target NAME] [--port 8765] [--reports DIR]   (or harness/run.sh --watch)
@@ -340,7 +342,7 @@ class Console:
                         "preset": (m.get("preset") or {}).get("name"), "started": m.get("started"),
                         "finished": m.get("finished"), "selected": len(m.get("selected", [])),
                         "commit": m.get("commit"), "live": live, "dry_run": not (d / "results.json").exists() and not live and m.get("state") != "running",
-                        "empty": m.get("empty"), "void": m.get("void"),
+                        "empty": m.get("empty"), "void": m.get("void"), "name": m.get("name"), "step": m.get("step"),
                         "change": m.get("change")})
         return sorted(out, key=lambda r: r.get("started") or "", reverse=True)
 
@@ -408,6 +410,10 @@ class Console:
                 return 400, {"error": "seed must be an integer"}
         if body.get("dry_run"):
             args.append("--dry-run")
+        if body.get("step") and not body.get("dry_run"):
+            args.append("--step")
+        if str(body.get("name") or "").strip():
+            args += ["--name", " ".join(str(body["name"]).split())[:80]]
         if body.get("no_trace"):
             args.append("--no-trace")
         with self.lock:
@@ -423,12 +429,16 @@ class Console:
                                          stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             log.close()                       # the child keeps its own handle
             self.proc_run = run_id
+            proc, dry = self.proc, bool(body.get("dry_run"))
+        if not dry:   # when the run ends, however it ends, clean up its stacks (the same as pressing Clean up)
+            threading.Thread(target=self._clean_after, args=(proc, run_id), daemon=True).start()
         return 200, {"run": run_id, "args": args}
 
-    def cleanup(self, run_id):
-        """Tear down the stacks of a run's plan with the target's own teardown commands (groups.yaml `stacks`), for a
-        stack left up by an earlier run that the preflight refuses. The person asks for it from the console; nothing
-        else is removed. One at a time, never while a run is going; output in logs/cleanup-<stack>.log."""
+    def cleanup(self, run_id, auto=False):
+        """Tear down the stacks of a run's plan with the target's own teardown commands (groups.yaml `stacks`): pressed
+        in the console, or automatically when a run this console started ends (auto). Teardowns are idempotent, so a
+        stack the runner already removed costs one quick command. Nothing else is removed. One at a time, never while a
+        run is going; output in logs/cleanup-<stack>.log."""
         d = self.run_dir(run_id)
         if not d:
             return 404, {"error": "run not found"}
@@ -442,7 +452,7 @@ class Console:
                 return 409, {"error": f"run {self.proc_run} is still going; stop it first"}
             if self.cleaning and self.cleaning["state"] == "running":
                 return 409, {"error": "a clean-up is already going"}
-            self.cleaning = {"run": run_id, "state": "running", "stacks": [n for n, _ in todo]}
+            self.cleaning = {"run": run_id, "state": "running", "stacks": [n for n, _ in todo], "auto": auto}
         env = dict(os.environ, HARNESS_TARGET_DIR=str(self.target.dir))
         (d / "logs").mkdir(exist_ok=True)
 
@@ -461,9 +471,25 @@ class Console:
         threading.Thread(target=work, daemon=True).start()
         return 200, dict(self.cleaning)
 
+    def _clean_after(self, proc, run_id):
+        proc.wait()
+        for _ in range(60):   # the lock is free once the run is over; a clean-up already going finishes first
+            code, doc = self.cleanup(run_id, auto=True)
+            if code != 409:
+                return
+            time.sleep(5)
+
     def cleanup_state(self, run_id):
         c = self.cleaning
         return 200, (dict(c) if c and c["run"] == run_id else {"run": run_id, "state": "none"})
+
+    def step_run(self, run_id, what):
+        """Step mode: release the next batch ("next") or play the rest ("auto") of a run this console started."""
+        with self.lock:
+            if not self.proc or self.proc_run != run_id or self.proc.poll() is not None:
+                return 404, {"error": "no running run of this console with that id"}
+            (self.reports / run_id / what).write_text("")
+        return 200, {"run": run_id, what: True}
 
     def stop_run(self, run_id):
         with self.lock:
@@ -538,7 +564,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             m = re.match(r"^/api/runs/([^/]+)/cleanup$", path)
             if m:
                 return self._send(*c.cleanup_state(urllib.parse.unquote(m.group(1))))
-            m = re.match(r"^/api/runs/([^/]+)(?:/(trace|events|file|log)(?:/([^/]+))?)?$", path)
+            m = re.match(r"^/api/runs/([^/]+)(?:/(trace|events|file|log|evidence|evidence-report\.html)(?:/([^/]+))?)?$", path)
             if m:
                 d = c.run_dir(urllib.parse.unquote(m.group(1)))
                 if not d:
@@ -556,6 +582,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not re.match(r"^[A-Za-z0-9._-]+\.log$", name) or not (d / "logs" / name).is_file():
                         return self._send(404, {"error": "no such log"})
                     return self._send(200, (d / "logs" / name).read_bytes(), "text/plain; charset=utf-8")
+                if m.group(2) in ("evidence", "evidence-report.html"):   # the run's evidence pages (core/evidence.py)
+                    sid = urllib.parse.unquote(m.group(3) or "")
+                    if sid and not re.match(r"^[A-Za-z0-9._-]+$", sid):
+                        return self._send(404, {"error": "no such check"})
+                    f = d / "evidence" / f"{sid}.html" if sid else d / "evidence-report.html"
+                    if not f.is_file():
+                        return self._send(404, {"error": "no evidence yet: it is written when the run finishes"})
+                    return self._send(200, f.read_bytes(), "text/html; charset=utf-8")
                 if m.group(2) == "file":
                     name = m.group(3) or ""
                     if name not in REPORT_FILES or not (d / name).exists():
@@ -639,6 +673,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         m = re.match(r"^/api/runs/([^/]+)/stop$", path)
         if m:
             return self._send(*self.console.stop_run(urllib.parse.unquote(m.group(1))))
+        m = re.match(r"^/api/runs/([^/]+)/(next|auto)$", path)
+        if m:
+            return self._send(*self.console.step_run(urllib.parse.unquote(m.group(1)), m.group(2)))
         m = re.match(r"^/api/runs/([^/]+)/cleanup$", path)
         if m:
             return self._send(*self.console.cleanup(urllib.parse.unquote(m.group(1))))

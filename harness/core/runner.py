@@ -225,6 +225,7 @@ def parse_oracle(output):
 # the next run's preflight would refuse it. The first signal during a run sets STOP: the current command has been
 # signalled too and ends, nothing more starts, the remaining scenarios are not run, and every started stack is torn
 # down as usual. A second signal, or one outside a run, quits at once.
+STEP_WAIT_S = 1800   # step mode: a run left waiting for "Run next" this long is stopped (its stack torn down)
 STOP = threading.Event()
 ACTIVE = threading.Event()
 STOPPED = "stopped by the person running the test"
@@ -330,6 +331,43 @@ def git_commit(root):
         return "unknown"
 
 
+TAG_A = ["Amber", "Brave", "Calm", "Clever", "Copper", "Crimson", "Daring", "Eager", "Gentle", "Golden", "Happy", "Jade",
+         "Lucky", "Mellow", "Nimble", "Noble", "Quiet", "Rapid", "Silver", "Steady", "Sunny", "Swift", "Teal", "Witty"]
+TAG_B = ["Badger", "Beaver", "Crane", "Dolphin", "Falcon", "Fox", "Gecko", "Hare", "Heron", "Ibis", "Koala", "Lynx",
+         "Marten", "Otter", "Owl", "Panda", "Puffin", "Raven", "Robin", "Seal", "Swan", "Tiger", "Wombat", "Wren"]
+PROFILE_WORDS = {"ci": "Full check", "nightly": "Nightly check", "drill": "Disaster drill"}
+
+
+def friendly_name(args, selected, resolved, run_id, target):
+    """A name people can say: what the run does, then a two-word tag that tells two runs of the same kind apart
+    ("Replay: A normal payment goes through · Swift Otter"). --name wins. The run id (its folder) stays the timestamp."""
+    if getattr(args, "name", None):
+        return " ".join(str(args.name).split())[:80]
+    h = int(hashlib.sha1(run_id.encode()).hexdigest(), 16)
+    tag = f"{TAG_A[h % len(TAG_A)]} {TAG_B[(h // len(TAG_A)) % len(TAG_B)]}"
+    impl = [s for s in selected if s.get("implemented")]
+    plain = {}
+    try:
+        import evidence
+        plain = evidence.load_plain(target)
+    except Exception:
+        pass
+    title = lambda s: (plain.get(s["id"]) or {}).get("title") or s.get("title") or s["id"]
+    if args.scenario and len(impl) == 1:
+        what = f"Replay: {title(impl[0])}"
+    elif args.scenario:
+        what = f"Replay of {len(impl)} checks"
+    elif resolved:
+        what = f"Stress: {resolved['name']}"
+    elif args.profile:
+        what = PROFILE_WORDS.get(args.profile, args.profile)
+    elif args.suite:
+        what = " + ".join(x.replace("-", " ").capitalize() for s in args.suite for x in s.split(","))
+    else:
+        what = f"{len(impl)} checks"
+    return f"{what} · {tag}"[:100]
+
+
 def run(args, target, executor=default_exec, now=None):
     catalogue = lint.load(target)
     root = target.sut
@@ -377,13 +415,14 @@ def run(args, target, executor=default_exec, now=None):
         "profile": args.profile,
         "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env, "stack": args.stack},
         "change": change_summary(change),
-        "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs,
+        "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs, "step": bool(args.step),
         "config_hash": chash, "config_files": cfiles,
         "selected": [s["id"] for s in selected],
         "plan": [{"stack": st, "env": stacks[st]["env"], "groups": [{"group": g, "command": groups[g]["command"]} for g in gs]}
                  for st, gs in steps],
         "preset": None,
     }
+    manifest["name"] = friendly_name(args, selected, resolved, run_id, target)
     void = None
     if resolved:
         seed_from_preset = args.seed is None and "seed" in resolved["values"]
@@ -424,6 +463,36 @@ def run(args, target, executor=default_exec, now=None):
              detail={"selected": len(selected), "implemented": sum(1 for s in selected if s["implemented"]),
                      "stacks": [st for st, _ in steps], "profile": args.profile, "preset": args.preset})
     windows = []           # (start_ms, end_ms, stack, iteration, scenario, group, case) for trace attribution
+
+    autoplay = {"on": False}
+
+    def wait_for_next(ctx, g, members):
+        """Step mode: say which checks come next and wait for the person (<run dir>/next: one batch; <run dir>/auto:
+        play the rest). A batch is one group, since a group's script runs its checks together. Returns at once
+        without --step. Stop still works while waiting; a wait of STEP_WAIT_S stops the run."""
+        if not args.step or autoplay["on"]:
+            return
+        if (out_dir / "auto").exists():
+            autoplay["on"] = True
+            col.emit(ctx, "meta", "auto_play")
+            return
+        col.emit(ctx, "meta", "waiting_next", group=g, detail={"scenarios": [s["id"] for s in members]})
+        t0 = time.monotonic()
+        while not STOP.is_set():
+            if (out_dir / "auto").exists():
+                autoplay["on"] = True
+                col.emit(ctx, "meta", "auto_play")
+                return
+            nxt = out_dir / "next"
+            if nxt.exists():
+                nxt.unlink(missing_ok=True)
+                col.emit(ctx, "meta", "next_go", group=g)
+                return
+            if time.monotonic() - t0 > STEP_WAIT_S:
+                col.emit(ctx, "meta", "step_wait_expired", group=g, detail={"seconds": STEP_WAIT_S})
+                STOP.set()
+                return
+            time.sleep(0.3)
 
     def case_watcher(ctx, g, members):
         """Live start marks for a group's cases (case_started events), so the console knows which checks are running.
@@ -553,6 +622,13 @@ def run(args, target, executor=default_exec, now=None):
                         results.setdefault(s["id"], {}).update(status="not-run", reason=stack_reason, group=g,
                                                                case=s["driver"]["case"])
                     continue
+                wait_for_next(ctx, g, members)
+                if STOP.is_set():         # stopped while waiting for "Run next": this batch and the rest do not run
+                    stack_ok, stack_reason = False, STOPPED
+                    for s in members:
+                        results[s["id"]] = {"status": "not-run", "reason": STOPPED, "group": g, "case": s["driver"]["case"],
+                                            "selected": s["id"] in manifest["selected"]}
+                    continue
                 cases = sorted({s["driver"]["case"] for s in members}) or ["(group)"]
                 begin, on_line, marks = case_watcher(ctx, g, members)
                 g_start = tracing.now_ms()
@@ -666,7 +742,6 @@ def write_reports(out_dir, manifest, v, catalogue, selected, target, args):
     if STOP.is_set():
         manifest["stopped"] = STOPPED
     manifest["state"] = "finished"
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     checks = {}
     for o in v["oracle"]:
         for b in o["breaks"]:
@@ -678,6 +753,13 @@ def write_reports(out_dir, manifest, v, catalogue, selected, target, args):
     (out_dir / "results.json").write_text(json.dumps(v["results"], indent=2))
     (out_dir / "junit.xml").write_text(junit(v, catalogue, selected))
     (out_dir / "summary.md").write_text(summary(manifest, v, catalogue, selected, args))
+    try:   # evidence per check and for the whole run; a fault here is recorded, never hidden
+        import evidence
+        manifest["evidence"] = {"checks": evidence.build(out_dir, manifest, v, catalogue, selected, target),
+                                "report": "evidence-report.html", "per_check": "evidence/<id>.html"}
+    except Exception as ex:   # noqa: BLE001
+        manifest["evidence"] = {"error": f"{type(ex).__name__}: {ex}"[:300]}
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     errs, cat, cov = lint.lint(target)
     (out_dir / "coverage-matrix.md").write_text(lint.coverage_markdown(cat, cov))
     (out_dir / "baseline-diff.md").write_text(baseline_diff(out_dir, manifest, v))
@@ -718,7 +800,8 @@ def summary(manifest, v, catalogue, selected, args):
     count = {k: 0 for k in STATUSES}
     for s in selected:
         count[rs[s["id"]]["status"]] += 1
-    lines = [f"# Harness run {manifest['run_id']}: **{v['verdict']}**", "",
+    lines = [f"# {manifest.get('name') or 'Harness run'} ({manifest['run_id']}): **{v['verdict']}**", "",
+             "Evidence: `evidence-report.html` (all checks), `evidence/<id>.html` (one check)", "",
              f"Profile `{manifest['profile'] or '-'}` · commit `{manifest['commit'][:10]}` · config `{manifest['config_hash']}` · "
              f"seed {manifest['seed']}" + (f" · repeat {manifest['repeat']}" if manifest["repeat"] > 1 else ""), "",
              "| Selected | Passed | Failed | Flaky | Not run | Planned |", "|---|---|---|---|---|---|",
@@ -814,10 +897,12 @@ def parse(argv):
     ap.add_argument("--no-prereqs", action="store_true", help="run only the selected groups (stack already prepared)")
     ap.add_argument("--keep-stack", action="store_true", help="skip stack teardown")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--step", action="store_true", help="pause before each batch of checks until <run dir>/next appears; <run dir>/auto plays the rest")
     ap.add_argument("--reports", help="report directory (default: <harness>/reports)")
     ap.add_argument("--target", help="target name or directory (default: HARNESS_TARGET or the only target)")
     ap.add_argument("--sut", help="SUT root (default: HARNESS_SUT_ROOT or the target's sut_root)")
     ap.add_argument("--run-id")
+    ap.add_argument("--name", help="a friendly name for the run (default: made from what it runs, plus a two-word tag)")
     ap.add_argument("--trace-sample", type=int, help="keep payment events for 1 in N transactions (default: target's)")
     ap.add_argument("--no-trace", action="store_true", help="write no trace sources (runner events only)")
     ap.add_argument("--preset", help="built-in (P1-P6) or saved preset; alone, it selects the scenarios that declare it")

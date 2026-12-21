@@ -298,6 +298,58 @@ class RunnerTraceTest(unittest.TestCase):
                - runner.dt.datetime.fromisoformat(ts[("case_started", "RN-A")].replace("Z", "+00:00"))).total_seconds()
         self.assertGreater(gap, 0.15)   # B starts when A's result line is printed, not with the group
 
+    def test_step_mode_waits_for_next_and_auto_plays_the_rest(self):
+        t, base = self.make(self.SRC)
+        args = runner.parse(["--profile", "ci", "--step", "--run-id", "STEP", "--reports", str(base / "reports")])
+        out = base / "reports" / "STEP"
+        box = {}
+        th = threading.Thread(target=lambda: box.update(r=runner.run(args, runner.lint.Target(t.dir))))
+        th.start()
+        live = out / "live.jsonl"
+        def events():
+            return [json.loads(x) for x in live.read_text().splitlines()] if live.exists() else []
+        def wait(pred, secs=10):
+            end = time.time() + secs
+            while time.time() < end:
+                if pred(events()):
+                    return True
+                time.sleep(0.1)
+            return False
+        self.assertTrue(wait(lambda ev: any(e["event"] == "waiting_next" and e.get("group") == "g1" for e in ev)))
+        time.sleep(0.5)
+        self.assertFalse(any(e["event"] == "group_started" for e in events()))   # nothing runs until "Run next"
+        (out / "next").write_text("")
+        self.assertTrue(wait(lambda ev: any(e["event"] == "group_started" for e in ev)))
+        (out / "auto").write_text("")      # the oracle group then runs without pausing
+        th.join(30)
+        m, v, _ = box["r"]
+        self.assertTrue(m["step"])
+        self.assertEqual(v["verdict"], "PASS")
+
+    def test_evidence_per_check_and_one_report_and_a_friendly_name(self):
+        t, base = self.make(self.SRC)
+        m, v, out = runner.run(runner.parse(["--profile", "ci", "--reports", str(base / "reports")]), t)
+        self.assertEqual(m["evidence"]["checks"], 2, m["evidence"])
+        b = json.loads((out / "evidence" / "RN-B.json").read_text())
+        self.assertEqual((b["status"], b["events"]), ("passed", 1))       # the row written while B ran is B's evidence
+        self.assertIn("--scenario RN-B", b["reproduce"])
+        self.assertTrue(any("Case B" in x for x in b["log"]))
+        self.assertFalse(any("Case A" in x for x in b["log"]))           # only B's part of the group log
+        report = (out / "evidence-report.html").read_text()
+        self.assertIn('id="RN-A"', report)
+        self.assertIn('id="RN-B"', report)
+        self.assertNotIn("abcdefghijklmnopqrstuv", report + (out / "evidence" / "RN-B.html").read_text())   # no token
+        self.assertRegex(m["name"], r"^Full check · [A-Z][a-z]+ [A-Z][a-z]+$")
+        m2, _, _ = runner.run(runner.parse(["--scenario", "RN-A", "--name", "My  check", "--reports", str(base / "reports")]), t)
+        self.assertEqual(m2["name"], "My check")
+
+    def test_evidence_log_lines_are_scrubbed(self):
+        import evidence
+        self.assertEqual(evidence.scrub_line("apictl login e2e -u admin -p admin -k"), "apictl login e2e -u admin -p [redacted] -k")
+        self.assertEqual(evidence.scrub_line("Container lab-postgres-1 Started"), "Container lab-postgres-1 Started")
+        self.assertEqual(evidence.scrub_line("PGPASSWORD=x psql"), "PGPASSWORD=[redacted] psql")
+        self.assertNotIn("eyJ", evidence.scrub_line("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlLXZhbHVl"))
+
     def test_no_trace_keeps_runner_events_only(self):
         t, base = self.make(self.SRC)
         args = runner.parse(["--profile", "ci", "--no-trace", "--reports", str(base / "reports")])

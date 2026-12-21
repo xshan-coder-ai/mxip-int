@@ -314,6 +314,43 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("cleanup-main.log", self.req("GET", f"/api/runs/{rid}")[1]["logs"])
 
 
+    def _wait(self, pred, secs=30):
+        end = time.time() + secs
+        while time.time() < end:
+            v = pred()
+            if v:
+                return v
+            time.sleep(0.1)
+        return None
+
+    def test_a_finished_run_is_cleaned_up_by_itself(self):
+        st, r = self.req("POST", "/api/runs", {"scenarios": ["RN-A"]})
+        self.assertEqual(st, 200, r)
+        rid = r["run"]
+        self.con.proc.wait(timeout=60)
+        state = self._wait(lambda: (lambda x: x if x["state"] in ("done", "failed") else None)(self.req("GET", f"/api/runs/{rid}/cleanup")[1]))
+        self.assertEqual((state["state"], state["auto"], state["stacks"]), ("done", True, ["main"]))
+        self.assertEqual((self.reports / rid / "logs" / "cleanup-main.log").read_text().strip(), "down")
+
+    def test_step_mode_runs_a_batch_per_press_then_plays_the_rest(self):
+        st, r = self.req("POST", "/api/runs", {"scenarios": ["RN-A"], "step": True})
+        self.assertEqual(st, 200, r)
+        rid, live = r["run"], self.reports / r["run"] / "live.jsonl"
+        self.assertIn("--step", r["args"])
+        done = self.reports / rid / "trace.jsonl"      # the live file is removed when the run ends
+        text = lambda: live.read_text() if live.exists() else done.read_text() if done.exists() else ""
+        self.assertTrue(self._wait(lambda: "waiting_next" in text()))
+        time.sleep(0.4)
+        self.assertNotIn("group_started", text())
+        self.assertEqual(self.req("POST", f"/api/runs/{rid}/next", {})[0], 200)
+        self.assertTrue(self._wait(lambda: "group_started" in text()))
+        self.req("POST", f"/api/runs/{rid}/auto", {})     # plays the rest, if any is left by now (200, or 404 if over)
+        self.con.proc.wait(timeout=60)
+        self.assertEqual(self.req("POST", f"/api/runs/{rid}/next", {})[0], 404)      # over: nothing to release
+        self.assertTrue(json.loads((self.reports / rid / "manifest.json").read_text())["step"])
+        self.assertNotIn("--step", self.req("POST", "/api/runs", {"scenarios": ["RN-A"], "step": True, "dry_run": True})[1]["args"])
+
+
 class LiveFileTest(unittest.TestCase):
     def test_live_file_follows_and_is_removed(self):
         base = pathlib.Path(__import__("tempfile").mkdtemp())

@@ -8,7 +8,7 @@
 const S = {
   meta: null, cat: null, presets: [], runs: [], run: null, doc: null, events: [], live: false, es: null, rev: 0,
   screen: "now", node: null, simple: true, step: null, diag: "", sel: null, con: "plain", paused: false, pausedEvents: null, clean: {state: "none", ask: false, err: null},
-  start: {kind: null, day: null, sets: {}, practice: true, resolved: null, err: null},
+  start: {kind: null, day: null, sets: {}, practice: true, resolved: null, err: null, step: true, name: ""},
   follow: {txn: null, q: ""},
 };
 const TABS = [["now", "Overview"], ["start", "Start a test"], ["follow", "Follow a payment"], ["report", "Report card"]];
@@ -168,8 +168,9 @@ function runInfo_() {
 function stopHint() {
   const d = derive(), res = S.doc?.results || [];
   const reason = d.preflight?.detail?.reason || (res.find((r) => r.status === "failed") || res.find((r) => r.reason) || {}).reason || "";
-  const hay = `${reason}\n${S.diag}`;
-  const hint = (S.meta.stop_hints || []).find((h) => { try { return new RegExp(h.match, "i").test(hay); } catch (_) { return false; } });
+  // the failure's own reason first; the diagnostics (container states, every container's log) only when it says nothing
+  const find = (hay) => (S.meta.stop_hints || []).find((h) => { try { return new RegExp(h.match, "i").test(hay); } catch (_) { return false; } });
+  const hint = find(reason) || find(S.diag);
   return {reason, hint};
 }
 
@@ -196,7 +197,7 @@ async function loadRuns() {
 function runLabel(r) {
   const when = (r.started || "").replace("T", " ").slice(5, 16);
   const what = r.state === "running" ? "running now" : r.verdict === "PASS" ? "all good" : r.verdict === "FAIL" ? "needs a look" : r.verdict === "VOID" ? "void" : r.dry_run ? "practice run" : r.state;
-  return `${when} · ${what}`;
+  return r.name ? `${r.name} — ${when} · ${what}` : `${when} · ${what}`;
 }
 async function openRun(id, tries = 0) {
   clearTimeout(openRun.t);
@@ -224,7 +225,7 @@ async function openRun(id, tries = 0) {
     const diag = (S.doc.logs || []).find((f) => /diagnostics|preflight/.test(f));
     if (diag) S.diag = await fetch(`/api/runs/${encodeURIComponent(id)}/log/${encodeURIComponent(diag)}`).then((r) => (r.ok ? r.text() : "")).catch(() => "");
     const c = await api(`/api/runs/${encodeURIComponent(id)}/cleanup`).catch(() => null);
-    if (c && c.state !== "none") { S.clean.state = c.state; if (c.state === "running") pollClean(id); }
+    if (c && c.state !== "none") { S.clean.state = c.state; S.clean.auto = !!c.auto; if (c.state === "running") pollClean(id); }
   }
   S.rev++; render();
 }
@@ -236,7 +237,14 @@ function follow(id, from = 0) {
     S.rev++;
     if (!pending) { pending = true; setTimeout(() => { pending = false; if (S.screen !== "start") render(true); }, 500); }
   });
-  es.addEventListener("end", async () => { es.close(); S.es = null; S.live = false; toast("The test has finished"); await loadRuns(); await openRun(id); });
+  es.addEventListener("end", async () => {
+    es.close(); S.es = null; S.live = false; toast("The test has finished. Cleaning up by itself…"); await loadRuns(); await openRun(id);
+    setTimeout(async () => {   // the console cleans up a finished run by itself: show it as it happens
+      if (S.run !== id) return;
+      const c = await api(`/api/runs/${encodeURIComponent(id)}/cleanup`).catch(() => null);
+      if (c && c.state !== "none") { S.clean.state = c.state; S.clean.auto = !!c.auto; render(true); if (c.state === "running") pollClean(id); }
+    }, 1500);
+  });
 }
 
 /* ------------------------------------------------------------------ journey map */
@@ -530,7 +538,8 @@ function viewHome(i) {
     const head = s.suite !== lastSuite ? `<div class="plan-head">${esc(suiteName(s.suite))}</div>` : "";
     lastSuite = s.suite;
     const replay = k === "bad" && !i.running ? `<button type="button" class="replay-mini" data-replay="${esc(id)}" title="Run this check again by itself" aria-label="Replay ${esc(s.plain_title || id)}">↻ Replay</button>` : "";
-    return `${head}<div class="plan-row">${replay}<button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
+    const proof = !i.running && S.doc?.manifest?.evidence?.checks && (k === "ok" || k === "bad") ? `<a class="ev-mini" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence/${encodeURIComponent(id)}" title="Evidence for this check" aria-label="Evidence for ${esc(s.plain_title || id)}">Evidence</a>` : "";
+    return `${head}<div class="plan-row"><span class="row-tools">${proof}${replay}</span><button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
       <span class="plan-mark${k === "run" ? " pulse-ring" : ""}" style="background:${bg};color:${ink};border-color:${line}">${k === "ok" ? "✓" : k === "bad" ? "!" : n + 1}</span>
       <span class="plan-txt"><span class="t"${k === "run" ? ' style="font-weight:700"' : ""}>${esc(s.plain_title || id)}</span><span class="n" style="color:${noteInk}">${word}${secs && k !== "next" ? " · " + dur(secs) : ""}</span></span></button></div>`;
   }).join("");
@@ -595,21 +604,26 @@ function viewHome(i) {
   return `
   <section class="card statusbar" aria-labelledby="story">
     <div class="grow stack" style="gap:8px;min-width:0">
+      ${S.doc?.manifest?.name ? `<div class="dim" style="font-size:12.5px;font-weight:600;letter-spacing:.02em">${esc(S.doc.manifest.name)}${S.doc.manifest.step ? " · step by step" : ""}</div>` : ""}
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px">${pill}<h1 id="story" style="font-size:20px">${esc(h1)}</h1></div>
       <p class="muted" style="font-size:14px">${lead}${i.running && i.left ? ` <b>${plural(i.left, "check")}</b> still to go.` : ""}</p>
       ${i.total ? `<div class="bar thin"><span style="width:${pct(i.passed)};background:#16A34A"></span><span style="width:${pct(i.failed)};background:#DC2626"></span><span class="${i.running ? "pulse" : ""}" style="width:${pct(i.current ? 1 : 0)};background:#4F46E5"></span></div>` : ""}
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${i.running && S.meta.active === S.run ? (S.stopping === S.run ? '<button type="button" class="btn" disabled>Stopping… switching the system off</button>' : '<button type="button" class="btn" id="stop">Stop</button>') : ""}
-      ${!i.running && !i.dry ? `<a class="btn" href="#/report?run=${encodeURIComponent(S.run)}">Report card</a>` : ""}<a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow a payment</a></div>
+      ${!i.running && !i.dry ? `<a class="btn" href="#/report?run=${encodeURIComponent(S.run)}">Report card</a>` : ""}${!i.running && S.doc?.manifest?.evidence?.checks ? `<a class="btn" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence">Evidence report</a>` : ""}<a class="btn" href="#/follow?run=${encodeURIComponent(S.run)}">Follow a payment</a>
+      ${!i.running && !i.dry ? cleanButton() : ""}</div>
   </section>
+  ${stepBanner(i)}
   <div class="home-row">
     <section class="card col" aria-labelledby="plan-h">
       <div class="col-head"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 id="plan-h" style="font-size:16px">Plan</h2><span class="dim" style="font-size:12px">${plural(order.length, "check")}, in order</span></div>
+        ${counts.bad && !i.running ? `<button type="button" class="btn" style="min-height:32px;font-size:13px;color:#B91C1C;border-color:#F3C4C4" data-replay-failed="${esc(JSON.stringify(order.filter((id) => states[id] === "bad")))}">↻ Replay all ${counts.bad} failed</button>` : ""}
         <div class="plan-counts">${counts.ok ? `<span><b style="color:#15803D">${counts.ok}</b> passed</span>` : ""}${counts.bad ? `<span><b style="color:#B91C1C">${counts.bad}</b> did not work</span>` : ""}${counts.run ? `<span><b style="color:#4338CA">${counts.run}</b> running</span>` : ""}${counts.next ? `<span><b>${counts.next}</b> to come</span>` : ""}${counts.skip ? `<span><b>${counts.skip}</b> did not run</span>` : ""}${counts.plan ? `<span><b>${counts.plan}</b> in the plan</span>` : ""}</div></div>
       <div class="col-body" data-keep="plan" style="padding:6px">${plan || '<div class="empty">No checks in this run.</div>'}</div>
     </section>
     <section class="card col" aria-labelledby="step-h">
       <div class="col-head" style="gap:6px"><div style="display:flex;align-items:center;gap:8px"><span class="eyebrow" style="color:${CHECK_LOOK[st][4]}">${CHECK_LOOK[st][3]}</span><span class="dim" style="font-size:12px">· ${!i.sel.has(S.sel) ? "Runs alongside your checks" : `Check ${order.indexOf(S.sel) + 1} of ${order.length}`}</span></div>
+        ${!i.running && S.doc?.manifest?.evidence?.checks && ["ok", "bad"].includes(st) ? `<a class="dim" style="font-size:12.5px" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence/${encodeURIComponent(S.sel)}">Evidence for this check ↗</a>` : ""}
         ${st === "bad" && !i.running ? `<div class="replay-box"><button type="button" class="btn pri" data-replay="${esc(S.sel)}">↻ Replay this check</button><span class="dim" style="font-size:12px">Runs only this check again, with the same seed${S.doc?.manifest?.preset?.name ? " and preset" : ""}. The system is switched on for it and off again after.</span></div>` : ""}
         <h2 id="step-h" style="font-size:18px;line-height:1.3">${esc(sc.plain_title || S.sel)}</h2>${sc.why ? `<p style="font-size:13.5px;line-height:1.5;color:#334155"><b>Why:</b> ${esc(sc.why)}</p>` : ""}</div>
       <ol class="col-body" data-keep="steps" style="list-style:none;margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:8px">${stepList}</ol>
@@ -722,7 +736,7 @@ function viewStopped(i) {
     <div class="grow stack" style="flex:1 1 560px;gap:14px"><span class="pill bad">Stopped before testing began</span>
       <h1 id="story">${esc(title)}, so 0 of ${fmt(i.total)} checks ran.</h1>
       <p class="lead">${esc(hint ? hint.plain : "Something the test needs did not start, so the test stopped safely. The payment code was never tested, so this does not mean it is broken.")}</p></div>
-    <div class="side">${hint?.action === "cleanup" && S.clean.state !== "done" ? `<button type="button" class="btn pri" id="clean" ${S.clean.state === "running" ? "disabled" : ""}>${S.clean.state === "running" ? "Cleaning up…" : "Clean up"}</button><button type="button" class="btn" id="again" ${S.clean.state === "running" ? "disabled" : ""}>Start again</button>` : `<button type="button" class="btn pri" id="again">Start again</button>`}<a class="btn" href="#engineers">Show engineer details</a>
+    <div class="side">${hint?.action === "cleanup" && S.clean.state !== "done" ? `<button type="button" class="btn pri" id="clean" ${S.clean.state === "running" ? "disabled" : ""}>${S.clean.state === "running" ? "Cleaning up…" : "Clean up"}</button><button type="button" class="btn" id="again" ${S.clean.state === "running" ? "disabled" : ""}>Start again</button>` : `<button type="button" class="btn pri" id="again">Start again</button>`}<a class="btn" href="#engineers">Show engineer details</a>${S.doc?.manifest?.evidence?.checks ? `<a class="btn" target="_blank" rel="noopener" href="/api/runs/${encodeURIComponent(S.run)}/evidence">Evidence report</a>` : ""}
       <p class="dim" style="font-size:13px;line-height:1.5">Is real money at risk? <b style="color:#0F172A">No.</b> Nothing was sent anywhere. This is a test lab with pretend money.</p></div>
   </section>
   ${hint?.action === "cleanup" ? cleanPanel() : ""}
@@ -753,14 +767,14 @@ function pollClean(id) {
   pollClean.t = setTimeout(async () => {
     if (S.run !== id) return;
     const c = await api(`/api/runs/${encodeURIComponent(id)}/cleanup`).catch(() => ({state: "failed"}));
-    S.clean.state = c.state;
+    S.clean.state = c.state; S.clean.auto = !!c.auto;
     if (c.state === "running") pollClean(id);
     else { S.doc = await api(`/api/runs/${encodeURIComponent(id)}`).catch(() => S.doc); toast(c.state === "done" ? "All clean" : "The clean-up did not finish"); render(); }
   }, 2000);
 }
 async function startClean() {
   S.clean.ask = false; S.clean.err = null;
-  try { const c = await api(`/api/runs/${encodeURIComponent(S.run)}/cleanup`, {}); S.clean.state = c.state; pollClean(S.run); }
+  try { const c = await api(`/api/runs/${encodeURIComponent(S.run)}/cleanup`, {}); S.clean.state = c.state; S.clean.auto = false; pollClean(S.run); }
   catch (e) { S.clean.err = e.message; S.clean.state = "failed"; }
   render();
 }
@@ -774,6 +788,47 @@ function replayBody(id) {
   const m = S.doc?.manifest || {};
   const body = {scenarios: [id], seed: m.seed ?? undefined, preset: m.preset?.name || undefined};
   return body;
+}
+async function startReplayMany(ids) {
+  try { const r = await api("/api/runs", {...replayBody(ids[0]), scenarios: ids, step: false}); toast(`Replaying ${plural(ids.length, "failed check")}…`); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
+  catch (e) { toast(`It could not start: ${e.message}`); }
+}
+async function stepRun(what) {
+  S.stepSent = {run: S.run, what, at: S.events.length};
+  render(true);
+  try { await api(`/api/runs/${encodeURIComponent(S.run)}/${what}`, {}); toast(what === "next" ? "Running the next batch…" : "Auto-play is on: the rest runs straight through"); }
+  catch (e) { S.stepSent = null; toast(e.message); render(true); }
+}
+// Step mode: the runner says "waiting_next" (with the checks that come next) and waits; next_go / auto_play / group_started end the wait.
+function cleanButton() {
+  const c = S.clean.state;
+  if (c === "running") return `<button type="button" class="btn" disabled>${S.clean.auto ? "Cleaning up by itself…" : "Cleaning up…"}</button>`;
+  if (c === "done") return `<span class="dim" style="font-size:12.5px">✓ Cleaned up${S.clean.auto ? " by itself" : ""}</span> <button type="button" class="btn" id="clean-now" title="Switch the system off and remove what this run started">Clean up again</button>`;
+  return `<button type="button" class="btn" id="clean-now" title="Switch the system off and remove what this run started">Clean up</button>${c === "failed" ? ' <span class="err" style="font-size:12.5px">The last clean-up did not finish</span>' : ""}`;
+}
+function stepBanner(i) {
+  if (!i.running || !S.doc?.manifest?.step) return "";
+  const {wait, auto} = stepWait();
+  if (auto || !wait) return "";
+  const ids = wait.detail?.scenarios || [], sent = S.stepSent && S.stepSent.run === S.run && S.stepSent.at >= S.events.indexOf(wait);
+  const names = ids.slice(0, 4).map((id) => esc(scen(id)?.plain_title || id)).join(", ") + (ids.length > 4 ? ` and ${ids.length - 4} more` : "");
+  return `<section class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:16px 20px;border-color:#C7D2FE;background:#EEF2FF">
+    <div class="grow stack" style="gap:4px;min-width:260px"><div class="eyebrow" style="color:#4338CA">Waiting for you</div>
+      <div style="font-size:15px"><b>Next: ${ids.length ? plural(ids.length, "check") : "getting the system ready"}</b>${names ? ` — ${names}` : ""}</div>
+      <div class="dim" style="font-size:12.5px">The system stays on while it waits. After 30 minutes without an answer the test stops and switches it off.</div></div>
+    <button type="button" class="btn pri" id="step-next" ${sent ? "disabled" : ""}>${sent && S.stepSent.what === "next" ? "Starting…" : "▶ Run next"}</button>
+    <button type="button" class="btn" id="step-auto" ${sent ? "disabled" : ""}>⏩ Auto-play the rest</button></section>`;
+}
+function stepWait() {
+  let wait = null, auto = false;
+  for (let k = S.events.length - 1; k >= 0; k--) {
+    const e = S.events[k];
+    if (e.kind !== "meta") continue;
+    if (e.event === "auto_play") { auto = true; break; }
+    if (e.event === "next_go" || e.event === "group_started" || e.event === "run_finished") break;
+    if (e.event === "waiting_next") { wait = e; break; }
+  }
+  return {wait, auto};
 }
 async function startReplay(id) {
   try { const r = await api("/api/runs", replayBody(id)); toast(`Replaying “${scen(id)?.plain_title || id}”…`); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
@@ -815,7 +870,15 @@ function viewStart() {
   <section class="summary" aria-label="Your test"><div class="stack" style="flex:1 1 560px;gap:6px"><div class="eyebrow" style="color:#C7D2FE">Your test</div><div style="font-size:22px;line-height:1.4;font-weight:600">${esc(summary)}</div>
       <div style="font-size:15px;color:#C7D2FE">${plural(count, "check")} · you can watch it live and follow any payment${blocked ? ` · <b style="color:#FDE68A">runs only on the ${esc(pinned)} computer</b>` : ""}</div></div>
     <div class="stack" style="flex:0 1 260px;gap:10px"><button type="button" class="btn" id="go" style="background:#fff;color:#1E1B4B;border-color:#fff;min-height:52px;font-size:16px" ${blocked || !count ? "disabled" : ""}>${st.practice ? "Show the plan" : "Start the test"}</button>
-      <label style="display:flex;align-items:center;gap:8px;font-size:14px;color:#C7D2FE"><input type="checkbox" id="practice" ${st.practice ? "checked" : ""} style="width:18px;height:18px">Practice run: only show the plan</label></div></section>`;
+      <label style="display:flex;align-items:center;gap:8px;font-size:14px;color:#C7D2FE"><input type="checkbox" id="practice" ${st.practice ? "checked" : ""} style="width:18px;height:18px">Practice run: only show the plan</label></div></section>
+  <section class="card stack" aria-labelledby="q3" style="gap:14px"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><span class="num">3</span><h2 id="q3">How should it run?</h2></div>
+    <div class="choices" role="radiogroup" aria-labelledby="q3" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+      <button type="button" class="choice" role="radio" aria-checked="${st.step}" data-mode="step"><span style="font-size:16px;font-weight:700">Step by step</span><span class="muted" style="font-size:14px;line-height:1.5">It waits before each batch of checks until you press <b>Run next</b>. Some checks run together in one script, so a batch can hold a few.</span></button>
+      <button type="button" class="choice" role="radio" aria-checked="${!st.step}" data-mode="auto"><span style="font-size:16px;font-weight:700">Auto-play</span><span class="muted" style="font-size:14px;line-height:1.5">Runs every check straight through. You can switch a step-by-step run to auto-play at any time.</span></button>
+    </div>
+    <label class="stack" style="gap:6px;font-size:14px;font-weight:600">Name this test <span class="dim" style="font-weight:400">(optional; otherwise it gets a name like “Full check · Swift Otter”)</span>
+      <input type="text" id="runname" maxlength="80" value="${esc(st.name)}" placeholder="e.g. Before the Tuesday release" style="max-width:460px"></label>
+  </section>`;
 }
 function selectionCount(k) {
   if (!k) return 0;
@@ -835,7 +898,8 @@ function resolveDay() {
 }
 async function startRun() {
   const k = (S.meta.kinds || []).find((x) => x.id === S.start.kind);
-  const body = {profile: k?.profile, suites: k?.suites, preset: S.start.day || undefined, sets: S.start.day ? S.start.sets : {}, dry_run: S.start.practice};
+  const body = {profile: k?.profile, suites: k?.suites, preset: S.start.day || undefined, sets: S.start.day ? S.start.sets : {}, dry_run: S.start.practice,
+                step: !S.start.practice && S.start.step, name: S.start.name.trim() || undefined};
   try { const r = await api("/api/runs", body); toast(S.start.practice ? "Making the plan…" : "The test is starting…"); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
   catch (e) { toast(`It could not start: ${e.message}`); }
 }
@@ -950,9 +1014,13 @@ function render(live = false) {
   }
 }
 document.addEventListener("click", (ev) => {
-  const t = ev.target.closest("[data-replay],[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
+  const t = ev.target.closest("[data-mode],[data-replay-failed],#step-next,#step-auto,#clean-now,[data-replay],[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
   if (!t) return;
-  if (t.dataset.replay) startReplay(t.dataset.replay);
+  if (t.dataset.mode) { S.start.step = t.dataset.mode === "step"; render(true); }
+  else if (t.dataset.replayFailed != null) startReplayMany(JSON.parse(t.dataset.replayFailed));
+  else if (t.id === "step-next" || t.id === "step-auto") stepRun(t.id === "step-next" ? "next" : "auto");
+  else if (t.id === "clean-now") startClean();
+  else if (t.dataset.replay) startReplay(t.dataset.replay);
   else if (t.dataset.node) { S.node = S.node === t.dataset.node && S.screen === "now" ? null : t.dataset.node; render(true); }
   else if (t.dataset.sel) { S.sel = t.dataset.sel; S.selPinned = S.live && S.sel !== runInfo().current?.id; S.step = null; S.node = null; render(true); }
   else if (t.dataset.dtab) { S.node = t.dataset.dtab === "node" ? (S.node || [...(S.testNodes || [])].find((n) => node(n)?.role !== "oracle") || (S.meta.topology.nodes || [])[0]?.id) : null; render(true); }
@@ -984,6 +1052,7 @@ document.addEventListener("change", (ev) => {
   }
 });
 document.addEventListener("input", (ev) => {
+  if (ev.target.id === "runname") { S.start.name = ev.target.value; return; }
   if (ev.target.id === "fq") { S.follow.q = ev.target.value; clearTimeout(ev.target._t); ev.target._t = setTimeout(() => { render(true); const f = $("#fq"); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }, 250); }
 });
 function route() {
