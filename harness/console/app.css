@@ -145,3 +145,8 @@ svg.topo{width:100%;height:auto;max-height:100%;display:block}
 @media (max-width:1180px){.home-row{grid-template-columns:1fr 1fr;height:auto}.home-row .col:last-child{grid-column:1 / -1}.home-row .col{max-height:620px}}
 @media (max-width:760px){.home-row{grid-template-columns:1fr}.det-grid{grid-template-columns:1fr !important}}
 @media (prefers-reduced-motion: reduce){.tflow,.pulse-ring{animation:none}}
+.plan-row{position:relative}
+.replay-mini{position:absolute;right:8px;top:8px;z-index:1;border:1px solid #F3C4C4;background:#fff;color:#B91C1C;border-radius:8px;padding:2px 8px;font:inherit;font-size:11.5px;font-weight:600;cursor:pointer}
+.replay-mini:hover{background:#FEF2F2}
+.plan-row:has(.replay-mini) .plan-item{padding-right:86px}
+.replay-box{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px}

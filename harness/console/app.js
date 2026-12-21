@@ -529,9 +529,10 @@ function viewHome(i) {
     const secs = cs && cs.started ? ((cs.ended || i.d.t1) - cs.started) / 1000 : resultOf(id)?.seconds;
     const head = s.suite !== lastSuite ? `<div class="plan-head">${esc(suiteName(s.suite))}</div>` : "";
     lastSuite = s.suite;
-    return `${head}<button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
+    const replay = k === "bad" && !i.running ? `<button type="button" class="replay-mini" data-replay="${esc(id)}" title="Run this check again by itself" aria-label="Replay ${esc(s.plain_title || id)}">↻ Replay</button>` : "";
+    return `${head}<div class="plan-row">${replay}<button type="button" class="plan-item${S.sel === id ? " sel" : ""}" data-sel="${esc(id)}" aria-pressed="${S.sel === id}">
       <span class="plan-mark${k === "run" ? " pulse-ring" : ""}" style="background:${bg};color:${ink};border-color:${line}">${k === "ok" ? "✓" : k === "bad" ? "!" : n + 1}</span>
-      <span class="plan-txt"><span class="t"${k === "run" ? ' style="font-weight:700"' : ""}>${esc(s.plain_title || id)}</span><span class="n" style="color:${noteInk}">${word}${secs && k !== "next" ? " · " + dur(secs) : ""}</span></span></button>`;
+      <span class="plan-txt"><span class="t"${k === "run" ? ' style="font-weight:700"' : ""}>${esc(s.plain_title || id)}</span><span class="n" style="color:${noteInk}">${word}${secs && k !== "next" ? " · " + dur(secs) : ""}</span></span></button></div>`;
   }).join("");
   // steps of the selected check
   const steps = sc.steps && sc.steps.length ? sc.steps : [["Get ready", "The parts this check needs are switched on and checked."], [sc.plain_title, sc.why || "The check runs."], ["The referee checks the rules", (sc.oracle || []).map(ruleWords).join(". ") || "No safety rule is involved."]];
@@ -609,6 +610,7 @@ function viewHome(i) {
     </section>
     <section class="card col" aria-labelledby="step-h">
       <div class="col-head" style="gap:6px"><div style="display:flex;align-items:center;gap:8px"><span class="eyebrow" style="color:${CHECK_LOOK[st][4]}">${CHECK_LOOK[st][3]}</span><span class="dim" style="font-size:12px">· ${!i.sel.has(S.sel) ? "Runs alongside your checks" : `Check ${order.indexOf(S.sel) + 1} of ${order.length}`}</span></div>
+        ${st === "bad" && !i.running ? `<div class="replay-box"><button type="button" class="btn pri" data-replay="${esc(S.sel)}">↻ Replay this check</button><span class="dim" style="font-size:12px">Runs only this check again, with the same seed${S.doc?.manifest?.preset?.name ? " and preset" : ""}. The system is switched on for it and off again after.</span></div>` : ""}
         <h2 id="step-h" style="font-size:18px;line-height:1.3">${esc(sc.plain_title || S.sel)}</h2>${sc.why ? `<p style="font-size:13.5px;line-height:1.5;color:#334155"><b>Why:</b> ${esc(sc.why)}</p>` : ""}</div>
       <ol class="col-body" data-keep="steps" style="list-style:none;margin:0;padding:12px 14px;display:flex;flex-direction:column;gap:8px">${stepList}</ol>
       <div class="col-foot"><span class="dim" style="font-size:12px;align-self:center">Safety rules:</span>${rules || '<span class="dim" style="font-size:12px">this check is not about money rules</span>'}</div>
@@ -767,6 +769,15 @@ function againBody() {
   const split = (v) => (v ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : undefined);
   const body = {profile: m.profile || undefined, suites: split(f.suite), scenarios: split(f.scenario), preset: m.preset?.name || undefined};
   return body.profile || body.suites || body.scenarios || body.preset ? body : null;
+}
+function replayBody(id) {
+  const m = S.doc?.manifest || {};
+  const body = {scenarios: [id], seed: m.seed ?? undefined, preset: m.preset?.name || undefined};
+  return body;
+}
+async function startReplay(id) {
+  try { const r = await api("/api/runs", replayBody(id)); toast(`Replaying “${scen(id)?.plain_title || id}”…`); setTimeout(async () => { await loadRuns(); location.hash = `#/now?run=${encodeURIComponent(r.run)}`; }, 700); }
+  catch (e) { toast(`It could not start: ${e.message}`); }
 }
 async function startAgain() {
   const body = againBody();
@@ -939,9 +950,10 @@ function render(live = false) {
   }
 }
 document.addEventListener("click", (ev) => {
-  const t = ev.target.closest("[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
+  const t = ev.target.closest("[data-replay],[data-node],[data-words],[data-step],[data-kind],[data-day],[data-sel],[data-dtab],[data-con],#go,#stop,#clean,#clean-yes,#clean-no,#again");
   if (!t) return;
-  if (t.dataset.node) { S.node = S.node === t.dataset.node && S.screen === "now" ? null : t.dataset.node; render(true); }
+  if (t.dataset.replay) startReplay(t.dataset.replay);
+  else if (t.dataset.node) { S.node = S.node === t.dataset.node && S.screen === "now" ? null : t.dataset.node; render(true); }
   else if (t.dataset.sel) { S.sel = t.dataset.sel; S.selPinned = S.live && S.sel !== runInfo().current?.id; S.step = null; S.node = null; render(true); }
   else if (t.dataset.dtab) { S.node = t.dataset.dtab === "node" ? (S.node || [...(S.testNodes || [])].find((n) => node(n)?.role !== "oracle") || (S.meta.topology.nodes || [])[0]?.id) : null; render(true); }
   else if (t.dataset.con) { if (t.dataset.con === "pause") { S.paused = !S.paused; S.pausedEvents = S.paused ? [...S.events] : null; } else S.con = t.dataset.con; render(true); }

@@ -465,3 +465,10 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   - Replayed the user's real run at 14:21:30 (mid-baseline): old console 0 moving lines, all "Not used"; new 5 lit
     paths with moving dots (both with old and with new runner events).
 
+## Replay a failed check (2026-12-21)
+- A failed check in the plan has a "↻ Replay" button, and its panel a "Replay this check" button. It starts a run of
+  only that check with the run's seed (and preset, if any), the same as the report's
+  `./harness/run.sh --scenario <id> --seed <seed>`; the runner adds its prerequisites (stack setup, teardown).
+- Not offered while the run is still going; the server still refuses a second run (409). Browser-checked on the saved
+  run real-16-checks: the button posts `{"scenarios":["SN-OUTBOX-01"],"seed":4711}`.
+
