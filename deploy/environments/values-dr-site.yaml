@@ -1,0 +1,7 @@
+# DR-site overlay (M11, P-010, M38): layer on top of the environment's own values file when installing mxip-core on
+# the DR site (DC2), e.g. -f deploy/environments/values-prod.yaml -f deploy/environments/values-dr-site.yaml.
+# MXTL then starts with the site hold on (DR_HOLD): it claims nothing until the four-eyes runbook
+# (declare, epoch, full-mode, resume) has run. Never use it on a primary site.
+mxtl:
+  dr:
+    siteHoldOnStart: true

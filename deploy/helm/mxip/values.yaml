@@ -54,6 +54,10 @@ mxtl:
   # SubmitTransfer calls NGB may see at once. L minus the inquiry budget R; placeholder until NGB states L (Q-041).
   # inFlightWindow (M21): older claims no longer count (> MI's NGB timeout + the outcome call).
   dispatch: { maxInFlight: "16", inFlightWindow: 30s }
+  # DR site (M11, P-010): true starts MXTL with the site hold on (DR_HOLD, no claims) until the four-eyes runbook
+  # resumes it. false on every primary site; a DR site sets it with the overlay
+  # deploy/environments/values-dr-site.yaml (see deploy/environments/README.md). Rendered as MXTL_DR_SITE_HOLD_ON_START.
+  dr: { siteHoldOnStart: false }
   # Approver identity (CH-47 TM47-03/04, G-02): name of the ESO-synced Secret holding the operations IdP's public key
   # (key issuer.pub.pem). Empty: every approval is refused (503, fail closed).
   # externalSecret.path: with global.externalSecrets, an ExternalSecret creates that Secret from Vault (property

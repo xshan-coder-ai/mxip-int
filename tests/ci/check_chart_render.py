@@ -4,9 +4,11 @@
   P-016  with ExternalSecrets on, the mxtl-owner ExternalSecret is a pre-install/pre-upgrade hook with a LOWER weight
          than the migration Job, recreated before each hook run, never deleted on success, and its Secret Orphan.
   PDB    the mxtl PodDisruptionBudget follows the replica floor and allows at least one voluntary disruption.
+  M38    the mxtl container sets MXTL_DR_SITE_HOLD_ON_START exactly once, "false" unless --dr-site-hold true is given
+         (a primary site must never start held; a DR site rendered with values-dr-site.yaml must).
 
 Usage: check_chart_render.py RENDERED.yaml [--pdb minAvailable=N | --pdb maxUnavailable=N] [--no-external-secrets]
-                              [--show]
+                              [--dr-site-hold true|false] [--show]
   --show  also print the hook ordering and the PDB as rendered (scripts/dev-deploy.sh uses it, dry run included)
 """
 import sys
@@ -70,6 +72,21 @@ def main(argv):
     if "minAvailable" in spec and replicas is not None and spec["minAvailable"] >= replicas:
         fail(f"mxtl PDB minAvailable {spec['minAvailable']} >= replicas {replicas}: no node could ever be drained")
 
+    want_hold = args[args.index("--dr-site-hold") + 1] if "--dr-site-hold" in args else "false"
+    if want_hold not in ("true", "false"):
+        fail(f"--dr-site-hold must be true or false, got {want_hold!r}")
+    if not deploy:
+        fail("mxtl Deployment not rendered")
+    containers = [c for c in deploy["spec"]["template"]["spec"]["containers"] if c.get("name") == "mxtl"]
+    if not containers:
+        fail("mxtl container not rendered in Deployment/mxtl")
+    holds = [e for e in containers[0].get("env", []) if e.get("name") == "MXTL_DR_SITE_HOLD_ON_START"]
+    if len(holds) != 1:
+        fail(f"MXTL_DR_SITE_HOLD_ON_START set {len(holds)} times in the mxtl container, expected once (M38)")
+    hold = holds[0].get("value")
+    if hold != want_hold:
+        fail(f"MXTL_DR_SITE_HOLD_ON_START is {hold!r}, expected {want_hold!r} (M38: primary sites false, DR site true)")
+
     if "--show" in args:
         def hook(d):
             a = d["metadata"].get("annotations", {})
@@ -81,8 +98,9 @@ def main(argv):
         print(f"  render  Job/{jobs[0]['metadata']['name']}  {hook(jobs[0])}")
         print(f"  render  PodDisruptionBudget/mxtl  "
               f"{' '.join(f'{k}={v}' for k, v in spec.items() if k != 'selector')}  (Deployment replicas {replicas})")
+        print(f"  render  Deployment/mxtl  MXTL_DR_SITE_HOLD_ON_START={hold}")
     print(f"check_chart_render: OK {path} (PDB {({k: spec[k] for k in spec if k != 'selector'})}, "
-          f"owner ExternalSecret {'hook' if owner else 'absent'})")
+          f"owner ExternalSecret {'hook' if owner else 'absent'}, DR site hold {hold})")
     return 0
 
 

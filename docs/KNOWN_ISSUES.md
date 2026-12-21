@@ -72,11 +72,24 @@ demo console settlement-file name regex (ci 50213384317, M32).
 - **Verified in this workspace:** `make lint` (architecture lint, Spectral: 0 errors, one existing warning).
 - **Not run in this workspace:** `make test`: Maven Central and the CI mirror are both blocked by this workspace's
   network settings, so the ledger build and `SecondPassQuarantineIT` run in CI only.
+- **Verified in CI 50738092900 (`2d00532`, contains `16a9b01`):** every job green, Dev deploy skipped. MXTL ledger
+  (unit + Testcontainers, `SecondPassQuarantineIT` included); End-to-end: saga F1-F5 and reconciliation R1-R5,
+  reversals V1-V5, breaks X1-X8, corrections and approvers A1/C1-C4, DR register G1-G4, the DR failover drill S0-S6
+  and the oracle on DC1 and on DC2; Kubernetes e2e (kind). The two earlier runs with this commit were cancelled by
+  later pushes (`concurrency: cancel-in-progress`), not failed.
+- **DR site hold in the Helm chart (closed the first M38 limit).** `mxtl.dr.siteHoldOnStart` (default `false`) is
+  always rendered as `MXTL_DR_SITE_HOLD_ON_START` on the mxtl container. A DR site layers the new overlay
+  `deploy/environments/values-dr-site.yaml` on its environment's file (`deploy/environments/README.md`).
+  `tests/ci/check_chart_render.py` fails a render where the variable is missing, set twice, or not the expected value
+  (`false` by default, `--dr-site-hold true` for the DR render); `deploy-lint` renders production plus the overlay and
+  expects `true`, every other render (defaults, kind, dev, qa, prod, the Dev dry run) expects `false`.
+- **Verified in this workspace (Helm part):** the checker against hand-written renders: `false` and `true` (with
+  `--dr-site-hold true`) pass; the wrong value either way, a missing variable, a duplicate, an unquoted boolean and a
+  bad flag value each fail with a named cause; `--show` prints the value. Workflow YAML parses; `make lint`.
+- **Not run in this workspace (Helm part):** `helm lint`/`helm template` (Helm's download host is blocked here); the
+  template line runs in CI's `deploy-lint` only.
 
 ### M38 limits
-- The Helm chart does not set `mxtl.dr.site-hold-on-start` (only `deploy/compose/dr-site.yml` sets
-  `MXTL_DR_SITE_HOLD_ON_START`); a Kubernetes DR site must set it in its values, or MXTL on DC2 can claim before the
-  runbook's `declare`.
 - `ReversalService.refuse` does not notify the fee saga; a saga moved to MANUAL_REVIEW by the reversal request stays
   there after NGB refuses (people review it). Undocumented until now; unchanged.
 

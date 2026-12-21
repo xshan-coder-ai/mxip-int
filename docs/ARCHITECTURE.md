@@ -216,7 +216,8 @@ holds end with their entry. NGB holidays are part of the calendar used by both r
 
 **DR failover (M11, CH-33).** DC2 runs a streaming replica; on disaster DC1 is fenced, DC2 promoted and MXTL starts on
 it with the site hold on (no claims) when `mxtl.dr.site-hold-on-start` is true (default false: the DR site must
-set it, as `deploy/compose/dr-site.yml` does with `MXTL_DR_SITE_HOLD_ON_START`). The runbook (four-eyes, logged) declares the recovery mode, applies DR_EPOCH
+set it: `deploy/compose/dr-site.yml` in the lab, the Helm overlay `deploy/environments/values-dr-site.yaml`
+(`mxtl.dr.siteHoldOnStart`) on Kubernetes). The runbook (four-eyes, logged) declares the recovery mode, applies DR_EPOCH
 (claim versions, webhook sequence floor and outbox identity past E), gives every pre-hold RECEIVED/SUBMITTING row a
 DR attempt resolved by inquiry, recreates Present lost-window entries under their mx_txn_id, and resumes dispatch.
 Held references and keys get `409 dr-hold`; held rows are never claimed (P-010).

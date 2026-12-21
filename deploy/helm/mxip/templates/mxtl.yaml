@@ -107,6 +107,8 @@ spec:
             - { name: MXTL_WEBHOOK_SIGNER_URL, value: {{ $v.webhookSignerUrl | quote }} }
             - { name: MXTL_DISPATCH_MAXINFLIGHT, value: {{ $v.dispatch.maxInFlight | quote }} }
             - { name: MXTL_DISPATCH_INFLIGHTWINDOW, value: {{ $v.dispatch.inFlightWindow | quote }} }
+            # Always rendered, false unless the DR-site overlay sets it (tests/ci/check_chart_render.py --dr-site-hold)
+            - { name: MXTL_DR_SITE_HOLD_ON_START, value: {{ dig "siteHoldOnStart" false (default (dict) $v.dr) | toString | quote }} }
             {{- with $v.webhookDefaultTarget }}
             - { name: MXTL_WEBHOOK_DEFAULT_TARGET, value: {{ . | quote }} }
             {{- end }}

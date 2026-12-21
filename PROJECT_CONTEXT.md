@@ -12,7 +12,7 @@
 | Decisions | `docs/DECISIONS.md` (P-005 amends D-CH29-1 and needs approval) |
 | Build / run | `docs/DEVELOPMENT.md` |
 | Known issues / roadmap | `docs/KNOWN_ISSUES.md` |
-| Current milestone | M37 first-install migration trap fixed in the chart (P-016, Final; PR #2 merged), Dev dry run now renders and checks the chart (PR #3), replica-following PDB, every alert unit-tested (2026-12-18); M30 first Dev deploy still blocked: no runner matching `self-hosted, mx-dev` takes the job (`docs/KNOWN_ISSUES.md` roadmap) |
+| Current milestone | M38 second pass waits for a quarantined file only within the missing tolerance (P-017), DR site hold settable in the Helm chart (`mxtl.dr.siteHoldOnStart`, overlay `deploy/environments/values-dr-site.yaml`), docs aligned with the code walkthrough (2026-12-21). Before: M37 first-install migration trap fixed in the chart (P-016, Final; PR #2 merged), Dev dry run now renders and checks the chart (PR #3), replica-following PDB, every alert unit-tested (2026-12-18); M30 first Dev deploy still blocked: no runner matching `self-hosted, mx-dev` takes the job (`docs/KNOWN_ISSUES.md` roadmap) |
 
 ## Demo console
 
