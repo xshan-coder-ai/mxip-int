@@ -255,3 +255,22 @@ check, limit or drain time was changed.
 - Not checked: a live run against the real stack in this console (Docker run of the previous milestone used the
   classic console).
 
+
+## M7 follow-up: plain steps and a run against real mocks (2026-12-21)
+- Plain steps added for the 12 remaining everyday scenarios (SN-SMOKE-01, SN-GET-01, SN-FEE-02, SN-WH-01, SN-REC-01,
+  SN-OUTBOX-01, SN-PROF-01, SN-OPS-01, SN-OPS-02, SN-RESET-01, SN-RESET-02, SN-K8S-01); 20 scenarios now have steps.
+- **Docker stack not run here:** the Docker daemon starts in this workspace, but its network refuses Docker Hub's
+  image downloads, so the e2e-main stack (postgres, rabbitmq, wso2am and the rest) cannot be pulled. The real-stack
+  run is still to do on the user's machine (WSL) or mx-dev.
+- Ran instead: the runner with tracing on the ci profile and e2e-main plan against MXIP's real NGB, CPR and Orbit Pay
+  mocks (driver groups replaced by a fake executor, as before), followed live in the new console. PASS, 85 of 85,
+  no page errors. Seen: progress and current-test panel live, mock events lighting the bank, receipt and permit
+  office with moving payments, sentences in "what just happened", Follow a payment with numbered steps and path,
+  Report card.
+- Console fixes from it: the running test's timer uses the clock (was 0.00 s while live); a payment with no scenario
+  is linked to the test running when its first event came; the rules tile is hidden, and the text says so, when a
+  payment cannot be linked to a test.
+- Stop hints: new target test matches the failure texts seen on real runs (leftover stack → referee, RabbitMQ exited
+  or unhealthy → rabbitmq, port in use, disk full). The stopped screen was checked in the browser earlier on a run
+  stopped by RabbitMQ.
+- Checks: 107 tests passed (core and target), lint PASS, seam PASS, `node --check` on both consoles.

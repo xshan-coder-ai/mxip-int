@@ -79,13 +79,15 @@ function derive() {
   if (derive.rev === S.rev && derive.run === S.run) return derive.d;
   const ev = S.events, d = {byNode: {}, lastNode: {}, txns: new Map(), cases: {}, order: [], oracle: [], breaks: [], faults: [], samples: {},
                            t0: ev.length ? ms(ev[0]) : null, t1: ev.length ? ms(ev[ev.length - 1]) : null, preflight: null, finished: null};
+  let running = null;
   for (const e of ev) {
     const n = nodeOf(e.component);
+    if (e.event === "case_started") running = e.scenario; else if (/^case_/.test(e.event || "") && e.scenario === running) running = null;
     if (e.kind !== "meta" && e.kind !== "step" && e.kind !== "sample") { d.byNode[n] = (d.byNode[n] || 0) + 1; d.lastNode[n] = e; }
     if (e.txn) {
       let t = d.txns.get(e.txn);
       if (!t) d.txns.set(e.txn, (t = {txn: e.txn, events: [], state: null, scenario: null}));
-      t.events.push(e); if (e.state) t.state = e.state; if (e.scenario) t.scenario = e.scenario;
+      t.events.push(e); if (e.state) t.state = e.state; if (e.scenario) t.scenario = e.scenario; else if (!t.scenario && running) t.scenario = running;
     }
     if (e.scenario && /^case_/.test(e.event)) {
       const c = d.cases[e.scenario] || (d.cases[e.scenario] = {id: e.scenario});
@@ -381,7 +383,7 @@ function currentTest(c, sc, running) {
     const b = d.breaks.some((e) => e.detail?.check === ch), checked = d.oracle.some((e) => e.event === "oracle_clean" && ms(e) > t0);
     return {text: ruleWords(ch), cls: b ? "bad" : checked || (!running && done) ? "ok" : "run", note: b ? "broken" : checked || (!running && done) ? "kept" : "being checked"};
   });
-  const el = ((t1 || t0) - t0) / 1000;
+  const el = running && S.live ? Math.max(0, (Date.now() - t0) / 1000) : ((t1 || t0) - t0) / 1000;
   const limit = sc.timeout_s || 300;
   const stateWord = (k) => (done && !failed ? "Done" : failed ? "See below" : "In the plan");
   return `<section id="current" class="card stack" aria-labelledby="ct-title" style="gap:20px">
@@ -513,7 +515,7 @@ function viewFollow() {
     <span style="flex:none;width:56px;height:56px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:${good ? "#DCFCE7" : bad ? "#FEE2E2" : "#EEF2FF"}">${good ? CHECK.replace('width="16" height="16"', 'width="28" height="28"') : bad ? CROSS.replace('width="14" height="14"', 'width="24" height="24"') : '<span class="dot pulse" style="color:#4F46E5;width:14px;height:14px;border-radius:7px"></span>'}</span>
     <div class="stack" style="flex:1 1 420px;gap:4px"><h2>Payment ${esc(short(T.txn))} ${fin ? `is ${esc(stateWords(fin))}` : "is on its way"}.</h2>
       <p class="muted">${plural(steps.length, "step")} in ${dur(took)}${sc ? `. Part of the test “${esc(sc.plain_title)}”` : ""}.</p></div>
-    <div style="display:flex;gap:12px;flex-wrap:wrap">${[[steps.length, "steps"], [bankCalls, bankCalls === 1 ? "time sent to the bank" : "times sent to the bank"], [`${rules.filter((r) => !r.broken).length} of ${rules.length}`, "rules kept"]].map(([v, k]) => `<div class="soft" style="padding:10px 14px;border-radius:12px"><div style="font-size:20px;font-weight:700">${esc(v)}</div><div class="dim" style="font-size:12px">${esc(k)}</div></div>`).join("")}</div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">${[[steps.length, "steps"], [bankCalls, bankCalls === 1 ? "time sent to the bank" : "times sent to the bank"], ...(rules.length ? [[`${rules.filter((r) => !r.broken).length} of ${rules.length}`, "rules kept"]] : [])].map(([v, k]) => `<div class="soft" style="padding:10px 14px;border-radius:12px"><div style="font-size:20px;font-weight:700">${esc(v)}</div><div class="dim" style="font-size:12px">${esc(k)}</div></div>`).join("")}</div>
     <label style="flex:1 1 100%;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)">Other payments<select class="in" id="txnpick" style="flex:1">${list.slice(0, 300).map((t) => `<option value="${esc(t.txn)}" ${t.txn === T.txn ? "selected" : ""}>${esc(short(t.txn))} · ${esc(stateWords(t.state) || "on its way")}${t.scenario ? " · " + esc(scen(t.scenario)?.plain_title || t.scenario) : ""}</option>`).join("")}</select></label>
   </section>
   <section class="card stack" aria-labelledby="st-h"><h2 id="st-h">Step by step</h2>
@@ -522,7 +524,7 @@ function viewFollow() {
       <div style="font-size:15px;font-weight:700;line-height:1.4">${esc(s.t)}</div><div class="dim" style="font-size:13px">${esc(plainNode(nodeOf(e.component)))}</div></li>`).join("")}</ol></section>
   ${journeyMap("follow")}
   <section class="row"><div class="card stack" style="flex:1 1 520px"><h2>Did this payment follow the rules?</h2>
-      ${rules.length ? `<ul style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px">${rules.map((r) => `<li style="display:flex;gap:10px;align-items:flex-start">${r.broken ? CROSS : CHECK}${esc(r.text)}</li>`).join("")}</ul>` : '<p class="muted">This payment’s test is not about money rules.</p>'}</div>
+      ${rules.length ? `<ul style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px">${rules.map((r) => `<li style="display:flex;gap:10px;align-items:flex-start">${r.broken ? CROSS : CHECK}${esc(r.text)}</li>`).join("")}</ul>` : `<p class="muted">${sc ? "This payment’s test is not about money rules." : "This payment could not be linked to one test, so no rules are listed for it. The referee still checked every rule for the whole run."}</p>`}</div>
     <details class="card" style="flex:1 1 360px"><summary style="font-size:17px">Engineer details</summary><pre class="code" style="margin-top:12px">${esc(T.events.map((e) => `${dur((ms(e) - e0) / 1000).padStart(8)}  ${e.component}  ${e.event}${e.state ? " → " + e.state : ""}`).join("\n"))}</pre></details></section>`;
 }
 

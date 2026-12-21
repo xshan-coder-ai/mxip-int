@@ -50,3 +50,24 @@ class StackVarsMatchSutCi(unittest.TestCase):
         job_env = yaml.safe_load(wf.read_text())["jobs"]["finality"]["env"]
         vars_ = yaml.safe_load((pathlib.Path(__file__).resolve().parents[1] / "groups.yaml").read_text())["stacks"]["finality"]["vars"]
         self.assertEqual({k: str(v) for k, v in job_env.items()}, vars_)
+
+
+class MxipStopHintsTest(unittest.TestCase):
+    """The console's stop hints match the failure texts seen on real runs (STATUS.md, 2026-12-20), first match wins."""
+    SEEN = {
+        "a compose stack from an earlier run is still up (17 containers).": "referee",
+        "stack e2e-main did not start: container mxip-rabbitmq-1 exited (1)": "rabbitmq",
+        "dependency rabbitmq failed to start: container mxip-rabbitmq-1 is unhealthy": "rabbitmq",
+        "Bind for 0.0.0.0:5672 failed: port is already allocated": None,
+        "write /var/lib/docker/tmp: no space left on device": None,
+    }
+
+    def test_seen_failures_pick_the_right_hint(self):
+        import re
+        import yaml
+        hints = yaml.safe_load((TARGET / "target.yaml").read_text())["console"]["stop_hints"]
+        for text, node in self.SEEN.items():
+            hit = next((h for h in hints if re.search(h["match"], text, re.I)), None)
+            self.assertIsNotNone(hit, text)
+            if node:
+                self.assertEqual(hit.get("node"), node, text)

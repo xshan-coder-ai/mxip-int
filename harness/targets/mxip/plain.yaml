@@ -46,9 +46,19 @@ scenarios:
   SN-SMOKE-01:
     title: A quick first payment through the front door
     why: Before the big tests, we check the whole road works end to end.
+    steps:
+      - ["Check each part answers", "The notebook accepts a payment, the organiser refuses one without a pass, and the\
+  \ front door accepts one."]
+      - ["Send a short burst of payments", "A few pretend payments go through the front door in a minute."]
+      - ["Measure speed and errors", "Every payment is answered quickly and none fails."]
+      - ["The referee checks the rules", "Nobody is paid twice and every answer matches what happened."]
   SN-GET-01:
     title: The shop asks how its payment is doing
     why: Shops check on payments all the time. The answer must match the notebook.
+    steps:
+      - ["The shop sends a payment", "The front door accepts it and gives back a payment number."]
+      - ["The shop asks how it is doing", "It asks the front door using that number."]
+      - ["The answer comes back", "The shop gets the payment's current state, and it matches the notebook."]
   SN-IDEM-01:
     title: The same request sent twice makes only one payment
     why: On a slow connection a shop may press "Pay" twice. The customer must still be charged once.
@@ -70,6 +80,11 @@ scenarios:
   SN-WH-01:
     title: The shop gets a receipt for a finished payment
     why: The shop needs to know how each payment ended, so it can tell its customer.
+    steps:
+      - ["A payment finishes", "The bank says yes and the notebook marks the payment completed."]
+      - ["A receipt is prepared", "A message saying how the payment ended is made and signed."]
+      - ["The shop gets it", "The shop checks the signature and accepts the receipt."]
+      - ["The notebook records it", "The receipt is marked delivered and it tells the truth."]
   SN-FEE-01:
     title: Pay a permit fee and get the permit
     why: People pay fees for permits. The permit must be issued exactly once.
@@ -81,30 +96,68 @@ scenarios:
   SN-FEE-02:
     title: A permit fee with a properly signed message
     why: The permit office only trusts messages with our signature.
+    steps:
+      - ["The shop asks for a permit", "The organiser prepares a permit request with a fee."]
+      - ["The message is signed", "The request carries a proper signature so the permit office can trust it."]
+      - ["The permit office says yes", "The permit is registered."]
+      - ["The notebook agrees", "The fee is written down once, never both granted and refunded."]
   SN-PROF-01:
     title: Amounts follow each shop's rules for decimals
     why: Some shops may use more decimal places than others. Every payment must still reach the bank once.
+    steps:
+      - ["Load the decimal rules", "Each shop's rules for decimal places are read from the settings."]
+      - ["Send payments with those amounts", "Payments follow each shop's rules."]
+      - ["Count the bank calls", "Each accepted payment reaches the bank exactly once."]
+      - ["The referee checks the rules", "No amount has more decimal places than allowed."]
   SN-OUTBOX-01:
     title: Every message leaves the notebook
     why: The notebook passes messages on to other parts. None may be left behind.
+    steps:
+      - ["Payments are written down", "Each new payment adds a message waiting to leave the notebook."]
+      - ["The messages are sent", "A helper sends every waiting message to the waiting line, in both delivery modes."]
+      - ["Nothing is left behind", "Every message reached the waiting line. Speeds are noted, not judged."]
   SN-REC-01:
     title: The bank's daily file matches a payment
     why: Every day the bank sends a list of what it paid. Matching payments become settled.
+    steps:
+      - ["A payment is completed", "The bank has said yes to it."]
+      - ["The bank's daily file arrives", "The file lists the payments the bank really moved."]
+      - ["The records are compared", "The payment's line in the file matches the notebook."]
+      - ["The payment is settled", "The notebook marks it settled, only because the file matches."]
   SN-OPS-01:
     title: The system's counters match the notebook
     why: Operators watch these numbers. They must tell the truth.
+    steps:
+      - ["Read the counters", "The operators' counters for open problems and disaster holds are read."]
+      - ["Read the notebook", "The same numbers are counted straight from the notebook."]
+      - ["Compare", "Both give the same numbers."]
   SN-OPS-02:
     title: The operators' dashboards are ready
     why: When something goes wrong at night, operators need their screens.
+    steps:
+      - ["Open the dashboards", "The operators' four dashboards are set up."]
+      - ["Check every chart", "Every chart asks for data the right way and gets an answer."]
   SN-K8S-01:
     title: A payment on the production-style setup
     why: Real servers run differently from a laptop. We try the same payment there.
+    steps:
+      - ["Start the production-style setup", "The system runs on Kubernetes with real access rules between parts."]
+      - ["The shop proves who it is", "The shop's pass is tied to its own certificate."]
+      - ["Send a short burst of payments", "Payments go through even with the access rules switched on."]
+      - ["The referee checks the rules", "Nobody is paid twice."]
   SN-RESET-01:
     title: Resetting the demo settles waiting payments
     why: After a demo, payments waiting for the bank's file are tidied up.
+    steps:
+      - ["Payments wait for a bank file", "Some completed payments are still waiting for the bank's daily file."]
+      - ["Reset the demo", "The reset makes the next bank file."]
+      - ["The waiting payments settle", "Every waiting payment is settled by that file, and the file matches."]
   SN-RESET-02:
     title: Resetting the demo for the next audience
     why: The demo starts clean every time.
+    steps:
+      - ["Reset the demo", "The lab is cleaned and filled with fresh pretend data."]
+      - ["Check it is ready", "Every part says it is ready for the next audience."]
   # ---------------------------------------------------------------- mistakes at the front door (rainy-edge)
   RN-EDGE-400-NOKEY:
     title: A payment without a request number is turned away
