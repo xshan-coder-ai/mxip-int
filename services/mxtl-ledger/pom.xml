@@ -22,6 +22,9 @@
 
   <properties>
     <java.version>21</java.version>
+    <!-- M38: Boot 4.2.0 manages Tomcat 11.0.27 (CRITICAL CVE-2026-118028, fixed in 11.0.29). 11.0.30 is the version
+         Boot 4.2.1 manages; drop this override when the parent moves to 4.2.1 or later. -->
+    <tomcat.version>11.0.30</tomcat.version>
   </properties>
 
   <dependencies>
