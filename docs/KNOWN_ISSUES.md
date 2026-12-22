@@ -137,7 +137,10 @@ demo console settlement-file name regex (ci 50213384317, M32).
   transitive dependency), Tomcat 11.0.27 → 11.0.30 (all patch releases). Unchanged: Flyway 12.11.0, RabbitMQ Java
   client 5.37.1, OpenTelemetry 1.68.0, HikariCP 7.1.0, Hibernate Validator, SLF4J 2.0.20, Testcontainers 2.0.5. 34
   managed libraries change in all; the others (Hibernate ORM, Jetty, Kafka, Batch, Security, …) are not among the
-  MXTL image's jars (checked against the Trivy jar list of CI 51020603983). `PROJECT_CONTEXT.md` stack line corrected (it still said Boot 4.0).
+  MXTL image's jars (checked against the Trivy jar list of CI 51020603983).
+- **Verified in CI 51076373468 (`0012374`, Boot 4.2.1):** every job green, Dev deploy skipped: MXTL ledger (unit +
+  Testcontainers), End-to-end, Kubernetes e2e, and `Build, scan, sign images` (MXTL, webhook-signer and mx-ops scans
+  green with Tomcat 11.0.30 from Boot's own management, images signed). `PROJECT_CONTEXT.md` stack line corrected (it still said Boot 4.0).
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even
