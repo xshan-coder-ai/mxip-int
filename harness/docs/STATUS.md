@@ -535,3 +535,22 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   lab shows it with a "Watch it live" link and refuses Prep, Play and Clean up until it ends, so it never tears a
   stack down under a running test. A stale live file (older than 2 min) does not block.
 
+## Nightly check 2026-12-22 (harness.yml run 50995639005, scheduled 00:43 UTC, started 07:00 UTC, commit 94190b0)
+- **nightly-kind: PASS** (5 scenarios) with the cluster lock: no "lab cluster lock" refusal, no kube_context_refused.
+- **Images:** every compose and kind stack printed its "## Images (<stack>)" table with floating tags flagged
+  (e2e-main 6, soak 4, finality 4, kind 2) and the "these images can change between runs" warning.
+  **ledger-it had none**: the stack had no `inventory` (Testcontainers starts and removes its containers inside Maven).
+  Fixed: `stack-images.sh testcontainers <src>` reads the image names from the test sources and the exact ids from the
+  images the build left on the runner (postgres:18-alpine, rabbitmq:4-management-alpine, ryuk).
+- **p1-soak: FAIL**, the same in the last three nightlies: ST-OPEN-10 `checks{scenario:post_payments}` 99.96% (11 of
+  36,001 POSTs and 11 GETs refused), latency fine (p99 25 ms), nothing dropped. Cause: MXIP's `scripts/e2e/soak.sh`
+  mints one partner token for the open-model k6 run ("the run's tokens live one hour") and P1 runs it for 60 min, so
+  the last second runs on an expired token (APIM `JWTValidator Invalid JWT token` at 08:07:44, one hour after start).
+  A test-driver problem in MXIP's script, not a payment fault. **Not changed**: the fix is in MXIP (refresh the token
+  during runs longer than ~50 min, e.g. in tests/k6/payments-open.js, or mint per segment), which needs the user's
+  approval; shortening P1 would weaken the soak.
+- **Watchdog:** the 2026-12-21 08:37 watchdog started at 18:09 UTC (GitHub delays schedules by hours) and logged "a
+  scheduled harness.yml run was created in the last 26 h; nothing to do"; no workflow_dispatch nightly was created.
+  The 2026-12-22 08:37 watchdog had not started by 09:15 UTC: to be checked again.
+- **Actions list:** push runs show their commit messages; the scheduled watchdog keeps "harness nightly watchdog".
+
