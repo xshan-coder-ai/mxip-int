@@ -118,9 +118,17 @@ demo console settlement-file name regex (ci 50213384317, M32).
   kept step (P-018). New case `CprWindowIT.windowEndDoesNotReleaseAStepWhoseSagaCannotClaim`: held in a window, saga
   to MANUAL_REVIEW, gauge 0 while closed; at the end gate `OPEN`, step HELD `SAGA_NOT_RUNNABLE`, no step event, no
   `STEP_RELEASED`, one `STEP_KEPT_HELD` across ticks, claim 409; `resolve NOT_RECORDED` retires it and a new step runs.
-- **Seen in CI 51020603983 (`3d6d324`, a harness commit):** every test job green; `Build, scan, sign images` failed
-  on Trivy: CRITICAL CVE-2026-118028 in `tomcat-embed-core` 11.0.27 in the MXTL image (fixed in 11.0.29). Not caused
-  by M38; not fixed here.
+- **Trivy: CRITICAL CVE-2026-118028 in Tomcat (fixed).** From CI 51020603983 (`3d6d324`) every `ci` run failed
+  `Build, scan, sign images` on `tomcat-embed-core` 11.0.27 in the MXTL image (Boot 4.2.0's managed version; fixed in
+  11.0.29), so no image was built, signed or deployable. `services/mxtl-ledger/pom.xml` now sets
+  `tomcat.version` 11.0.30, the version Boot 4.2.1 manages (one property, moves only Tomcat; the Boot patch would move
+  every managed dependency). Drop the override when the parent moves to 4.2.1 or later. Only the MXTL scan had run in
+  the failing runs (the steps run in order), so webhook-signer and mx-ops had no result until the fix.
+- **Verified in CI 51068909582 (`2ab18b5`, contains the fix `cc93488`):** every job green, Dev deploy skipped. MXTL
+  ledger (70 integration tests); End-to-end; Kubernetes e2e; `Build, scan, sign images`: MXTL image scanned with
+  `tomcat-embed-core-11.0.30` and no HIGH/CRITICAL finding with a fix, webhook-signer and mx-ops scans green, images
+  signed. The run on `cc93488` itself (51066589519) was cancelled by the harness push `2ab18b5`; its ledger job had
+  passed.
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even
