@@ -129,6 +129,15 @@ demo console settlement-file name regex (ci 50213384317, M32).
   `tomcat-embed-core-11.0.30` and no HIGH/CRITICAL finding with a fix, webhook-signer and mx-ops scans green, images
   signed. The run on `cc93488` itself (51066589519) was cancelled by the harness push `2ab18b5`; its ledger job had
   passed.
+- **Spring Boot 4.2.0 → 4.2.1; Tomcat override removed.** The MXTL parent is 4.2.1, which manages Tomcat 11.0.30
+  itself, so the `tomcat.version` override is gone. Managed versions that change for libraries MXTL uses (from Boot's
+  `spring-boot-dependencies` at the v4.2.0 and v4.2.1 tags): PostgreSQL JDBC 42.7.14 → 42.7.15, Jackson 3.1.8 → 3.1.9
+  (Jackson 2 annotations 2.21.8 → 2.21.9), Micrometer 1.18.0 → 1.18.1, Micrometer Tracing 1.8.0 → 1.8.1, Spring AMQP
+  4.2.0 → 4.2.1, Spring Framework 7.1.0 → 7.1.1, Logback 1.6.6 → 1.6.8, Netty 4.2.20 → 4.2.22 (in the image as a
+  transitive dependency), Tomcat 11.0.27 → 11.0.30 (all patch releases). Unchanged: Flyway 12.11.0, RabbitMQ Java
+  client 5.37.1, OpenTelemetry 1.68.0, HikariCP 7.1.0, Hibernate Validator, SLF4J 2.0.20, Testcontainers 2.0.5. 34
+  managed libraries change in all; the others (Hibernate ORM, Jetty, Kafka, Batch, Security, …) are not among the
+  MXTL image's jars (checked against the Trivy jar list of CI 51020603983). `PROJECT_CONTEXT.md` stack line corrected (it still said Boot 4.0).
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even

@@ -4,13 +4,13 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <!-- Spring Boot 4.2.0 (manages Spring AMQP 4.2.0, Testcontainers 2.0.5, Flyway 12.11.0).
+  <!-- Spring Boot 4.2.1 (manages Spring AMQP 4.2.1, Testcontainers 2.0.5, Flyway 12.11.0, Tomcat 11.0.30).
        Note: since Boot 4, spring-boot-starter-amqp is generic AMQP 1.0; classic RabbitMQ
        (RabbitTemplate, publisher confirms, spring.rabbitmq.*) is spring-boot-starter-rabbitmq. -->
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>4.2.0</version>
+    <version>4.2.1</version>
     <relativePath/>
   </parent>
 
@@ -22,9 +22,6 @@
 
   <properties>
     <java.version>21</java.version>
-    <!-- M38: Boot 4.2.0 manages Tomcat 11.0.27 (CRITICAL CVE-2026-118028, fixed in 11.0.29). 11.0.30 is the version
-         Boot 4.2.1 manages; drop this override when the parent moves to 4.2.1 or later. -->
-    <tomcat.version>11.0.30</tomcat.version>
   </properties>
 
   <dependencies>
