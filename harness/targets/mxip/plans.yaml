@@ -1,0 +1,18 @@
+# Named test plans: a fixed, ordered list of scenarios run together (run.sh --plan <name>; the console lists each plan
+# as a test list). The order is the plan's ranking. Lint: every id exists and is implemented, no id twice.
+plans:
+  release-gate:
+    title: Release gate (top 10)
+    text: "The 10 scenarios that decide whether MXIP can be trusted with real money. All must pass for a release."
+    doc: harness/docs/TEST_PLAN_RELEASE_GATE.md
+    scenarios:
+      - SN-PAY-01            # 1 a normal payment goes through
+      - SN-IDEM-01           # 2 the same request sent twice makes one payment
+      - RN-NGB-B             # 3 the bank paid but its answer got lost: never re-sent
+      - CX-MXTL-RESTART      # 4 the ledger restarts mid-burst: all complete once
+      - SN-OUTBOX-01         # 5 every message leaves the ledger
+      - RN-REC-R2            # 6 the settlement file shows a different amount
+      - RN-EDGE-OPERATOR     # 7 one person cannot approve their own action
+      - RN-EDGE-401-NOCERT   # 8 a token without the partner certificate is refused (kind)
+      - CX-DR-S6             # 9 after a disaster every payment is sent exactly once
+      - ST-OPEN-10           # 10 a normal day, 10 payments a second (full hour: --preset P1)

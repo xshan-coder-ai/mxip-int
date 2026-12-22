@@ -139,6 +139,7 @@ def load(target: Target):
         "groups": yaml.safe_load((target.dir / "groups.yaml").read_text()),
         "classes": yaml.safe_load((target.dir / "classes.yaml").read_text()),
         "coverage": yaml.safe_load((target.dir / "coverage.yaml").read_text()),
+        "plans": yaml.safe_load((target.dir / "plans.yaml").read_text()) if (target.dir / "plans.yaml").exists() else {"plans": {}},
         "schema": json.loads((CORE / "schema/scenario.schema.json").read_text()),
         "maps": json.loads((CORE / "schema/maps.schema.json").read_text()),
     }
@@ -149,10 +150,21 @@ def lint(target: Target):
     c = load(target)
     root = target.sut
     errs, rel = [], lambda p: p.relative_to(target.harness).as_posix()
-    for name in ("target", "groups", "classes", "coverage"):
+    for name in ("target", "groups", "classes", "coverage", "plans"):
         errs += [f"targets/{target.name}/{name}.yaml {e}" for e in validate(c[name], {"$ref": f"#/$defs/{name}"}, c["maps"])]
     stacks = c["groups"].get("stacks", {})
     groups = c["groups"].get("groups", {})
+    known = {s["id"]: s for s in c["scenarios"].values() if isinstance(s, dict) and "id" in s}
+    for name, plan in ((c["plans"] or {}).get("plans") or {}).items():
+        ids = plan.get("scenarios") or []
+        errs += [f"plans.yaml {name}: {i} listed twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
+        for i in ids:
+            if i not in known:
+                errs.append(f"plans.yaml {name}: unknown scenario {i}")
+            elif not known[i].get("implemented"):
+                errs.append(f"plans.yaml {name}: {i} is planned, not implemented")
+        if plan.get("doc") and not (target.harness.parent / plan["doc"]).exists():
+            errs.append(f"plans.yaml {name}: doc {plan['doc']} does not exist")
     for g, d in groups.items():
         if d.get("stack") not in stacks:
             errs.append(f"groups.yaml {g}: unknown stack {d.get('stack')}")

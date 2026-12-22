@@ -561,3 +561,17 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   5 repeated runs and the full suite (131) pass. The next push run (51066589339) had passed already.
 - **Actions list:** push runs show their commit messages; the scheduled watchdog keeps "harness nightly watchdog".
 
+## Test plans: release gate, the top 10 (2026-12-22)
+- New `harness/targets/mxip/plans.yaml` (generic: schema `plans` in maps.schema.json): named, ordered scenario lists.
+  `release-gate` = SN-PAY-01, SN-IDEM-01, RN-NGB-B, CX-MXTL-RESTART, SN-OUTBOX-01, RN-REC-R2, RN-EDGE-OPERATOR,
+  RN-EDGE-401-NOCERT, CX-DR-S6, ST-OPEN-10; the plan and its reasons: `harness/docs/TEST_PLAN_RELEASE_GATE.md`
+  (exported from the Claude Doc, which keeps the run status).
+- `run.sh --plan release-gate` (adds the plan's scenarios to any --scenario; unknown plan refused); the manifest records
+  `filters.plan` and names the run after the plan. Lint: unknown, planned-only or repeated ids, and a missing doc fail.
+- Console: each plan is a test list ("Release gate (top 10)") in the Lab and on Start a test, in the plan's order.
+- `--plan` runs ST-OPEN-10 at the soak group's default length; the full hour is `--preset P1` (still blocked by the
+  one-hour soak token in MXIP's soak script, see the 2026-12-22 nightly check).
+- Checked: 133 Python tests (new: a plan runs its scenarios and the lint checks it; plans are console test lists),
+  8 console tests, lint, seam; practice run of the plan selects the 10 across e2e-main, kind and soak; browser: the
+  Lab lists the 10 in order.
+

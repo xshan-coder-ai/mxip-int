@@ -355,6 +355,14 @@ def friendly_name(args, selected, resolved, run_id, target):
     title = lambda s: (plain.get(s["id"]) or {}).get("title") or s.get("title") or s["id"]
     if getattr(args, "prep", False):
         what = "Warm-up"
+    elif getattr(args, "plan", None):
+        plans = {}
+        try:
+            import yaml
+            plans = (yaml.safe_load((target.dir / "plans.yaml").read_text()) or {}).get("plans") or {}
+        except Exception:
+            pass
+        what = " + ".join((plans.get(p) or {}).get("title", p) for p in args.plan)
     elif args.scenario and len(impl) == 1:
         what = f"Replay: {title(impl[0])}"
     elif args.scenario:
@@ -386,6 +394,12 @@ def run(args, target, executor=default_exec, now=None):
     guard = runner_guard(catalogue["target"], args.profile) or (preset_guard(catalogue["target"], resolved["base"]) if resolved else None)
     if guard and not args.dry_run:
         raise SystemExit(guard)
+    if getattr(args, "plan", None):   # a named plan is its scenario list (plans.yaml), added to any --scenario
+        plans = (catalogue.get("plans") or {}).get("plans") or {}
+        missing = [p for p in args.plan if p not in plans]
+        if missing:
+            raise SystemExit(f"unknown test plan: {', '.join(missing)} (known: {', '.join(sorted(plans)) or 'none'})")
+        args.scenario = list(dict.fromkeys((args.scenario or []) + [i for p in args.plan for i in plans[p]["scenarios"]]))
     selected = select(catalogue, args.profile, args.suite, args.tag, args.scenario, args.env,
                       resolved["base"] if resolved else None)
     exclude = ((catalogue["target"].get("profiles") or {}).get(args.profile) or {}).get("exclude_profiles", [])
@@ -415,7 +429,8 @@ def run(args, target, executor=default_exec, now=None):
     manifest = {
         "run_id": run_id, "target": target.name, "sut": str(root), "started": now.isoformat(), "commit": git_commit(root),
         "profile": args.profile,
-        "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "env": args.env, "stack": args.stack},
+        "filters": {"suite": args.suite, "tag": args.tag, "scenario": args.scenario, "plan": getattr(args, "plan", None),
+                    "env": args.env, "stack": args.stack},
         "change": change_summary(change),
         "seed": args.seed, "repeat": args.repeat, "prereqs": not args.no_prereqs, "step": bool(args.step), "warm": bool(args.warm), "prep": bool(args.prep),
         "config_hash": chash, "config_files": cfiles,
@@ -897,6 +912,7 @@ def parse(argv):
     ap.add_argument("--suite", action="append", help="sunny, rainy-edge, rainy-partner, stress, chaos (repeat or comma list)")
     ap.add_argument("--tag", action="append")
     ap.add_argument("--scenario", action="append", help="scenario id or alias (repeat or comma list)")
+    ap.add_argument("--plan", action="append", help="a named test plan from the target's plans.yaml (its scenarios, in order)")
     ap.add_argument("--env", choices=["compose", "kind", "dr-compose", "testcontainers"])
     ap.add_argument("--seed", type=int, help="data seed (default: the preset's seed, else 4711)")
     ap.add_argument("--repeat", type=int, default=1)
@@ -922,7 +938,7 @@ def parse(argv):
     ap.add_argument("--watch", action="store_true", help="serve the console (core/console.py); with a selection, also run it live")
     ap.add_argument("--port", type=int, default=8765, help="console port for --watch (loopback only)")
     a = ap.parse_args(argv)
-    for k in ("suite", "tag", "scenario"):
+    for k in ("suite", "tag", "scenario", "plan"):
         v = getattr(a, k)
         if v:
             setattr(a, k, [x for item in v for x in item.split(",") if x])
@@ -930,8 +946,8 @@ def parse(argv):
         ap.error("--repeat must be at least 1")
     if (a.changed_from is not None or a.files is not None) and not a.profile:
         a.profile = "ci"
-    if not (a.profile or a.suite or a.tag or a.scenario or a.preset or a.watch):
-        ap.error("choose what to run: --profile, --suite, --tag, --scenario or --preset")
+    if not (a.profile or a.suite or a.tag or a.scenario or a.plan or a.preset or a.watch):
+        ap.error("choose what to run: --profile, --suite, --tag, --scenario, --plan or --preset")
     return a
 
 
@@ -941,7 +957,7 @@ def watch(args, target):
     reports = pathlib.Path(args.reports or target.harness / "reports")
     srv, con = console.serve(target, args.port, reports, background=True)
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    selected = args.profile or args.suite or args.tag or args.scenario or args.preset
+    selected = args.profile or args.suite or args.tag or args.scenario or getattr(args, "plan", None) or args.preset
     if selected:
         args.run_id = args.run_id or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H%M%S")
         url += f"#/main?run={args.run_id}"

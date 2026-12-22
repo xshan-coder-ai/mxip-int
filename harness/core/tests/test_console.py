@@ -267,6 +267,14 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual([e["data"]["event"] for e in evs if e["event"] == "trace"], ["e60005", "e60006"])
         self.assertEqual(evs[-1]["event"], "end")
 
+    def test_test_plans_are_test_lists_in_their_own_order(self):
+        (self.target.dir / "plans.yaml").write_text(yaml.safe_dump({"plans": {"gate": {"title": "Gate", "text": "t",
+                                                                                         "scenarios": ["SN-W1", "RN-A"]}}}))
+        self.con._stamp_last = None
+        kinds = self.req("GET", "/api/meta")[1]["kinds"]
+        plan = [k for k in kinds if k.get("plan") == "gate"]
+        self.assertEqual(plan, [{"id": "plan-gate", "title": "Gate", "text": "t", "plan": "gate", "scenarios": ["SN-W1", "RN-A"]}])
+
     def test_lab_state_walks_the_target_files_at_most_once(self):
         calls = []
         orig = console.Console._stamp.__get__(self.con)

@@ -921,6 +921,7 @@ function viewStart() {
 }
 function selectionCount(k) {
   if (!k) return 0;
+  if (k.scenarios) return labChecks(k).length;
   return (S.cat?.scenarios || []).filter((s) => s.implemented && (!k.suites || k.suites.includes(s.suite)) && (!k.profile || s.profiles.includes(k.profile))).length;
 }
 let resolveT = null;
@@ -937,7 +938,7 @@ function resolveDay() {
 }
 async function startRun() {
   const k = (S.meta.kinds || []).find((x) => x.id === S.start.kind);
-  const body = {profile: k?.profile, suites: k?.suites, preset: S.start.day || undefined, sets: S.start.day ? S.start.sets : {}, dry_run: S.start.practice,
+  const body = {profile: k?.profile, suites: k?.suites, scenarios: k?.scenarios, preset: S.start.day || undefined, sets: S.start.day ? S.start.sets : {}, dry_run: S.start.practice,
                 step: !S.start.practice && S.start.step, name: S.start.name.trim() || undefined};
   if (!S.start.practice) {   // a real test runs in the lab: it warms up first, then plays every chosen check
     S.labKind = S.start.kind; S.sel = null; S.selPinned = false;
@@ -1085,6 +1086,7 @@ function labKind() {
   return kinds.find((k) => k.id === S.labKind) || null;
 }
 function labChecks(k) {
+  if (k && k.scenarios) { const ok = new Set((S.cat?.scenarios || []).filter((s) => s.implemented).map((s) => s.id)); return k.scenarios.filter((id) => ok.has(id)); }   // a test plan keeps its own order
   const rank = {};
   for (const [g, d] of Object.entries(S.cat?.groups || {})) rank[g] = d.order ?? 999;
   const stackRank = Object.keys(S.cat?.stacks || {});

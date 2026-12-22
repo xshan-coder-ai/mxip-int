@@ -79,6 +79,26 @@ class RunnerTest(unittest.TestCase):
         commands = [g["group"] for g in v["groups"]]
         self.assertEqual(commands, ["(setup)", "g1", "g2", "(teardown)"])
 
+    def test_a_test_plan_runs_its_scenarios_and_the_lint_checks_it(self):
+        self.make({"g1": self.G_OK, "g2": "echo '== W1'; exit 0\n"},
+                  [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("SN-W1", "g2", "W1", ("O9",), suite="sunny")])
+        h = self.target.dir
+        (h / "plans.yaml").write_text(yaml.safe_dump({"plans": {"gate": {"title": "Gate", "scenarios": ["SN-W1", "RN-A"]}}}))
+        self.target = runner.lint.Target(h)
+        self.assertEqual(runner.lint.lint(self.target)[0], [])
+        m, v, out = self.go("--plan", "gate")
+        self.assertEqual(sorted(m["selected"]), ["RN-A", "SN-W1"])
+        self.assertEqual(m["filters"]["plan"], ["gate"])
+        self.assertTrue(m["name"].startswith("Gate · "))
+        self.assertEqual(v["verdict"], "PASS")
+        with self.assertRaises(SystemExit):
+            self.go("--plan", "nope")
+        (h / "plans.yaml").write_text(yaml.safe_dump({"plans": {"gate": {"title": "Gate", "doc": "missing.md",
+                                                                         "scenarios": ["SN-W1", "SN-W1", "NOPE"]}}}))
+        errs = " | ".join(runner.lint.lint(runner.lint.Target(h))[0])
+        for want in ("SN-W1 listed twice", "unknown scenario NOPE", "doc missing.md does not exist"):
+            self.assertIn(want, errs)
+
     def test_stop_signal_tears_the_stack_down_and_runs_nothing_more(self):
         self.make({"g1": self.G_OK, "g2": "echo '== W1'; exit 0\n"},
                   [sc("RN-A", "g1", "A"), sc("RN-B", "g1", "B"), sc("SN-W1", "g2", "W1", ("O9",), suite="sunny")])

@@ -274,7 +274,7 @@ class Console:
                 "components": con.get("components", {}), "metrics": con.get("metrics", []),
                 "fault_levels": con.get("fault_levels", {}), "parameters": cfg.get("parameters", {}),
                 "states": con.get("states", {}), "say": con.get("say", []), "stop_hints": con.get("stop_hints", []),
-                "kinds": con.get("kinds", []), "days": con.get("days", []), "rules": self.plain()["rules"],
+                "kinds": con.get("kinds", []) + self.plan_kinds(), "days": con.get("days", []), "rules": self.plain()["rules"],
                 "limits": cfg.get("limits", {}), "profiles": ["ci", "nightly", "drill"],
                 "sources": [{"name": x["name"], "when": x.get("when", "checkpoint"), "live": bool(x.get("live")),
                              "optional": bool(x.get("optional")), "type": x.get("type"),
@@ -471,6 +471,12 @@ class Console:
         return run_id
 
     # ---------------------------------------------------------------- lab
+    def plan_kinds(self):
+        """The target's named test plans (plans.yaml) as test lists: a fixed list of scenarios, in the plan's order."""
+        plans = (self.catalogue().get("plans") or {}).get("plans") or {}
+        return [{"id": f"plan-{name}", "title": p["title"], "text": p.get("text", ""), "plan": name,
+                 "scenarios": list(p["scenarios"])} for name, p in plans.items()]
+
     def _stacks(self):
         return self.catalogue()["groups"]["stacks"]
 
