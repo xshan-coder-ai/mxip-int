@@ -363,6 +363,8 @@ class ConsoleTest(unittest.TestCase):
         self.con.proc.wait(timeout=60)
         self.assertEqual(self.req("POST", f"/api/runs/{rid}/next", {})[0], 404)      # over: nothing to release
         self.assertTrue(json.loads((self.reports / rid / "manifest.json").read_text())["step"])
+        # the run's automatic clean-up refuses new starts (409) while it goes: wait for it, as a person would
+        self.assertTrue(self._wait(lambda: self.req("GET", f"/api/runs/{rid}/cleanup")[1]["state"] in ("done", "failed")))
         self.assertNotIn("--step", self.req("POST", "/api/runs", {"scenarios": ["RN-A"], "step": True, "dry_run": True})[1]["args"])
 
 

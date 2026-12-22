@@ -551,6 +551,13 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   approval; shortening P1 would weaken the soak.
 - **Watchdog:** the 2026-12-21 08:37 watchdog started at 18:09 UTC (GitHub delays schedules by hours) and logged "a
   scheduled harness.yml run was created in the last 26 h; nothing to do"; no workflow_dispatch nightly was created.
-  The 2026-12-22 08:37 watchdog had not started by 09:15 UTC: to be checked again.
+  The 2026-12-22 08:37 watchdog had **not started by 13:23 UTC** (checked 09:15, 10:20, 11:21, 12:22, 13:23); no
+  workflow_dispatch nightly was created. Not a harness fault: GitHub queues scheduled runs late (the 00:43 nightly
+  started at 07:00, yesterday's watchdog at 18:09). Its result is not known; the next nightly check should read it.
+- The `## Images (ledger-it)` table can only appear in the next scheduled nightly (push runs do not run ledger-it).
+- **Flaky self-test fixed:** push run 51065473034 (MXIP commit 2a8a1da) failed on
+  `test_step_mode_runs_a_batch_per_press_then_plays_the_rest`: its last practice start raced the finished run's
+  automatic clean-up, which rightly refuses new starts (409) while it goes. The test now waits for the clean-up;
+  5 repeated runs and the full suite (131) pass. The next push run (51066589339) had passed already.
 - **Actions list:** push runs show their commit messages; the scheduled watchdog keeps "harness nightly watchdog".
 
