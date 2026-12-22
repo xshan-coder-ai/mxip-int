@@ -2,6 +2,7 @@ package io.meridian.mxtl.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -192,5 +193,68 @@ class CprWindowIT {
         assertNotNull(sc.id());
         assertEquals(1, stepEvents(c));
         assertEquals(200, sagas.claimStep(sc.id(), sc.version()).status());
+    }
+
+    /**
+     * M38: a step held for a window whose saga went to MANUAL_REVIEW meanwhile is not released at the end. It is
+     * relabelled SAGA_NOT_RUNNABLE (STEP_KEPT_HELD), stays HELD with no step event, does not keep the gate pending
+     * (no probe, no overrun) and is not in mx_cpr_held_steps; the four-eyes resolve retires it (P-018).
+     */
+    @Test
+    void windowEndDoesNotReleaseAStepWhoseSagaCannotClaim() {
+        String quoteR = quote("P-WIN-R");
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        assertEquals(201, windows.add(now.minusSeconds(5), now.plusHours(1), "CPR strand window", "ops.a", "ops.b").status());
+        assertTrue(windows.closed());
+
+        // Paid inside the window: step HELD for the window. The review clock then sends the saga to MANUAL_REVIEW
+        // before the window's first tick paused it (holdLiveSteps holds DUE steps only, so the window hold remains).
+        String r = paidSaga(quoteR, "P-WIN-R");
+        Step held = step(r);
+        assertEquals("HELD", held.status());
+        assertEquals("CPR_WINDOW", held.heldReason());
+        jdbc.sql("UPDATE mx_saga SET paid_at = now() - interval '2 hours' WHERE saga_id = :s").param("s", r).update();
+        sagas.reviewAged();
+        assertEquals("MANUAL_REVIEW", state(r));
+        assertEquals("CPR_WINDOW", step(r).heldReason());
+
+        // While closed: the window still holds it, but it is not a step the window will release -> not in the gauge
+        windows.tick();
+        assertEquals("CPR_WINDOW", step(r).heldReason());
+        assertFalse(paused(r));                                                     // not waiting on CPR: no pause
+        assertEquals(0, windows.heldStepsGauge());
+
+        // The window ends: the step is kept HELD for the review, relabelled, never released
+        jdbc.sql("UPDATE mx_cpr_window SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 second' "
+                + "WHERE reason = 'CPR strand window'").update();
+        assertFalse(windows.closed());
+        CprWindowService.Tick open = windows.tick();
+        assertEquals("OPEN", open.gate(), open.toString());                          // nothing pending: no probe, no overrun
+        Step kept = step(r);
+        assertEquals(held.id(), kept.id());
+        assertEquals("HELD", kept.status());
+        assertEquals("SAGA_NOT_RUNNABLE", kept.heldReason());
+        assertEquals(held.version(), kept.version());
+        assertEquals(0, stepEvents(r));
+        assertEquals(0, journal(r, "STEP_RELEASED"));
+        assertEquals(1, journal(r, "STEP_KEPT_HELD"));
+        assertEquals(0, windows.heldStepsGauge());
+        windows.tick();
+        assertEquals(1, journal(r, "STEP_KEPT_HELD"));                              // once
+        assertEquals(0, stepEvents(r));
+        assertEquals(409, sagas.claimStep(kept.id(), kept.version()).status());     // saga-not-runnable
+
+        // Only the four-eyes resolve takes it out: the kept step is retired, a new step runs
+        SagaService.OpResult resolved = sagas.resolve(r, "NOT_RECORDED", "ops.a", "ops.b",
+                "CPR letter: no registration recorded for this business reference");
+        assertEquals(200, resolved.status(), resolved.detail());
+        assertEquals("PAID", state(r));
+        assertEquals("DONE", jdbc.sql("SELECT status FROM mx_saga_step WHERE step_id = :s").param("s", held.id())
+                .query(String.class).single());
+        Step fresh = step(r);
+        assertNotEquals(held.id(), fresh.id());
+        assertEquals("DUE", fresh.status());
+        assertEquals(1, stepEvents(r));
+        assertEquals(200, sagas.claimStep(fresh.id(), fresh.version()).status());
     }
 }

@@ -33,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class CprWindowService {
 
     private static final String WAITING = "('PAID', 'LATE_REG_REQUESTED', 'CPR_UNKNOWN')";
+    /** Saga states whose steps can be claimed (SagaService.claimStep): only these get a held step back at the end. */
+    private static final String RUNNABLE = "('PAID', 'LATE_REG_REQUESTED')";
 
     private final JdbcClient jdbc;
     private final LedgerRepository ledger;
@@ -144,13 +146,17 @@ public class CprWindowService {
     public Tick tick() {
         Tick t = gateTick();
         overrunNow.set("OVERRUN".equals(t.gate()) ? 1 : 0);
-        heldSteps.set(jdbc.sql("SELECT count(*) FROM mx_saga_step WHERE status = 'HELD' AND held_reason = 'CPR_WINDOW'")
+        // mx_cpr_held_steps: steps the window holds and will release (their saga can claim), M38
+        heldSteps.set(jdbc.sql("""
+                SELECT count(*) FROM mx_saga_step st JOIN mx_saga s ON s.saga_id = st.saga_id
+                 WHERE st.status = 'HELD' AND st.held_reason = 'CPR_WINDOW' AND s.state IN %s""".formatted(RUNNABLE))
                 .query(Integer.class).single());
         return t;
     }
 
     private Tick gateTick() {
         if (closed()) return new Tick(pause(), hold(), 0, 0, "CLOSED");
+        strand();
         boolean pending = jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM mx_saga_step WHERE status = 'HELD' AND held_reason = 'CPR_WINDOW')
                     OR EXISTS (SELECT 1 FROM mx_saga WHERE clock_paused_at IS NOT NULL)""").query(Boolean.class).single();
@@ -321,12 +327,33 @@ public class CprWindowService {
         return ids.size();
     }
 
+    /**
+     * M38: a step held for a window whose saga can no longer claim (MANUAL_REVIEW after a payment correction or the
+     * review clock) is not the window's to release. Once CPR is open it is relabelled SAGA_NOT_RUNNABLE and stays HELD
+     * until the four-eyes resolve retires it (P-018), so it emits no step event, is not re-driven, does not keep the
+     * test-permit probe or the overrun going, and is not counted in mx_cpr_held_steps.
+     */
+    private int strand() {
+        List<String[]> steps = jdbc.sql("""
+                UPDATE mx_saga_step st SET held_reason = 'SAGA_NOT_RUNNABLE'
+                  FROM mx_saga s
+                 WHERE s.saga_id = st.saga_id AND st.status = 'HELD' AND st.held_reason = 'CPR_WINDOW'
+                   AND s.state NOT IN %s
+                RETURNING st.saga_id, st.step_id, s.state""".formatted(RUNNABLE))
+                .query((rs, i) -> new String[] {rs.getString(1), rs.getString(2), rs.getString(3)}).list();
+        for (String[] s : steps) {
+            stepJournal(s[0], s[1], "STEP_KEPT_HELD", "{\"reason\":\"SAGA_NOT_RUNNABLE\",\"saga_state\":\"" + s[2] + "\"}");
+        }
+        return steps.size();
+    }
+
     private int release(String evidence) {
         List<Object[]> steps = jdbc.sql("""
                 UPDATE mx_saga_step SET status = 'DUE', held_reason = NULL,
                        deadline_at = now() + make_interval(secs => :d / 1000.0)
                  WHERE status = 'HELD' AND held_reason = 'CPR_WINDOW'
-                RETURNING saga_id, step_id, step_version""")
+                   AND saga_id IN (SELECT saga_id FROM mx_saga WHERE state IN %s)
+                RETURNING saga_id, step_id, step_version""".formatted(RUNNABLE))
                 .param("d", props.saga().stepEventDeadline().toMillis())
                 .query((rs, i) -> new Object[] {rs.getString(1), rs.getString(2), rs.getLong(3)}).list();
         for (Object[] s : steps) {

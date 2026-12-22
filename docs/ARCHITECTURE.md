@@ -230,7 +230,9 @@ approver tokens): the record returns to PENDING with its original event_id and s
 `payment.webhook-retry` message to `webhook-dispatch`. A partner's long `Retry-After` parks the delivery ("not
 before") without spending retries; a sweep re-triggers it. CPR operating windows (four-eyes calendar) close CPR from
 the drain margin to the window end: no step event, claims refused, waiting saga clocks paused; at the end the paused
-time is added to the step clock and held steps are released once.
+time is added to the step clock and held steps are released once. Only steps whose saga can claim (PAID,
+LATE_REG_REQUESTED) are released: a held step whose saga went to MANUAL_REVIEW meanwhile is kept HELD
+(`SAGA_NOT_RUNNABLE`, journal `STEP_KEPT_HELD`) for the four-eyes `resolve` to retire (P-018, M38).
 
 **CPR window completion (M14).** New fee quotes get 503 `cpr-window` with Retry-After as soon as a CPR window
 falls within the quote's validity plus the payment's resolution bound, so the cut-off starts before CPR closes. After a window MXTL

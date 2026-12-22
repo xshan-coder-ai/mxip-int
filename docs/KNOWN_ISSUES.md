@@ -106,13 +106,25 @@ demo console settlement-file name regex (ci 50213384317, M32).
   resolved a saga with a held step, which is why it went unseen.
 - **Verified in CI 50875049004 (`d2e982f`):** MXTL ledger green: `ReversalIT` 8/8 with the P-018 test, 69 integration
   tests, 0 failures.
+- **Verified in CI 50875914883 (`94190b0`, the first completed run containing `d2e982f`):** every job green, Dev
+  deploy skipped, including End-to-end and Kubernetes e2e (kind).
+- **CPR-window steps of sagas that cannot claim (closed the M38 limit).** The window end released every `CPR_WINDOW`
+  hold to DUE, including a step whose saga had gone to MANUAL_REVIEW meanwhile (review clock, payment correction): it
+  could not run, was re-driven while it waited, kept the gate's "pending" check true (test-permit probes, and an
+  overrun escalation past the grace) and counted in `mx_cpr_held_steps` (alert `CprStepsHeldLong`). `CprWindowService`
+  now, once CPR is open and before the gate decides, relabels such a hold `SAGA_NOT_RUNNABLE` (journal
+  `STEP_KEPT_HELD` with the saga state; step stays HELD, version unchanged) and releases only steps of PAID or
+  LATE_REG_REQUESTED sagas; `mx_cpr_held_steps` counts only the window holds it will release. `resolve` retires the
+  kept step (P-018). New case `CprWindowIT.windowEndDoesNotReleaseAStepWhoseSagaCannotClaim`: held in a window, saga
+  to MANUAL_REVIEW, gauge 0 while closed; at the end gate `OPEN`, step HELD `SAGA_NOT_RUNNABLE`, no step event, no
+  `STEP_RELEASED`, one `STEP_KEPT_HELD` across ticks, claim 409; `resolve NOT_RECORDED` retires it and a new step runs.
+- **Seen in CI 51020603983 (`3d6d324`, a harness commit):** every test job green; `Build, scan, sign images` failed
+  on Trivy: CRITICAL CVE-2026-118028 in `tomcat-embed-core` 11.0.27 in the MXTL image (fixed in 11.0.29). Not caused
+  by M38; not fixed here.
 
 ### M38 limits
 - A saga in MANUAL_REVIEW after a refused reversal or a resolved break needs CPR's written answer to leave it, even
   when nothing happened at CPR (P-018 costs).
-- A step held for a CPR window (`CPR_WINDOW`) whose saga meanwhile went to MANUAL_REVIEW is released to DUE when the
-  window ends. It cannot run (claims need PAID or LATE_REG_REQUESTED) and `resolve` retires it, but it is re-driven
-  while it waits. Unchanged.
 
 ## M37 First-install migration trap, replica-following PDB, alert test coverage (2026-12-18)
 
