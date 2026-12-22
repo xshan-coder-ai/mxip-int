@@ -56,7 +56,21 @@ Defects CI found in the same period (real failures, fixed in code, not flakes): 
 (nightly 49723442636); oracle O24 out-of-order outbox break (nightly 49764666870; fixed in M26, stress-tested in M27);
 demo console settlement-file name regex (ci 50213384317, M32).
 
-## M38 Second pass and quarantined files; docs aligned with the code walkthrough (2026-12-21)
+## M38 Quarantined files and the second pass, DR hold in Helm, fee-saga review exits, CPR-window strand, Tomcat CVE and Boot 4.2.1 (2026-12-21 to 2026-12-22, closed)
+
+- **Closed 2026-12-22.** Everything below is on `main`, and every `ci` job is green on the last code commit
+  `0012374` (run 51076373468), Dev deploy skipped as before (M30). In order:
+  1. P-017: an earlier QUARANTINED file blocks the second pass only within the missing tolerance (`16a9b01`).
+  2. Stale Javadoc fixed and `docs/ARCHITECTURE.md` aligned with the code walkthrough (`16a9b01`).
+  3. DR site hold settable in the Helm chart: `mxtl.dr.siteHoldOnStart`, overlay `values-dr-site.yaml` (`2b4a773`).
+  4. P-018: a refused reversal leaves the fee saga in MANUAL_REVIEW (`d94845f`), pinned by a test (`7c23eaa`) that
+     exposed the `resolve` bug with a held step, fixed in `d2e982f`.
+  5. CPR-window holds of sagas that cannot claim are kept for `resolve`; the gauge counts only releasable holds
+     (`2a8a1da`).
+  6. Trivy CRITICAL CVE-2026-118028: Tomcat 11.0.30 override (`cc93488`), then Spring Boot 4.2.1, which manages it,
+     with the override removed (`0012374`).
+- One limit remains (below).
+
 
 - **Quarantined files and the second pass (P-017).** The missing-in-file check ignored an earlier QUARANTINED file
   (the query checked HELD only, though its comment named both). It now waits for such a file while the file is within
