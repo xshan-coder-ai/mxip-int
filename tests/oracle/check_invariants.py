@@ -208,6 +208,7 @@ def load_mock_calls(wiremock: str):
         calls.append({
             "e2e_id": m.group(1) if m else None,
             "status": (entry.get("response") or {}).get("status"),
+            "booked": (entry.get("response") or {}).get("booked", False),   # the mock's word, behind an answer not 200
             "logged_ms": logged,
         })
     return calls
@@ -255,7 +256,7 @@ def check(txns, journal, idem, calls):
             breaks.append(f"O2 {n} active transactions for client/reference {key}")
 
     # ---- O4 / O5: evidence for FAILED; postings match COMPLETED
-    posted = {c["e2e_id"] for c in calls if c["status"] == 200}
+    posted = {c["e2e_id"] for c in calls if c["status"] == 200 or c.get("booked")}
     for c in calls:
         if c["e2e_id"] not in by_e2e:
             breaks.append(f"O5 mock call for {c['e2e_id']} with no ledger transaction")

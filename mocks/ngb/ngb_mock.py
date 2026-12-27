@@ -81,10 +81,13 @@ def draw_latency():
 
 
 def _record(body, status):
+    """What was asked and answered. A transfer booked behind an answer other than 200 says so (response.booked)."""
+    m = E2E.search(body) if "SubmitTransferRequest" in body else None
     with _lock:
+        booked = {"booked": True} if m and status != 200 and m.group(1) in _postings else {}
         _journal.append({"request": {"url": "/CoreBank/TransferService", "method": "POST", "body": body,
                                      "loggedDate": int(time.time() * 1000)},
-                         "response": {"status": status}})
+                         "response": {"status": status, **booked}})
 
 
 def handle_soap(body):
