@@ -28,7 +28,8 @@ start_middle() {
     make -C "$ROOT" build
   fi
   docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml build -q step-viewer
-  docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml up -d
+  docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml up -d || {
+    echo "The middle tier did not start. The front gate's setup said:" >&2; docker logs --tail 30 mxdemo-middle-gateway-setup-1 >&2; exit 1; }
   [[ "$(docker wait mxdemo-middle-gateway-setup-1)" == 0 && -s .run/partner/client-credentials.json ]] || {
     echo "The front gate could not be set up:" >&2; docker logs --tail 30 mxdemo-middle-gateway-setup-1 >&2; exit 1; }
   echo "  ready: the front gate has registered the client app"

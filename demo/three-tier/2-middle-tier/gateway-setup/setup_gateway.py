@@ -122,7 +122,7 @@ def create_limit(auth):
     base = "/api/am/admin/v4/throttling/policies/subscription"
     if not any(p["policyName"] == LIMITS["trial"] for p in call("GET", base, headers=auth)["list"]):
         call("POST", base, {"policyName": LIMITS["trial"], "displayName": "Trial, 20 requests a minute",
-                            "description": "20 requests a minute", "billingPlan": "FREE", "stopOnQuotaExceed": True,
+                            "description": "20 requests a minute", "billingPlan": "FREE", "stopOnQuotaReach": True,
                             "subscriberCount": 0, "graphQLMaxComplexity": 0, "graphQLMaxDepth": 0,
                             "defaultLimit": {"type": "REQUESTCOUNTLIMIT",
                                              "requestCount": {"timeUnit": "min", "unitTime": 1, "requestCount": 20}}}, auth)
