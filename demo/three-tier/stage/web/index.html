@@ -31,6 +31,9 @@ h1 { font-size:26px; font-weight:750; margin:0; letter-spacing:-.01em; }
 .floor.client { background:var(--client-bg); } .floor.client b { color:var(--client); }
 .floor.middle { background:var(--middle-bg); } .floor.middle b { color:var(--middle); }
 .floor.bank { background:var(--bank-bg); } .floor.bank b { color:var(--bank); }
+.intro { position:absolute; left:290px; margin:-38px 0 0; font-size:21px; max-width:46em; }
+.running .intro { display:none; } .intro a { color:inherit; font-size:17px; margin-left:8px; text-underline-offset:4px; }
+#route:not(.running) svg { pointer-events:none; }
 #route svg { position:absolute; inset:0; width:100%; height:100%; }
 #line { fill:none; stroke:var(--ink); stroke-width:5; stroke-linejoin:round; stroke-linecap:round; }
 .stop { cursor:pointer; }
@@ -75,7 +78,7 @@ footer { display:flex; align-items:center; gap:14px; padding:12px 32px 20px; fle
 @media (max-width:900px) {
   .choices, .tell { grid-template-columns:1fr; gap:0 24px; } .tell { gap:24px; }
   header, main, footer { padding-left:18px; padding-right:18px; } .floor { padding-left:18px; } .floor small { display:none; }
-  .floor b { font-size:17px; width:90px; } h2 { font-size:27px; } .plain { font-size:19px; }
+  .floor b { font-size:17px; width:90px; } .intro { left:130px; margin-top:-24px; font-size:16px; right:12px; } h2 { font-size:27px; } .plain { font-size:19px; }
 }
 </style>
 </head>
@@ -88,9 +91,9 @@ footer { display:flex; align-items:center; gap:14px; padding:12px 32px 20px; fle
 </header>
 
 <section id="route" aria-label="Where the payment is">
-  <div class="floor client"><b>Client app</b><small>What the customer sees</small></div>
-  <div class="floor middle"><b>WSO2 and services</b><small>Checks, remembers and translates</small></div>
-  <div class="floor bank"><b>Bank</b><small>Where the money is</small></div>
+  <div class="floor client"><b>Client app</b><small>What the customer sees</small><p class="intro">Orbit Pay, a wallet app on Layla’s phone. <a href="http://localhost:8701" target="_blank" rel="noopener">Open its own screen</a></p></div>
+  <div class="floor middle"><b>WSO2 and services</b><small>Checks, remembers and translates</small><p class="intro">WSO2 API Manager, WSO2 Integrator: MI, a ledger, a waiting line and a signing service. <a href="http://localhost:8702" target="_blank" rel="noopener">Open its own screen</a></p></div>
+  <div class="floor bank"><b>Bank</b><small>Where the money is</small><p class="intro">Northgate Bank, with its accounts and its books. <a href="http://localhost:8703" target="_blank" rel="noopener">Open its own screen</a></p></div>
   <svg id="svg" aria-hidden="true"><path id="line"/><g id="stops"></g><circle id="coin" r="11" hidden/></svg>
 </section>
 
@@ -249,13 +252,13 @@ async function start(id) {
   run = { ref: body.ref, title: titles[id], steps: [], at: -1, done: false };
   $('title').textContent = titles[id]; $('sub').textContent = 'Payment ' + body.ref;
   $('choose').hidden = true; $('tell').hidden = false; $('controls').hidden = false; $('reset').hidden = true;
-  draw(); show(); refresh(); $('next').focus({ preventScroll: true });
+  $('route').classList.add('running'); draw(); show(); refresh(); $('next').focus({ preventScroll: true });
 }
 function leave() {
   if (run) { clearInterval(run.timer); clearTimeout(run.poll); } run = null;
   $('title').textContent = 'Follow one payment'; $('sub').textContent = 'A demo with pretend money';
   $('choose').hidden = false; $('tell').hidden = true; $('controls').hidden = true; $('reset').hidden = false; $('hint').textContent = '';
-  draw(); health();
+  $('route').classList.remove('running'); draw(); health();
 }
 $('next').onclick = () => go(run.at + 1);
 $('back').onclick = () => go(run.at - 1);

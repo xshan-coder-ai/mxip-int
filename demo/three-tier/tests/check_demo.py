@@ -5,6 +5,7 @@
 2. the tiers are really separate: who can reach whom, tried from inside the containers
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -63,6 +64,8 @@ def play(sid):
         j = http("GET", f"{STAGE}/api/journey/{r['ref']}")[1]
     for i, s in enumerate(j.get("steps", []), 1):
         print(f"    {i:>2}  {s['tier']:<7} {s['actor']:<22} {s['title']}")
+    if os.environ.get("DUMP"):
+        print("JOURNEY " + json.dumps(j))       # the full record, for the log
     if not j.get("done"):
         return check(False, f"{sid}: not finished after 150 s (status {j.get('status')})")
     for c in j["verdict"]["checks"]:

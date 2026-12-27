@@ -36,7 +36,7 @@ SCENARIOS = {
                 "seconds": 40, "pay": {"account": KARIM, "amount": "60000"}, "expect": ("COMPLETED", 1),
                 "end": "The bank was away, and the payment still arrived, exactly once."},
     "late": {"title": "The bank answers too late", "short": "The money moves, but the answer gets lost. Nobody guesses.",
-             "seconds": 60, "pay": {"account": NOOR, "amount": "310000"}, "expect": ("COMPLETED", 1),
+             "seconds": 70, "pay": {"account": NOOR, "amount": "310000"}, "expect": ("COMPLETED", 1),
              "end": "The answer was lost, but the money moved only once and the truth was found."},
     "stranger": {"title": "A stranger knocks", "short": "A request without a pass is stopped at the front gate.",
                  "seconds": 5, "pay": {"account": KARIM, "amount": "999000", "stranger": True}, "expect": ("REFUSED", 0),
@@ -146,6 +146,7 @@ class Stage:
             checks[0]["ok"] = app["status"] == want
             checks[1]["ok"] = moved == times
             if run["sid"] == "stranger":
+                checks[0]["text"] = "The front gate refused it"
                 _, h = self.call("GET", BANK + "/api/health")
                 checks.append({"text": "The ledger has no record of it", "ok": not mid.get("found", False)})
                 checks.append({"text": "The bank received no message", "ok": h.get("messages") == run["messages_before"]})

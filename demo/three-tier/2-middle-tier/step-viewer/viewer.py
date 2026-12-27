@@ -44,7 +44,8 @@ def parse_log_line(line):
         return None
     # MI's container clock is UTC, like every container of this demo
     at = datetime.fromisoformat(f"{t[1]}T{t[2]}.{t[3]}+00:00").astimezone(timezone.utc)
-    return {**fields, "at": ms(at), "line": line.strip()}
+    # the event's own fields; the routing details MI prints before them would only distract
+    return {**fields, "at": ms(at), "line": f"{t[0]} {line[line.index('event'):].strip()}"}
 
 
 def tail_lines(path, limit=400_000):
@@ -118,7 +119,8 @@ def build_steps(p, journal, outbox, hook, logs):
         out.append({"id": "mid-" + sid, "tier": "middle", "at": at, "order": order, "actor": actor, "title": title,
                     "plain": plain, "why": why, "proof": [x for x in proof if x], "tone": tone})
 
-    amount = f"{p['amount']} {p['currency']}"
+    whole, _, part = p["amount"].partition(".")
+    amount = f"{int(whole):,}{'.' + part if part else ''} {p['currency']}"
     came = logs.get("payments-accept-received")
     if came:
         proof = {"label": "MI's log line. The client id in it was read from the gateway's signed note", "body": came["line"]}
@@ -178,7 +180,7 @@ def build_steps(p, journal, outbox, hook, logs):
                 "The reason is kept, so support staff can answer the customer's question.", [record(j)], "bad")
         elif kind == "OUTCOME_AMBIGUOUS" or (kind == "DISPATCH_DEADLINE" and j["to_state"] == "UNKNOWN"):
             add("unknown", at, 40, "Ledger service", "No answer in time, so the ledger writes “unknown”",
-                "The integrator waited 10 seconds. The bank may or may not have moved the money. The payment is marked "
+                f"The integrator stopped waiting after {waited(journal[:i + 1])} seconds. The bank may or may not have moved the money. The payment is marked "
                 "“unknown”: not failed, and not sent again.",
                 "Guessing here is how people get charged twice.", [record(j)], "wait")
         elif kind == "INQUIRY_RESOLVED":
@@ -206,6 +208,12 @@ def build_steps(p, journal, outbox, hook, logs):
                                                                "event_id": hook["event_id"] if hook else None,
                                                                "delivered_at": hook["delivered_at"] if hook else None}])}])
     return sorted(out, key=lambda s: (s["at"], s["order"]))
+
+
+def waited(journal):
+    """Seconds from the last attempt to the last entry."""
+    start = next((j for j in reversed(journal) if j["entry_type"] == "ATTEMPT_STARTED"), journal[0])
+    return round((journal[-1]["recorded_at"] - start["recorded_at"]).total_seconds())
 
 
 def split_words(code):

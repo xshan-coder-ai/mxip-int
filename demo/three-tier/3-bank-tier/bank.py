@@ -34,7 +34,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("BANK_DB", "/data/bank.db")
 BANK_PORT = int(os.environ.get("BANK_PORT", "8080"))
 CONSOLE_PORT = int(os.environ.get("CONSOLE_PORT", "8081"))
-SLOW_SECONDS = float(os.environ.get("SLOW_SECONDS", "15"))     # longer than the middle tier's 10 s patience
+SLOW_SECONDS = float(os.environ.get("SLOW_SECONDS", "35"))     # longer than MI ever waits: its limit is 10 s,
+                                                              # but a 15 s reply was still accepted when measured
 LIMIT = Decimal(os.environ.get("TRANSFER_LIMIT_IQD", "10000000"))
 SETTLEMENT = "OPSETTLE01"
 SOAP12 = "application/soap+xml; charset=UTF-8"
@@ -193,7 +194,7 @@ class Bank:
         messages = self._rows("SELECT * FROM message ORDER BY id DESC LIMIT 12")
         total = self._rows("SELECT coalesce(sum(CASE side WHEN 'DEBIT' THEN -fils ELSE fils END),0) n FROM entry")[0]["n"]
         return {"accounts": accounts, "entries": entries, "messages": messages, "balanced": total == 0,
-                "slow_next": self.slow_next}
+                "slow_next": self.slow_next, "slow_seconds": int(SLOW_SECONDS)}
 
     def message_count(self):
         return self._rows("SELECT count(*) n FROM message")[0]["n"]

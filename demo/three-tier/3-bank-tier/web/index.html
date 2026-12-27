@@ -51,7 +51,7 @@ async function load() {
   let s; try { s = await (await fetch('/api/state')).json(); } catch { return; }
   const now = JSON.stringify(s); if (now === last) return; last = now; open = s.open;
   $('open').textContent = s.open ? 'Open' : 'Closed'; $('door').textContent = s.open ? 'Close the bank' : 'Open the bank';
-  $('mode').textContent = !s.open ? 'The bank is closed. Nobody can connect to it.' : s.slow_next ? 'The bank is open. It will move the next payment at once but answer 15 seconds later.' : 'The bank is open and answers at once.';
+  $('mode').textContent = !s.open ? 'The bank is closed. Nobody can connect to it.' : s.slow_next ? 'The bank is open. It will move the next payment at once but answer ' + s.slow_seconds + ' seconds later.' : 'The bank is open and answers at once.';
   $('slow').disabled = s.slow_next || !s.open;
   $('accounts').replaceChildren(...s.accounts.map(a => row(two(a.holder, a.id + (a.status === 'OPEN' ? '' : ', closed')), el('td', 'n', a.balance))));
   $('balanced').textContent = s.balanced ? 'What went out equals what came in.' : 'The books do not balance.';

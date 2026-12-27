@@ -39,6 +39,7 @@ jobs:
       - name: Start the demo (builds the platform's images first)
         run: demo/three-tier/start.sh
       - name: Every situation, and the tier separation
+        env: { DUMP: "1" }
         run: python3 demo/three-tier/tests/check_demo.py
       - name: Screenshots
         if: always()
