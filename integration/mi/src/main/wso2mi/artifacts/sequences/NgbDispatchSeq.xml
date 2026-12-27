@@ -46,31 +46,46 @@
     </default>
   </switch>
 
-  <!-- 2. SubmitTransfer. A 401 means the bank did not look at the transfer: ask for a new token and send once more
-       with the same e2e_id. Refused again: NOT_SENT, MXTL retries later (P-020). -->
+  <!-- 2. SubmitTransfer. Only where the platform signs in to the bank (bank_auth is not OFF): a 401 means the bank did
+       not look at the transfer, so ask for a new token and send once more with the same e2e_id. Refused again: NOT_SENT,
+       MXTL retries later (P-020). Without a sign-in a 401 proves nothing: it is classified below, never sent again. -->
   <sequence key="NgbSubmitSeq"/>
-  <filter source="$axis2:HTTP_SC" regex="^401$">
+  <filter source="$ctx:bank_auth" regex="^(NEW|REUSED)$">
     <then>
-      <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class>
-      <sequence key="NgbSubmitSeq"/>
-    </then>
-  </filter>
-  <filter source="$axis2:HTTP_SC" regex="^401$">
-    <then>
-      <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class>
-      <property name="outcome" value="NOT_SENT"/>
-      <property name="fault_code" value="bank-auth-REFUSED"/>
-      <sequence key="ReportOutcomeSeq"/>
+      <filter source="$axis2:HTTP_SC" regex="^401$">
+        <then>
+          <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class>
+          <sequence key="NgbSubmitSeq"/>
+        </then>
+      </filter>
+      <filter source="$axis2:HTTP_SC" regex="^401$">
+        <then>
+          <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class>
+          <property name="outcome" value="NOT_SENT"/>
+          <property name="fault_code" value="bank-auth-REFUSED"/>
+          <sequence key="ReportOutcomeSeq"/>
+        </then>
+      </filter>
     </then>
   </filter>
 
-  <!-- 3. Classify. Only documented business faults are definitive rejections (I1). -->
+  <!-- 3. Classify. Only documented business faults are definitive rejections (I1). TransferNotPermitted is one only at a
+       bank that authorises the platform by its token (P-020). -->
   <filter xpath="boolean(//*[local-name()='Fault'])">
     <then>
       <property name="fault_code" expression="//*[local-name()='Fault']//*[local-name()='Subcode']/*[local-name()='Value']/text()"/>
-      <filter source="$ctx:fault_code" regex="^(ngb:)?(InsufficientFunds|AccountClosed|InvalidCreditorAccount|AmountLimitExceeded|TransferNotPermitted)$">
+      <filter source="$ctx:fault_code" regex="^(ngb:)?(InsufficientFunds|AccountClosed|InvalidCreditorAccount|AmountLimitExceeded)$">
         <then><property name="outcome" value="REJECTED_BY_BANK"/></then>
-        <else><property name="outcome" value="AMBIGUOUS"/></else>
+        <else>
+          <property name="outcome" value="AMBIGUOUS"/>
+          <filter source="$ctx:bank_auth" regex="^(NEW|REUSED)$">
+            <then>
+              <filter source="$ctx:fault_code" regex="^(ngb:)?TransferNotPermitted$">
+                <then><property name="outcome" value="REJECTED_BY_BANK"/></then>
+              </filter>
+            </then>
+          </filter>
+        </else>
       </filter>
     </then>
     <else>

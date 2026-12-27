@@ -179,7 +179,7 @@ jobs:
         run: python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token
       - name: Demo console reset with payments waiting for a bank file (M34; settles the k6 and demo payments at the next file sequence)
         run: python3 tools/demo-console/server.py --selftest reset_waiting
-      - name: Fault cases A-E (Toxiproxy + mock modes; E measures MI's real wait)
+      - name: Fault cases A-F (Toxiproxy + mock modes; E measures MI's real wait, F a 401 that proves nothing)
         run: scripts/e2e/fault-cases.sh
       - name: Webhook cases W1-W4 (signed delivery, 503 retry, receiver down)
         run: scripts/e2e/webhook-cases.sh

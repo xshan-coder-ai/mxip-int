@@ -310,8 +310,11 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Off by default:** without `NGB_TOKEN_URL` and `BANK_ROUTES_FILE`, every payment goes to NGB without a token, as before. No
   Helm value sets them yet.
 - **What a refusal means for the payment:** no token, or a second 401, means the bank did not look at the transfer: `NOT_SENT`,
-  and MXTL retries. A first 401 renews the token and sends once more with the same e2e id. `TransferNotPermitted` (403) is a
-  definite "no", like the other business faults. A read timeout stays `AMBIGUOUS`.
+  and MXTL retries. This holds only where the platform signs in to the bank; without a sign-in a 401 stays `AMBIGUOUS`,
+  as before, and is never sent again (fault case F). A first 401 renews the token and sends once more with the same e2e id.
+  `TransferNotPermitted` (403) is a definite "no" there too, like the other business faults. A read timeout stays `AMBIGUOUS`.
+- **To confirm with each bank before switching it on:** that a 401 is always given before the transfer is looked at. If it is
+  not, sending again could pay twice, unless the bank refuses a repeated e2e id.
 - **Further banks use `BankRouteEP`** (address from the message, no breaker): one breaker shared by several banks would let
   trouble at one stop the others. NGB keeps its own endpoint and breaker.
 - **Why not MI's built-in OAuth on HTTP endpoints:** its token call has no outcome that the sequence can tell apart (refused or

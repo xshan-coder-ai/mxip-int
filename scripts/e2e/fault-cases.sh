@@ -7,6 +7,7 @@
 #   C  posted, reply late (mock, 15 s > 10 s read timeout) -> UNKNOWN -> COMPLETED by inquiry; late reply never applied
 #   D  documented business fault (mock)     -> FAILED with definitive evidence
 #   E  five late replies, 2.3 s apart       -> each given up on after NgbCoreBankEP's own timeout, not MI's sweep (P-019)
+#   F  posted, answered 401 (mock), no sign-in at the bank -> UNKNOWN -> COMPLETED by inquiry; never sent again (P-020)
 # Each case asserts the ledger journal and exactly one SubmitTransfer per e2e_id at the mock.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -104,5 +105,14 @@ for ID in "${IDS[@]}"; do
   echo "  MI waited $WAITED ms (allowed $LIMIT_MS to $MOST_MS)"
 done
 for ID in "${IDS[@]}"; do wait_state "$ID" COMPLETED 180; one_posting "$ID"; done
+
+log "Case F: 401 from a bank the platform does not sign in to -> UNKNOWN, never sent again (P-020)"
+ID=$(pay 1401401 "CASE-F-$RUN"); echo "  mx_txn_id $ID"
+wait_journal "$ID" OUTCOME_AMBIGUOUS 60
+one_posting "$ID"
+wait_journal "$ID" INQUIRY_RESOLVED 180
+wait_state "$ID" COMPLETED 10
+[[ ",$(journal_types "$ID")," != *",OUTCOME_NOT_SENT,"* ]] || fail "a 401 without a sign-in was taken as not sent"
+one_posting "$ID"
 
 log "All fault cases passed"

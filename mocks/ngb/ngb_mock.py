@@ -6,6 +6,8 @@ Behaviour by the last digits of the Amount in SubmitTransfer:
     ...777  posts, then replies after LATE_REPLY_SECONDS (past MI's read timeout: Case C)
     ...666  lost before booking: no posting, replies 503 only after LATE_REPLY_SECONDS (MI times out: UNKNOWN; every
             inquiry answers NOT_FOUND, so the payment is FAILED once the finality window has passed; M18)
+    1401401 (this amount only) posts, then answers 401 with a fault: without a sign-in at the bank, a 401 proves
+            nothing about the transfer, so it must not be sent again (Case F, P-020)
     other   posts and replies at once
 GetTransferStatus answers from the mock's own ledger: POSTED with the original NgbRef if that
 e2e_id was posted, otherwise NOT_FOUND. A second SubmitTransfer for an already-posted e2e_id is
@@ -106,6 +108,9 @@ def handle_soap(body):
                 cur = (CURRENCY.search(body) or [None, "IQD"])[1]
                 cred = (CREDITOR.search(body) or [None, ""])[1]
                 _details[e2e] = (amount, cur, cred, time.time())
+        if amount == "1401401":
+            return 401, ENV.format("<soap:Fault><soap:Code><soap:Value>soap:Sender</soap:Value></soap:Code>"
+                                   '<soap:Reason><soap:Text xml:lang="en">Unauthorized</soap:Text></soap:Reason></soap:Fault>'), 0
         ok = (f"<ngb:SubmitTransferResponse><ngb:EndToEndId>{e2e}</ngb:EndToEndId>"
               f"<ngb:NgbRef>{ref}</ngb:NgbRef><ngb:Status>POSTED</ngb:Status></ngb:SubmitTransferResponse>")
         return 200, ENV.format(ok), (LATE_REPLY_SECONDS if amount.endswith("777") else 0)
