@@ -44,7 +44,7 @@ To show the tiers arriving one at a time, start them separately: `./start.sh ban
 
 ## 3. Using the presenter's screen
 
-- Choose a situation. The payment runs at once, at full speed. A normal one takes about a second, which is too fast to follow.
+- Choose one of the **Six ready stories**. The payment runs at once, at full speed. A normal one takes about a second, which is too fast to follow.
 - Press **Next step** (or the right arrow key). Each press shows one recorded step: the numbered stop on the route, what happened, why it matters, and on the right the real record that proves it.
 - **Back** (left arrow) returns. Click any numbered stop to jump to it. **Play by itself** moves on every five seconds.
 - When a step has not happened yet, the screen says so and waits. Nothing is faked.
@@ -118,7 +118,117 @@ Step 6 comes back up to the client in the middle of the route. Point at it: the 
 
 ![A request without a pass stops at the front gate](handbook-images/stranger.png)
 
-## 6. A 15-minute running order
+## 6. Register a client and test every case
+
+On the start screen, choose **Register and use a client**. Here a new client gets its own id and secret, uses them to get a token, and uses the token to pay. Every step is real and shown on the same route as before.
+
+![A client has just been registered](handbook-images/client-registered.png)
+
+### The sunny day, from registration to the final answer
+
+| Step | What to do or look at | What happens | The proof on screen |
+|---|---|---|---|
+| 1. Register | Fill in name, contact person and email. Choose **Send payments and read them** and **As many as it needs**. Press **Register client** | The desk checks the details. API Manager creates the client, signs it up for the Payments API and issues an id and a secret | The details, the checks, and the calls to API Manager |
+| 2. Keep the secret | Press **Next step** to the end, then **Choose another** | The secret is shown once and filled in for you. The desk keeps no copy | The secret, on this page only |
+| 3. Send | Choose **Pay with a token** | The rest runs by itself. Reveal it with **Next step** | |
+| 4. Id and secret are checked | "The gate knows the client and issues a token" | API Manager compares id and secret, and issues a token for one hour | The answer `200`, and what is written inside the token: client, permissions, expiry |
+| 5. The token is attached | "The client attaches the token and sends the payment" | The request goes out as JSON, with the token and a request key | The request, with the token shortened |
+| 6. The token is verified | "The front gate checks the app's pass" | The gate checks that the token is genuine, not expired, not cancelled, that the client is switched on and within its limit, and that the token carries `payments:write`. It also compares the form with the API's contract | MI's log line, with the client id from the gate's signed note |
+| 7. The request is forwarded | "The integrator checks the form", then "The ledger writes the payment down" | MI checks the gate's note and the form. The ledger records the payment. The client gets a tracking number: `202 PENDING` | Log line, journal entry, and the answer |
+| 8. The request is translated | "The integrator translates and sends" | MI turns the JSON into the bank's SOAP and calls the bank | The JSON here, the SOAP message in the bank's step |
+| 9. The bank answers | "The bank moves the money", then "The ledger records the bank's 'yes'" | The middle tier waits for the bank, reads its SOAP answer, records it, and translates it back | The SOAP answer, and the line "from the bank / for the client" |
+| 10. The final answer | "The client gets the final answer: paid" | The client asks with its tracking number and the same token. The gate checks the token again, and the ledger answers in JSON | The final JSON, with the bank's receipt |
+
+![The gate issues a token, and shows what is written inside it](handbook-images/client-token.png)
+
+![The final answer, in JSON](handbook-images/client-answer.png)
+
+Why two answers? The client gets "we have it" at once and the final answer a moment later. It never has to hold the line while the bank works. The result also arrives by itself as a sealed message, so there are two ways to learn it.
+
+### Rainy days at registration
+
+| Try this | What must happen |
+|---|---|
+| A name with fewer than 3 letters, or with signs like `<` | Red text under the name. Nothing is created |
+| No contact person | Red text under that field |
+| An email without `@` | Red text under that field |
+| The same name twice, also in capitals | "A client with this name is already registered." |
+
+### Every other case
+
+Choose a case in part 3 of the screen. The last screen says whether it ended as it must. All cases use the id and secret in part 2.
+
+**Everything works**
+
+| Choose | What you see | Answer to the client | Money moved |
+|---|---|---|---|
+| Pay with a token | The sunny day above | 202, then COMPLETED | Once |
+| The bank takes 5 seconds | The client asks, hears "not yet", and asks again | 202, PENDING, then COMPLETED | Once |
+| The request is sent twice | Both requests get the same tracking number | 202 twice, then COMPLETED | Once |
+| The token expires and is renewed | Refused, then a new token, then paid | 401, then 202, then COMPLETED | Once |
+
+**Getting a token (OAuth 2.0)**
+
+| Choose | Why the gate refuses | Answer to the client |
+|---|---|---|
+| Just get a token | It does not. Look at what is written inside | 200 |
+| Wrong secret | The id is right, the secret is not | 401 `invalid_client` |
+| Unknown client id | Nobody registered it. The answer is the same as for a wrong secret, so a stranger cannot find out which ids exist | 401 `invalid_client` |
+| A way that is not allowed | The client offers a user's password. It may only use its own id and secret | 400 `unauthorized_client` |
+| A way that does not exist | The gate has never heard of it | 400 `invalid_request` |
+| An incomplete question | The way to get a token is missing | 400 `invalid_request` |
+| A made-up permission | The gate does issue a token, and writes the made-up permission into it. It opens nothing: the payment gets 403 | 200, then 403 |
+
+**At the front gate**
+
+| Choose | Why the gate refuses | Answer to the client |
+|---|---|---|
+| No token | There is none | 401, code 900902 |
+| The secret instead of a token | The gate wants a token here | 401, code 900902 |
+| A changed token | One letter of its signature is different | 401, code 900901 |
+| An expired token | The desk gives the client a token for 6 seconds, and the client uses it after that | 401, code 900901 |
+| A cancelled token | The client cancelled it (`/oauth2/revoke`) | 401, code 900901 |
+| The token may only read | The token is good, but lacks `payments:write` | 403, code 900910 |
+| The client is switched off | The desk switched it off. It is switched on again afterwards | 401, code 900907 |
+| Too many requests | More than 20 in a minute. Register a client with **20 a minute** first. It works again when the next minute starts | 429, code 900804 |
+| No request key | The API's contract requires it | 400 |
+| The amount is missing | The form does not match the contract | 400 |
+
+![The token is good, but it may only read](handbook-images/client-forbidden.png)
+
+**At the services behind the gate**
+
+| Choose | Who refuses, and why | Answer to the client | Money moved |
+|---|---|---|---|
+| Half a dinar | The ledger: dinars have no decimals here. The refusal is written down | 422 `too-many-decimals` | No |
+| One key for two payments | The ledger: the key belongs to another payment | 422 `idempotency-key-reused` for the second | Once, for the first |
+| Somebody else's payment | The ledger: this client has no such payment. It does not say that the payment exists | 404 `not-found` | No |
+| The ledger is away | MI: it cannot write the payment down, so it does not accept it. The client repeats the request with the same key | 503 `ledger-unavailable`, then 202 | Once |
+
+**At the bank**
+
+| Choose | What the bank does | Final answer | Money moved |
+|---|---|---|---|
+| The account is closed | Says no, with the reason | FAILED | No |
+| The account does not exist | Says no, with the reason | FAILED | No |
+| Too much money | Says no: more than 10,000,000 in one transfer | FAILED | No |
+| The bank is closed | Cannot be reached for 12 seconds. The payment waits and is tried again | COMPLETED | Once |
+| The bank answers too late | Moves the money, but the answer is lost. The ledger writes "unknown", and MI asks the bank later | COMPLETED | Once |
+
+### What the desk decides holds at the gate
+
+| Do this in the list of registered clients | Then choose **Pay with a token** |
+|---|---|
+| Register a client that may **Only read payments** | 403. The client asks for permission to pay, and the gate leaves it out of the token |
+| **Switch off** a client. Wait a few seconds | 401, code 900907. **Switch on** makes it work again |
+| **New secret** | The new secret works. Type the old one into part 2: 401 |
+| **Remove** a client | 401. Its id and secret belong to nobody |
+
+You can also type into part 2 yourself: change one letter of the secret, or make up an id.
+
+**What is not here.** The OAuth ways in which a person signs in on a login page (authorization code, with or without PKCE) are not part of this platform. Its clients are other companies' servers, and no person signs in at the gate. A client that tries another way is refused, as "A way that is not allowed" shows.
+
+## 7. A 15-minute running order
 
 | Minutes | Show | Why here |
 |---|---|---|
@@ -133,9 +243,9 @@ Step 6 comes back up to the client in the middle of the route. Point at it: the 
 
 With only 5 minutes: a normal payment on **Play by itself**, then the bank answers too late.
 
-For a technical audience, open the four screens in separate tabs and pay from the client app itself. The same steps then appear on the WSO2 screen (**Show the proof** opens each record), and the message appears on the bank's screen. Two buttons there, **Close the bank** and **Make the next answer slow**, let you cause the trouble by hand. You can also show the published API in WSO2's own console: https://localhost:9443/publisher (admin / admin; the browser warns about the demo certificate).
+For a technical audience, start with section 6: register a client, pay with a token, then show a changed token, a token that may only read, and a switched-off client. Or open the four screens in separate tabs and pay from the client app itself. The same steps then appear on the WSO2 screen (**Show the proof** opens each record), and the message appears on the bank's screen. Two buttons there, **Close the bank** and **Make the next answer slow**, let you cause the trouble by hand. You can also show the published API in WSO2's own console: https://localhost:9443/publisher (admin / admin; the browser warns about the demo certificate).
 
-## 7. Questions you may get
+## 8. Questions you may get
 
 **Is this really WSO2, or a mock-up?**
 Real WSO2 API Manager and WSO2 Integrator: MI, running the same integration code as the platform in this repository. The bank and the app are small programs written for this demo.
@@ -158,7 +268,7 @@ The app checks the seal. A message with a wrong or old signature is refused and 
 **Is it fast?**
 In the test run, payments after the first took 0.3 to 0.4 seconds from "Pay" to "Paid". That is one payment at a time on a test machine, so do not quote it as a performance figure.
 
-## 8. If something goes wrong
+## 9. If something goes wrong
 
 | You see | Do this |
 |---|---|
@@ -169,13 +279,15 @@ In the test run, payments after the first took 0.3 to 0.4 seconds from "Pay" to 
 | `start.sh` gives up waiting | Run the command it prints to see the log. The usual cause is too little memory for Docker |
 | Nothing helps | `./stop.sh && ./start.sh`, which starts from zero in a few minutes |
 
-## 9. What is simpler here than in production
+## 10. What is simpler here than in production
 
 Say this openly if asked. It does not weaken the demo.
 
 | In this demo | In production |
 |---|---|
-| Apps prove who they are with an id and secret | Also with their own certificate (mutual TLS), and with separate permissions for paying and reading |
+| Apps prove who they are with an id and secret | Also with their own certificate (mutual TLS) |
+| Anyone at this computer can register clients, without signing in | Registration needs a sign-in, a check of the company, and an approval |
+| Results for every client are delivered to one address in the client tier | Each client has its own address and its own key |
 | Passwords and certificates come with the public images | Secrets come from a vault |
 | One copy of each part, on one computer | Several copies on Kubernetes, with a standby site |
 | Plain connections inside the computer | Encrypted connections between all zones |
@@ -184,17 +296,20 @@ Say this openly if asked. It does not weaken the demo.
 
 **One finding for the technical team, now fixed.** MI was set to stop waiting for the bank after 10 seconds, but in reality it waited up to 24. MI looks for overdue calls only at intervals, every 15 seconds unless told otherwise. It now looks every second, and the measured wait is 10.1 to 10.9 seconds (decision P-019 in `docs/DECISIONS.md`).
 
-## 10. Where to find things
+## 11. Where to find things
 
 | To change | Look in |
 |---|---|
 | Names, accounts and balances | `ACCOUNTS` in `3-bank-tier/bank.py`, `PEOPLE` in `1-client-app/app.py` |
 | Situations, amounts and endings | `SCENARIOS` in `stage/stage.py` |
 | The words of a step | Each tier tells its own steps: `1-client-app/app.py`, `2-middle-tier/step-viewer/viewer.py`, `3-bank-tier/bank.py` |
-| How the API is published | `2-middle-tier/gateway-setup/setup_gateway.py` |
+| How the API is published, and its permissions and limits | `2-middle-tier/gateway-setup/setup_gateway.py` |
+| How a client is registered | `2-middle-tier/gateway-setup/registry.py` |
+| What a registered client sends in each case | `1-client-app/console.py` |
+| Cases of a registered client and how each must end | `CLIENT_SCENARIOS` in `stage/stage.py` |
 | How WSO2 checks, translates and sends | `integration/mi/src/main/wso2mi/artifacts/`: `apis/PaymentsAPI.xml`, `sequences/NgbDispatchSeq.xml`, `sequences/NgbInquirySeq.xml`, `sequences/WebhookDispatchSeq.xml` |
 | How the ledger works | `services/mxtl-ledger/` and `docs/ARCHITECTURE.md` |
 
-After a change, run `python3 tests/check_demo.py` with the demo running. It plays all six situations, checks every step and its proof, and checks that the tiers are still separate. GitHub does the same on every push that touches this folder.
+After a change, run `python3 tests/check_demo.py` with the demo running. It plays all six situations, checks every step and its proof, and checks that the tiers are still separate. `python3 tests/check_clients.py` registers clients and plays every case of section 6. GitHub does the same on every push that touches this folder.
 
 *The pictures show steps recorded in the automated run on real WSO2 images on 27 December 2026 (GitHub Actions run 52128215205).*

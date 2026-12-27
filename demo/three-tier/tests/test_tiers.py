@@ -1,13 +1,16 @@
 """Self-tests of the demo's own code: no Docker, no network beyond localhost, no WSO2.
 Run: python3 -m unittest discover -s demo/three-tier/tests -p 'test_*.py' -v"""
+import base64
 import hashlib
 import hmac
 import importlib.util
 import json
 import os
 import pathlib
+import sys
 import tempfile
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
@@ -30,6 +33,8 @@ bank = load("bank", "3-bank-tier/bank.py")
 client = load("client", "1-client-app/app.py")
 viewer = load("viewer", "2-middle-tier/step-viewer/viewer.py")
 stage = load("stage", "stage/stage.py")
+sys.modules["app"] = client
+console = load("console", "1-client-app/console.py")
 TXN = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 
@@ -296,6 +301,163 @@ class StageTest(unittest.TestCase):
         s.run("offline")
         time.sleep(0.1)
         self.assertEqual([u.rsplit("/", 1)[1] for m, u in calls if m == "POST"], ["close", "pay", "open"])
+
+
+def jwt(**claims):
+    part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+    return f"{part({'alg': 'RS256'})}.{part(claims)}.c2lnbmF0dXJlLXRoYXQtaXMtbG9uZw"
+
+
+class ConsoleGate:
+    """Answers like the real gate did in CI."""
+    def __init__(self, **answers):
+        self.answers, self.sent = answers, []
+
+    def http(self, method, url, body=None, headers=None):
+        self.sent.append((method, url, (body or b"").decode(), headers))
+        if url.endswith("/oauth2/token"):
+            if "secret" in self.answers:
+                return 401, {}, '{"error":"invalid_client","error_description":"Client credentials are invalid."}'
+            return 200, {}, json.dumps({"access_token": jwt(client_id="abc", scope="payments:write"), "expires_in": 3600, "token_type": "Bearer"})
+        if method == "GET":
+            return 200, {}, json.dumps({"mx_txn_id": TXN, "status": self.answers.get("final", "COMPLETED"), "ngb_ref": "NGB-1"})
+        if "Authorization" not in headers:
+            return 401, {}, '{"code":"900902","message":"Missing Credentials"}'
+        return self.answers.get("post", (202, {}, json.dumps({"mx_txn_id": TXN, "status": "PENDING"})))
+
+
+class ConsoleTest(unittest.TestCase):
+    SECRET = "top-secret-value-1234"
+
+    def run_one(self, sid, **answers):
+        app = client.App(ConsoleGate(**answers))
+        app.console = console.Console(app)
+        ref = app.console.start({"scenario": sid, "client": {"name": "Blue Shop", "id": "client_abcdef", "secret": self.SECRET},
+                                 "account": "NGB0012345678", "amount": "1000"})
+        end = time.time() + 6
+        while app.payments[ref]["status"] in ("SENDING", "PENDING") and time.time() < end:
+            time.sleep(0.02)
+        time.sleep(0.05)
+        j = app.journey(ref)
+        self.assertNotIn(self.SECRET, json.dumps(j))
+        self.assertNotIn("c2lnbmF0dXJl", json.dumps(j))                  # no usable token either
+        self.assertNotIn("secret", app.payments[ref])
+        self.assertEqual((app.balance, app.state()["payments"]), (client.OPENING, []))      # Orbit Pay's wallet is not involved
+        return j, app.gate.sent
+
+    def test_paid(self):
+        j, sent = self.run_one("ok")
+        self.assertEqual((j["status"], j["http"]), ("COMPLETED", 202))
+        self.assertTrue(sent[1][3]["Authorization"].startswith("Bearer "))
+        self.assertEqual(j["steps"][-1]["id"], "app-final")
+
+    def test_no_token_means_no_request(self):
+        j, sent = self.run_one("ok", secret="wrong")
+        self.assertEqual((j["status"], j["http"], len(sent)), ("REFUSED", 401, 1))
+
+    def test_who_said_no_is_told_from_the_answer(self):
+        for body, tier_actor in (('{"code":"900910"}', "WSO2 API Manager"), ('{"code":"400","description":"required properties"}', "WSO2 API Manager"),
+                                 ('{"type":"https://x/problems/ledger-unavailable"}', "WSO2 Integrator: MI"),
+                                 ('{"type":"https://x/problems/too-many-decimals"}', "Ledger service")):
+            j, _ = self.run_one("ok", post=(422, {}, body))
+            self.assertEqual((j["status"], j["steps"][-2]["actor"]), ("REFUSED", tier_actor))
+
+    def test_the_changed_token_differs_in_one_letter_of_the_signature(self):
+        a = jwt(x=1)
+        b = console.changed(a)
+        self.assertEqual((sum(x != y for x, y in zip(a, b)), a.rsplit(".", 1)[0]), (1, b.rsplit(".", 1)[0]))
+
+    def test_every_situation_on_the_screen_is_known_here(self):
+        """Those without their own code are an ordinary payment; only the bank, the desk or the ledger differ."""
+        plain = {k for k in stage.CLIENT_SCENARIOS if not hasattr(console.Console, "s_" + k.replace("-", "_"))}
+        self.assertEqual(plain, {"slow", "closed-account", "unknown-account", "over-limit", "bank-closed", "too-late"})
+
+
+class DeskTest(unittest.TestCase):
+    """The registration desk's own checks (setup_gateway needs the gate's certificate, so only its constants are faked)."""
+    @classmethod
+    def setUpClass(cls):
+        fake = types.ModuleType("setup_gateway")
+        fake.OWNERS, fake.LIMITS = {"pay": 0, "read": 0}, {"trial": 0, "none": 0}
+        sys.modules["setup_gateway"] = fake
+        cls.desk = load("registry", "2-middle-tier/gateway-setup/registry.py")
+
+    GOOD = {"name": "Blue Shop", "contact": "Sara Ali", "email": "sara@blueshop.example", "may": "pay", "limit": "none"}
+
+    def test_good_details(self):
+        self.assertEqual(self.desk.check({**self.GOOD, "name": "  Blue Shop "}, []), self.GOOD)
+
+    def test_each_bad_field_is_named(self):
+        for field, values in {"name": ("", "ab", "x" * 41, "<b>", None, 5), "contact": ("", "x"), "email": ("", "sara", "a@b", "a b@c.de"),
+                              "may": (None, "all"), "limit": ("", 1)}.items():
+            for v in values:
+                with self.assertRaises(self.desk.Refused) as e:
+                    self.desk.check({**self.GOOD, field: v}, [])
+                self.assertEqual((e.exception.status, list(e.exception.errors)), (422, [field]), (field, v))
+
+    def test_a_name_is_used_once(self):
+        for taken, name in (([{"name": "blue shop"}], "Blue Shop"), ([], "orbit-pay-app")):
+            with self.assertRaises(self.desk.Refused) as e:
+                self.desk.check({**self.GOOD, "name": name}, taken)
+            self.assertEqual(e.exception.status, 409)
+
+
+class ClientStageTest(unittest.TestCase):
+    CLIENT = {"name": "Blue Shop", "client_id": "client_abcdef", "may": "pay", "limit": "none", "state": "on"}
+
+    def world(self, app, http, moved=0, state="COMPLETED", messages=(4, 4), found=True, **kw):
+        c, at, seen, calls = {**self.CLIENT, **kw}, int(time.time() * 1000) - 9000, iter(messages), []
+
+        def call(method, url, body=None, timeout=6):
+            calls.append((method, url, body))
+            if url == stage.DESK + "/clients":
+                return 200, [c]
+            if url == stage.BANK + "/api/health":
+                return 200, {"open": True, "messages": next(seen)}
+            if url.endswith("/api/console/run"):
+                return 202, {"ref": "CL-1"}
+            if url.startswith(stage.APP + "/api/journey"):
+                return 200, {"txn": None, "status": app, "words": "w", "http": http, "steps": [{"id": "a", "tier": "client", "at": at, "order": 0}]}
+            if url.startswith(stage.MID):
+                return 200, {"found": found, "e2e_id": "MXE1", "state": state, "state_words": "x", "delivered": True, "steps": []}
+            if url.startswith(stage.BANK + "/api/journey"):
+                return 200, {"steps": [], "times_money_moved": moved}
+            return 200, {}
+        return stage.Stage(call, offline_seconds=0.01), calls
+
+    def play(self, sid, *a, cid="client_abcdef", **kw):
+        s, calls = self.world(*a, **kw)
+        self.assertEqual(s.run_client(sid, {"id": cid, "secret": "s" * 12}), ("CL-1", None))
+        return s.journey("CL-1")["verdict"], calls
+
+    def test_as_expected(self):
+        self.assertTrue(self.play("ok", "COMPLETED", 202, 1)[0]["ok"])
+        self.assertTrue(self.play("no-token", "REFUSED", 401, found=False)[0]["ok"])
+
+    def test_not_as_expected(self):
+        for a, kw in ((("COMPLETED", 202, 2), {}), (("REFUSED", 401, 0), {"found": False}), (("COMPLETED", 202, 1), {"state": "UNKNOWN"})):
+            self.assertFalse(self.play("ok", *a, **kw)[0]["ok"], a)
+        self.assertFalse(self.play("no-token", "REFUSED", 401, found=False, messages=(4, 5))[0]["ok"])        # it reached the bank after all
+
+    def test_what_a_client_may_do_changes_what_must_happen(self):
+        self.assertTrue(self.play("ok", "REFUSED", 403, found=False, may="read")[0]["ok"])
+        self.assertTrue(self.play("ok", "REFUSED", 401, found=False, state="COMPLETED", cid="client_unknown")[0]["ok"])
+        self.assertFalse(self.play("ok", "COMPLETED", 202, 1, may="read")[0]["ok"])
+
+    def test_a_switched_off_client_is_switched_on_again_once(self):
+        v, calls = self.play("suspended", "REFUSED", 401, found=False)
+        self.assertEqual([u.rsplit("/", 1)[1] for m, u, _ in calls if "/clients/" in u], ["off", "on"])
+        self.assertTrue(v["ok"])
+
+    def test_the_limit_story_needs_a_limited_client(self):
+        s, _ = self.world("REFUSED", 429)
+        self.assertIsNone(s.run_client("quota", {"id": "client_abcdef", "secret": "s" * 12})[0])
+
+    def test_id_secret_and_amount_are_checked_first(self):
+        s, calls = self.world("REFUSED", 401)
+        for b in ({}, {"id": "../x/../../y", "secret": "s" * 12}, {"id": "client_abcdef", "secret": ""}, {"id": "client_abcdef", "secret": "s" * 12, "amount": "-1"}):
+            self.assertIsNone(s.run_client("ok", b)[0], b)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

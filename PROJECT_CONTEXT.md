@@ -31,6 +31,7 @@
 | What | One payment through three separate tiers, step by step: client app, WSO2 and services, bank. `demo/three-tier`, `./start.sh`, http://localhost:8700 |
 | Middle tier | The platform's own MI artifacts, ledger, signer and API contract; only the compose wiring, the gateway setup (REST, no apictl) and a read-only step viewer are new |
 | Separation | Networks `mxdemo-front` (app, gate, MI for webhooks), `mxdemo-core` (middle tier), `mxdemo-bank` (MI, bank); the presenter's screen joins all three |
+| Client registration | Branch `demo/client-registration`: registration desk (`gateway-setup/registry.py`, APIM DevPortal/Publisher APIs), per-client permissions through two owner roles, `console.py` as the client, 30 situations in `CLIENT_SCENARIOS` |
 | Handbook | `demo/three-tier/HANDBOOK.md` |
 | Checks | `tests/test_tiers.py` (no Docker), `tests/check_demo.py` (running demo); CI `.github/workflows/demo-three-tier.yml` |
 | Verified | Real APIM 4.7.0 and MI 4.6.0 in CI, run 52130681359 (2026-12-27): six situations, tier separation, restart of the middle tier |

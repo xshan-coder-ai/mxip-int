@@ -56,6 +56,8 @@ def problem(text):
     except ValueError:
         return "", ""
     code = str(b.get("code") or (b.get("type") or "").rsplit("/", 1)[-1])
+    if code == "400":                                      # the gate compares every request with the API's contract
+        return code, "the request key is missing" if "idempotency-key" in text else "the form is not filled in properly"
     return code, GATE_CODES.get(code) or MIDDLE_WORDS.get(code) or b.get("detail") or b.get("message") or ""
 
 
@@ -118,7 +120,7 @@ class Console:
             token = body["access_token"]
             safe = {**body, "access_token": token[:14] + "…"}
             self._add(p, sid + "-given", 1, "The gate knows the client and issues a token",
-                      f"The id and secret are right. The token works for {body.get('expires_in', '?')} seconds and says what the client may do.",
+                      f"The id and secret are right. The token works for {body.get('expires_in', '?')} seconds.",
                       "A token is like a day ticket: useful now, worthless soon.",
                       [{"label": "What the gate answered", "body": f"HTTP {status}\n\n{json.dumps(safe, indent=2, ensure_ascii=False)}"},
                        {"label": "What is written inside the token", "body": readable(token)}], tier="middle", actor="WSO2 API Manager")
@@ -132,9 +134,10 @@ class Console:
 
     @staticmethod
     def _why_no_token(body):
+        if "Unsupported" in str(body.get("error_description")):
+            return "The client asked in a way the gate does not know."
         return {"invalid_client": "It does not recognise this id and secret.",
                 "unauthorized_client": "The client is known, but it may not get a token in this way.",
-                "unsupported_grant_type": "The client asked in a way the gate does not know.",
                 "invalid_request": "The question is incomplete.", "invalid_scope": "The client asked for a permission it cannot have.",
                 "invalid_grant": "What the client offered in exchange for a token is not valid."}.get(
             body.get("error"), "It does not accept the question as asked.")
@@ -171,7 +174,7 @@ class Console:
         code, words = problem(text)
         came = [{"label": "The answer the client received", "body": f"HTTP {status}\n\n{pretty(text)}"}]
         if code.isdigit():
-            at_gate = "The gate checks the token and says no" if status in (401, 403) else "The gate says no"
+            at_gate = "The gate checks the token and says no" if status in (401, 403) else "The gate checks the form and says no" if status == 400 else "The gate says no"
             self._add(p, "gate-no" + sid, 10, at_gate, f"Reason: {words or 'see the answer'}. The request stops here.",
                       "The services behind the gate are never troubled by it.", came, "bad", "middle", "WSO2 API Manager")
         else:
@@ -278,8 +281,8 @@ class Console:
         self._token(p, note=" but forgets to say how", grant=None)
 
     def s_asks_too_much(self, p):
-        """A permission nobody has. The gate either refuses, or issues a token without it."""
-        token = self._token(p, note=" with a permission it was never given", scope="payments:refund")
+        """API Manager writes a permission it does not know into the token. Paying needs payments:write, so it does not help."""
+        token = self._token(p, note=" and makes up a permission", scope="payments:refund")
         if token:
             self._pay(p, token)
 

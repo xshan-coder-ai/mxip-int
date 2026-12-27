@@ -1,6 +1,6 @@
 # Three-tier demo: client app, WSO2 and services, bank
 
-One payment, followed step by step through three separate tiers. All money and names are pretend.
+One payment, followed step by step through three separate tiers. You can also register a new client on screen and test its id, secret and tokens in 30 situations, sunny and rainy. All money and names are pretend.
 
 | Folder | Tier | Screen |
 |---|---|---|

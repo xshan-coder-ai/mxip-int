@@ -51,7 +51,7 @@ def S(group, title, short, http, status="REFUSED", moved=0, seconds=5, end="", p
             "end": end, "pay": pay or {}, "needs": needs}
 
 
-GROUPS = {"good": "Everything works", "token": "Getting a token", "gate": "At the front gate", "form": "At WSO2 and services",
+GROUPS = {"good": "Everything works", "token": "Getting a token", "gate": "At the front gate", "form": "At the services behind the gate",
           "bank": "At the bank"}
 # A newly registered client. http: the answer to its last request; needs: what kind of client it takes.
 CLIENT_SCENARIOS = {
@@ -67,18 +67,18 @@ CLIENT_SCENARIOS = {
     "wrong-grant": S("token", "A way that is not allowed", "It offers a user's password instead of its own secret.", 400, end="This client may use its own id and secret only."),
     "unknown-grant": S("token", "A way that does not exist", "The gate has never heard of it.", 400, end="The gate accepts only what it knows."),
     "no-grant": S("token", "An incomplete question", "It forgets to say how it wants to get a token.", 400, end="An incomplete question gets no token."),
-    "asks-too-much": S("token", "Asking for too much", "It wants a permission nobody gave it.", (400, 403), end="Asking for a permission does not give it."),
+    "asks-too-much": S("token", "A made-up permission", "It asks for a permission that does not exist.", 403, end="The token names the made-up permission, but it opens nothing."),
     "no-token": S("gate", "No token", "The client forgets to attach it.", 401, end="No token, no entry."),
     "secret-as-token": S("gate", "The secret instead of a token", "The gate wants a token here, not the secret.", 401, end="The secret opens only the token desk."),
     "changed-token": S("gate", "A changed token", "One letter is different.", 401, end="A changed token is worthless."),
     "expired-token": S("gate", "An expired token", "Its time is over.", 401, seconds=15, end="An old token does not work."),
     "revoked-token": S("gate", "A cancelled token", "The client cancelled it, and somebody still tries it.", 401, seconds=15, end="A cancelled token does not work."),
     "no-permission": S("gate", "The token may only read", "It is a good token, but not for paying.", 403, end="Knowing who you are is one thing. What you may do is another."),
-    "suspended": S("gate", "The client is switched off", "The desk switches it off, and on again afterwards.", 403, seconds=20, end="A switched-off client is stopped, even with a good token."),
+    "suspended": S("gate", "The client is switched off", "The desk switches it off, and on again afterwards.", 401, seconds=20, end="A switched-off client is stopped, even with a good token."),
     "quota": S("gate", "Too many requests", "The limit is 20 a minute.", 429, seconds=20, needs="trial",
                end="The limit held. It opens again within a minute."),
-    "no-key": S("form", "No request key", "Without it, a repeat could pay twice.", 400, end="No key, no payment."),
-    "bad-form": S("form", "The amount is missing", "The form is not complete.", 400, end="An incomplete form goes nowhere."),
+    "no-key": S("gate", "No request key", "Without it, a repeat could pay twice.", 400, end="No key, no payment."),
+    "bad-form": S("gate", "The amount is missing", "The form is not complete.", 400, end="An incomplete form goes nowhere."),
     "amount-rule": S("form", "Half a dinar", "The form is complete, but the amount breaks a rule.", 422, end="It was refused, written down, and never reached the bank."),
     "key-reuse": S("form", "One key for two payments", "The second one has another amount.", 422, "COMPLETED", 1, end="The first payment went through. The second was refused."),
     "not-mine": S("form", "Somebody else's payment", "It asks for a payment of Orbit Pay.", 404, end="Every client sees only its own payments."),
@@ -244,7 +244,7 @@ class Stage:
         if not c and s["group"] != "token":
             want, status, times, end = 401, "REFUSED", 0, "This id and secret belong to nobody, so there is no token."
         elif c and run["sid"] in PAST_GATE and (c["state"] == "off" or c["may"] != "pay"):
-            want, status, times = 403, "REFUSED", 0
+            want, status, times = 401 if c["state"] == "off" else 403, "REFUSED", 0
             end = "This client is switched off, so the gate stopped it." if c["state"] == "off" else "This client may only read, so the gate stopped it."
         want = want if isinstance(want, tuple) else (want,)
         moved = bank.get("times_money_moved", 0)
