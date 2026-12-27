@@ -105,9 +105,9 @@ Step 6 comes back up to the client in the middle of the route. Point at it: the 
 
 ### The bank answers too late (about 70 seconds)
 - **Say first:** "This is the hard one, and the reason systems like this exist. The bank moves the money, but its answer gets lost."
-- **While it waits (about 20 seconds):** ask the audience, "Should we send it again? Should we tell her it failed?" Both are wrong. The first may charge her twice. The second may be a lie.
+- **While it waits (about 11 seconds):** ask the audience, "Should we send it again? Should we tell her it failed?" Both are wrong. The first may charge her twice. The second may be a lie.
 - **Notice:** the ledger writes "unknown". Later the integrator asks the bank, "did you move it?", and the bank looks in its books.
-- **The point:** the system never guesses. In the test run the whole story took 53 seconds, and the money moved once.
+- **The point:** the system never guesses. The whole story takes less than a minute, because the integrator asks the bank in 30-second rounds. The money moved once.
 
 ![No answer in time, so the ledger writes "unknown"](handbook-images/unknown.png)
 
@@ -182,7 +182,7 @@ Say this openly if asked. It does not weaken the demo.
 | The bank is asked again after 5 seconds, then at the next 30-second round | First question after 30 seconds |
 | No end-of-day comparison with the bank's file | Part of the platform, shown in the older demo console (`make demo`) |
 
-**One finding for the technical team.** MI's bank endpoint is set to stop waiting after 10 seconds. In the test runs it accepted an answer that came after 15 seconds, and gave up on a slower one after 22 seconds. The likely cause is that MI checks for expired calls only every so often; this is not confirmed. No money is at risk, because a late answer ends as "completed" or "unknown" and never as a second payment. The 10 seconds should still not be promised to anyone. For this reason the demo's slow bank waits 35 seconds.
+**One finding for the technical team, now fixed.** MI was set to stop waiting for the bank after 10 seconds, but in reality it waited up to 24. MI looks for overdue calls only at intervals, every 15 seconds unless told otherwise. It now looks every second, and the measured wait is 10.1 to 10.9 seconds (decision P-019 in `docs/DECISIONS.md`).
 
 ## 10. Where to find things
 
