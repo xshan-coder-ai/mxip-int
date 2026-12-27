@@ -26,11 +26,11 @@ start_middle() {
     command -v mvn >/dev/null || { echo "Java 21 and Maven are needed once, to build the platform's images. Install them and run this again." >&2; exit 1; }
     make -C "$ROOT" build
   fi
-  # the API Manager container is new after ./stop.sh, so any older id and secret would be wrong
-  docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml ps -q apim 2>/dev/null | grep -q . || rm -f .run/partner/client-credentials.json
   docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml build -q step-viewer
   docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml up -d
-  wait_for "the front gate has registered the client app" 600 test -s .run/partner/client-credentials.json
+  [[ "$(docker wait mxdemo-middle-gateway-setup-1)" == 0 && -s .run/partner/client-credentials.json ]] || {
+    echo "The front gate could not be set up:" >&2; docker logs --tail 30 mxdemo-middle-gateway-setup-1 >&2; exit 1; }
+  echo "  ready: the front gate has registered the client app"
   wait_for "the ledger can be read" 120 curl -sf http://localhost:8702/api/health
   # MI answers 401 to a call without the gate's signature: that is MI running, and refusing strangers
   wait_for "the integrator is running" 300 docker compose --env-file "$ENV_FILE" -f 2-middle-tier/docker-compose.yml exec -T step-viewer \

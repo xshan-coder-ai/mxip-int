@@ -70,6 +70,8 @@ def play(sid):
         return check(False, f"{sid}: not finished after 150 s (status {j.get('status')})")
     for c in j["verdict"]["checks"]:
         check(c["ok"], c["text"])
+    if not j["verdict"]["ok"] and j["steps"]:
+        print("    last record: " + json.dumps(j["steps"][-1]["proof"])[:600])
     names = [name(s) for s in j["steps"]]
     check(sorted(names) == sorted(STEPS[sid]), f"{sid}: exactly the expected steps" + (
         "" if sorted(names) == sorted(STEPS[sid]) else f"; missing {set(STEPS[sid]) - set(names)}, extra {set(names) - set(STEPS[sid])}, got {names}"))

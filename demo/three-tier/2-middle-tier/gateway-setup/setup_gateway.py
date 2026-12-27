@@ -8,7 +8,8 @@ Publisher and Developer Portal (https://localhost:9443/publisher and /devportal)
     4. register the client app and subscribe it to the API
     5. issue the app's id and secret, and write them where the client tier reads them
 
-Safe to run again: what already exists is reused.
+Safe to run again: the API is reused, and so are the app's id and secret while they still work. If they do not (API Manager
+does not hand out an old secret again), the app is registered anew.
 Differences from production, as in scripts/e2e/run.sh: no client certificates and no per-operation scopes.
 """
 import base64
@@ -120,22 +121,32 @@ def deploy_and_publish(auth, api):
     return True
 
 
+def saved_keys():
+    """The id and secret from an earlier start, if the gate still accepts them."""
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            k = json.load(f)
+        call("POST", "/oauth2/token", b"grant_type=client_credentials", {
+            **basic(f"{k['client_id']}:{k['client_secret']}"), "Content-Type": "application/x-www-form-urlencoded"})
+        return k
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return None
+
+
 def subscribe(auth, api):
     dp = "/api/am/devportal/v3"
     retry("API visible in the Developer Portal", lambda: call("GET", f"{dp}/apis/{api}", headers=auth))
     apps = [a for a in call("GET", dp + "/applications?query=orbit-pay-app", headers=auth)["list"]
             if a["name"] == "orbit-pay-app"]
-    app = apps[0]["applicationId"] if apps else call(
-        "POST", dp + "/applications", {"name": "orbit-pay-app", "throttlingPolicy": "Unlimited",
-                                        "description": "The client app of the three-tier demo"}, auth)["applicationId"]
-    call("POST", dp + "/subscriptions", {"applicationId": app, "apiId": api, "throttlingPolicy": "Unlimited"}, auth,
-         ok=(200, 201, 409))                                                    # 409: already subscribed
-    keys = [k for k in call("GET", f"{dp}/applications/{app}/oauth-keys", headers=auth)["list"]
-            if k["keyType"] == "PRODUCTION"]
-    return keys[0] if keys else call(
-        "POST", f"{dp}/applications/{app}/generate-keys",
-        {"keyType": "PRODUCTION", "keyManager": "Resident Key Manager", "grantTypesToBeSupported": ["client_credentials"],
-         "callbackUrl": "", "validityTime": 3600}, auth)
+    for old in apps:
+        call("DELETE", f"{dp}/applications/{old['applicationId']}", headers=auth, ok=(200, 204))
+    app = call("POST", dp + "/applications", {"name": "orbit-pay-app", "throttlingPolicy": "Unlimited",
+                                               "description": "The client app of the three-tier demo"}, auth)["applicationId"]
+    call("POST", dp + "/subscriptions", {"applicationId": app, "apiId": api, "throttlingPolicy": "Unlimited"}, auth)
+    keys = call("POST", f"{dp}/applications/{app}/generate-keys",
+                {"keyType": "PRODUCTION", "keyManager": "Resident Key Manager",
+                 "grantTypesToBeSupported": ["client_credentials"], "callbackUrl": "", "validityTime": 3600}, auth)
+    return {"client_id": keys["consumerKey"], "client_secret": keys["consumerSecret"]}
 
 
 def main():
@@ -146,10 +157,10 @@ def main():
     print("3. deploy it on the gateway and publish it", flush=True)
     retry("deploy and publish", lambda: deploy_and_publish(auth, api), tries=8)
     print("4. register and subscribe the client app", flush=True)
-    keys = retry("subscribe the client app", lambda: subscribe(auth, api), tries=8)
+    keys = saved_keys() or retry("subscribe the client app", lambda: subscribe(auth, api), tries=8)
     tmp = OUT + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"client_id": keys["consumerKey"], "client_secret": keys["consumerSecret"]}, f)
+        json.dump(keys, f)
     os.chmod(tmp, 0o644)
     os.replace(tmp, OUT)
     print("5. the client app's id and secret are ready", flush=True)
