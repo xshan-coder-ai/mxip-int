@@ -66,6 +66,30 @@ h2 { font-size:34px; line-height:1.15; margin:0 0 10px; font-weight:750; letter-
 .checks li { padding:6px 0 6px 34px; position:relative; }
 .checks li::before { content:"✓"; position:absolute; left:4px; font-weight:800; color:var(--bank); }
 .checks li.no::before { content:"✗"; color:var(--bad); }
+/* two ways in */
+.views { display:flex; gap:26px; margin:0 0 18px; }
+.views button { padding:4px 0 6px; font-size:20px; font-weight:650; color:var(--soft); border-bottom:4px solid transparent; }
+.views button[aria-current=true] { color:var(--ink); border-color:var(--ink); }
+/* registering and using a client */
+.desk { display:grid; grid-template-columns:minmax(300px, 400px) minmax(0,1fr); gap:20px 56px; align-items:start; }
+.desk h3 { font-size:21px; margin:0 0 10px; font-weight:700; }
+.desk label, .desk fieldset { display:block; margin:0 0 13px; padding:0; border:0; font-weight:650; }
+.desk legend { padding:0; }
+.desk input:not([type=radio]), .desk select { display:block; width:100%; margin-top:4px; padding:9px 11px; font:inherit; font-weight:400; color:inherit; background:#fff; border:2px solid var(--rule); border-radius:6px; }
+.desk [aria-invalid=true] { border-color:var(--bad); }
+.desk label.pick { font-weight:400; margin:5px 0 0; } .desk .err { color:var(--bad); font-size:16px; font-weight:600; display:block; }
+.row2 { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:0 20px; }
+.known { border-top:2px solid var(--ink); margin-top:20px; padding-top:12px; }
+.known div { display:flex; flex-wrap:wrap; gap:2px 14px; align-items:baseline; padding:8px 0; border-bottom:1px solid var(--rule); }
+.known b { flex:1 1 150px; } .known small { flex:1 1 100%; color:var(--soft); font-size:15px; }
+.known button { text-decoration:underline; text-underline-offset:3px; padding:2px 0; font-size:16px; }
+.fresh { background:var(--middle-bg); padding:12px 16px; margin:0 0 16px; } .fresh code { font:16px ui-monospace, Menlo, Consolas, monospace; overflow-wrap:anywhere; }
+.kinds { columns:2; column-gap:36px; } .kinds section { break-inside:avoid; margin:0 0 16px; }
+.kinds h4 { font-size:17px; margin:0 0 2px; font-weight:700; } .kinds ul { list-style:none; margin:0; padding:0; }
+.kinds button { width:100%; text-align:left; padding:6px 0; border-top:1px solid var(--rule); line-height:1.3; }
+.kinds button strong { display:block; } .kinds button span { font-size:15px; color:var(--soft); } .kinds button:hover strong { text-decoration:underline; text-underline-offset:3px; }
+.kinds button:disabled { opacity:.45; }
+body.desk-open #route { display:none; }
 footer { display:flex; align-items:center; gap:14px; padding:12px 32px 20px; flex-wrap:wrap; }
 .btn { padding:11px 22px; border-radius:6px; border:2px solid var(--ink); font-weight:650; }
 .btn.main { background:var(--ink); color:#fff; min-width:170px; }
@@ -76,6 +100,7 @@ footer { display:flex; align-items:center; gap:14px; padding:12px 32px 20px; fle
 #controls { display:contents; }
 [hidden] { display:none !important; }
 @media (max-width:900px) {
+  .desk, .row2 { grid-template-columns:minmax(0,1fr); } .kinds { columns:1; }
   .choices, .tell { grid-template-columns:1fr; gap:0 24px; } .tell { gap:24px; }
   header, main, footer { padding-left:18px; padding-right:18px; } .floor { padding-left:18px; } .floor small { display:none; }
   .floor b { font-size:17px; width:90px; } .intro { left:130px; margin-top:-24px; font-size:16px; right:12px; } h2 { font-size:27px; } .plain { font-size:19px; }
@@ -98,7 +123,41 @@ footer { display:flex; align-items:center; gap:14px; padding:12px 32px 20px; fle
 </section>
 
 <main>
-  <section id="choose"><ul class="choices" id="choices"></ul><p class="problem" id="problem" role="alert"></p></section>
+  <section id="choose">
+    <nav class="views"><button id="v-six" aria-current="true">Six ready stories</button><button id="v-desk" aria-current="false">Register and use a client</button></nav>
+    <p class="problem" id="problem" role="alert"></p>
+    <ul class="choices" id="choices"></ul>
+    <div class="desk" id="desk" hidden>
+      <div>
+        <form id="reg" novalidate>
+          <h3>1. Register a client</h3>
+          <label>Client name<input name="name" autocomplete="off" placeholder="Blue Shop"><span class="err" data-for="name"></span></label>
+          <label>Contact person<input name="contact" autocomplete="off" placeholder="Sara Ali"><span class="err" data-for="contact"></span></label>
+          <label>Email<input name="email" type="email" autocomplete="off" placeholder="sara@blueshop.example"><span class="err" data-for="email"></span></label>
+          <fieldset><legend>What may it do?</legend>
+            <label class="pick"><input type="radio" name="may" value="pay" checked> Send payments and read them</label>
+            <label class="pick"><input type="radio" name="may" value="read"> Only read payments</label><span class="err" data-for="may"></span></fieldset>
+          <fieldset><legend>How many requests?</legend>
+            <label class="pick"><input type="radio" name="limit" value="none" checked> As many as it needs</label>
+            <label class="pick"><input type="radio" name="limit" value="trial"> 20 a minute</label><span class="err" data-for="limit"></span></fieldset>
+          <button class="btn main" id="reg-go">Register client</button>
+        </form>
+        <div class="known"><h3>Registered clients</h3><div id="clients" style="display:block;border:0;padding:0"></div></div>
+      </div>
+      <div>
+        <h3>2. Use its id and secret</h3>
+        <p class="fresh" id="fresh" hidden></p>
+        <div class="row2">
+          <label>Client id<input id="cid" autocomplete="off" spellcheck="false"></label>
+          <label>Secret<input id="csecret" type="password" autocomplete="off" spellcheck="false"></label>
+          <label>Pay to<select id="cacc"><option value="NGB0012345678">Karim Hassan</option><option value="NGB0023456789">Noor Traders</option></select></label>
+          <label>Amount in dinars<input id="camount" inputmode="numeric" value="250000" autocomplete="off"></label>
+        </div>
+        <h3>3. Choose what happens</h3>
+        <div class="kinds" id="kinds"></div>
+      </div>
+    </div>
+  </section>
   <section id="tell" class="tell" hidden aria-live="polite">
     <div><p class="who" id="who"></p><h2 id="what"></h2><p class="plain" id="plain"></p><p class="why" id="why"></p></div>
     <div class="proof" id="proof"></div>
@@ -125,11 +184,11 @@ const FLOOR = { client: 0, middle: 1, bank: 2 };
 const ACTOR_TIER = { client: 'Client app', middle: 'WSO2 and services', bank: 'Bank' };
 let titles = {}, run = null;            // run: { ref, title, steps, at, done, verdict, auto, timer, poll }
 
-async function api(method, url) {
+async function api(method, url, data) {
   try {
-    const r = await fetch(url, { method });
+    const r = await fetch(url, { method, body: data ? JSON.stringify(data) : undefined });
     const body = await r.json();
-    return r.ok ? { body } : { problem: body.error || 'That did not work.' };
+    return r.ok ? { body } : { problem: body.error || 'That did not work.', errors: body.errors };
   } catch { return { problem: 'This screen has lost its connection. Check that the demo is still running.' }; }
 }
 
@@ -200,7 +259,7 @@ function show() {
     $('why').hidden = false; $('why').replaceChildren(el('b', '', 'Why it matters. '), document.createTextNode(s.why));
     s.proof.forEach(p => $('proof').append(el('h3', '', p.label), el('pre', '', p.body)));
   } else {
-    $('who').className = 'who'; $('who').textContent = run.title; $('what').textContent = 'The payment is on its way';
+    $('who').className = 'who'; $('who').textContent = run.title; $('what').textContent = 'The request is on its way';
     $('plain').textContent = 'Its first steps appear in a moment.'; $('why').hidden = true;
   }
   controls();
@@ -249,8 +308,12 @@ async function start(id) {
   const { body, problem } = await api('POST', '/api/run/' + id);
   document.querySelectorAll('.choices button').forEach(b => b.disabled = false);
   if (problem) { $('problem').textContent = problem; return; }
-  run = { ref: body.ref, title: titles[id], steps: [], at: -1, done: false };
-  $('title').textContent = titles[id]; $('sub').textContent = 'Payment ' + body.ref;
+  follow(body.ref, titles[id]);
+}
+function follow(ref, title) {
+  run = { ref, title, steps: [], at: -1, done: false };
+  document.body.classList.remove('desk-open');
+  $('title').textContent = title; $('sub').textContent = (ref.startsWith('REG') ? 'Registration ' : 'Request ') + ref;
   $('choose').hidden = true; $('tell').hidden = false; $('controls').hidden = false; $('reset').hidden = true;
   $('route').classList.add('running'); draw(); show(); refresh(); $('next').focus({ preventScroll: true });
 }
@@ -258,8 +321,75 @@ function leave() {
   if (run) { clearInterval(run.timer); clearTimeout(run.poll); } run = null;
   $('title').textContent = 'Follow one payment'; $('sub').textContent = 'A demo with pretend money';
   $('choose').hidden = false; $('tell').hidden = true; $('controls').hidden = true; $('reset').hidden = false; $('hint').textContent = '';
-  $('route').classList.remove('running'); draw(); health();
+  $('route').classList.remove('running'); draw(); health(); view(deskOpen);
 }
+
+/* ---- registering and using a client */
+let deskOpen = false, clients = [], kinds = [];
+const secrets = {};                            // only in this page's memory: a reload forgets them, as the desk does
+function view(desk) {
+  deskOpen = desk; $('desk').hidden = !desk; $('choices').hidden = desk; $('problem').textContent = '';
+  document.body.classList.toggle('desk-open', desk && !run);
+  $('v-six').setAttribute('aria-current', !desk); $('v-desk').setAttribute('aria-current', desk); $('hint').textContent = '';
+  if (desk) loadClients();
+}
+async function loadKinds() {
+  const { body } = await api('GET', '/api/client-scenarios'); if (!body) return; kinds = body.scenarios;
+  $('kinds').replaceChildren(...Object.entries(body.groups).map(([g, name]) => {
+    const sec = el('section'), ul = el('ul');
+    kinds.filter(k => k.group === g).forEach(k => {
+      const li = el('li'), b = el('button'); b.dataset.kind = k.id;
+      b.append(el('strong', '', k.title), el('span', '', k.short + (k.seconds > 10 ? ` About ${k.seconds} seconds.` : '')));
+      b.onclick = () => use(k); li.append(b); ul.append(li);
+    });
+    sec.append(el('h4', '', name), ul); return sec;
+  }));
+}
+async function loadClients() {
+  const { body, problem } = await api('GET', '/api/clients');
+  if (problem) { $('problem').textContent = problem; return; }
+  clients = body;
+  $('clients').replaceChildren(...(clients.length ? clients.slice().reverse().map(c => {
+    const d = el('div'); d.dataset.client = c.name;
+    d.append(el('b', '', c.name));
+    const act = (text, fn) => { const b = el('button', '', text); b.onclick = async () => { b.disabled = true; await fn(); }; d.append(b); };
+    act('Use', () => { pick(c.client_id); loadClients(); });
+    act(c.state === 'on' ? 'Switch off' : 'Switch on', () => desk(c, c.state === 'on' ? 'off' : 'on'));
+    act('New secret', () => desk(c, 'new-secret')); act('Remove', () => desk(c, 'remove'));
+    d.append(el('small', '', (c.state === 'on' ? '' : 'Switched off. ') + (c.may === 'pay' ? 'May pay and read. ' : 'May only read. ') + (c.limit === 'trial' ? '20 requests a minute. ' : '') + c.contact + ', ' + c.email));
+    return d; }) : [el('p', 'sub', 'Nobody yet. Fill in the form above.')]));
+}
+function pick(id) {
+  $('cid').value = id; $('csecret').value = secrets[id] || ''; $('fresh').hidden = true;
+  if (!secrets[id]) { $('fresh').textContent = 'The secret was shown only once. Paste it below, or press “New secret”.'; $('fresh').hidden = false; }
+}
+function showSecret(name, id, secret) {
+  secrets[id] = secret; pick(id); const f = $('fresh'); f.replaceChildren(el('b', '', name + ', keep this secret. It is shown only once:'), el('br'), el('code', '', secret)); f.hidden = false;
+}
+async function desk(c, action) {
+  $('problem').textContent = '';
+  const { body, problem } = await api('POST', `/api/clients/${c.client_id}/${action}`);
+  if (problem) $('problem').textContent = problem;
+  else if (body.secret) showSecret(c.name, c.client_id, body.secret);
+  await loadClients();
+}
+$('reg').onsubmit = async e => {
+  e.preventDefault(); const form = e.target, data = Object.fromEntries(new FormData(form));
+  $('reg-go').disabled = true; $('reg-go').textContent = 'Registering…';
+  const { body, errors, problem } = await api('POST', '/api/clients', data);
+  $('reg-go').disabled = false; $('reg-go').textContent = 'Register client';
+  form.querySelectorAll('.err').forEach(x => { const m = (errors || {})[x.dataset.for] || ''; x.textContent = m; const i = form.elements[x.dataset.for]; if (i && i.setAttribute) i.setAttribute('aria-invalid', !!m); });
+  if (!body) { if (!errors) $('problem').textContent = problem; return; }
+  form.reset(); showSecret(body.client.name, body.client.client_id, body.secret); follow(body.ref, 'Register a client');
+};
+async function use(k) {
+  $('problem').textContent = ''; const all = document.querySelectorAll('#kinds button'); all.forEach(b => b.disabled = true);
+  const { body, problem } = await api('POST', '/api/client-run/' + k.id, { id: $('cid').value, secret: $('csecret').value, account: $('cacc').value, amount: $('camount').value });
+  all.forEach(b => b.disabled = false);
+  if (problem) { $('problem').textContent = problem; $('problem').scrollIntoView({ block: 'nearest' }); return; }
+  follow(body.ref, k.title);
+}
+$('v-six').onclick = () => view(false); $('v-desk').onclick = () => view(true);
 $('next').onclick = () => go(run.at + 1);
 $('back').onclick = () => go(run.at - 1);
 $('play').onclick = () => autoplay(!run.auto);
@@ -275,7 +405,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'Escape') leave();
 });
 addEventListener('resize', () => draw());
-loadChoices(); health(); setInterval(() => { if (!run) health(); }, 5000);
+loadChoices(); loadKinds(); if (location.hash === '#clients') view(true); health(); setInterval(() => { if (!run) health(); }, 5000);
 </script>
 </body>
 </html>

@@ -10,6 +10,7 @@ services:
       DEMO_WEBHOOK_KEY: "${DEMO_WEBHOOK_KEY:?run ../start.sh, it creates this key}"
     volumes:
       - ./app.py:/app/app.py:ro
+      - ./console.py:/app/console.py:ro
       - ./web:/app/web:ro
       - ../.run/partner:/partner:ro          # the id and secret the middle tier issued to this app
     networks: [front]

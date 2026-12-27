@@ -84,8 +84,9 @@ def find(ref):
 
 def journey(ref):
     p = find(ref)
-    if not p:
-        return {"found": False, "steps": []}
+    if not p:                              # no payment was recorded, but the request may have come through the gate
+        came = log_events(ref, None).get("payments-accept-received")
+        return {"found": False, "steps": [gate_step(came)] if came else []}
     txn = p["mx_txn_id"]
     journal = query("SELECT id, entry_type, from_state, to_state, evidence, correlation_id, recorded_at FROM mx_journal "
                     "WHERE mx_txn_id=%s ORDER BY id", (txn,))
@@ -111,6 +112,15 @@ def record(j):
          "at": j["recorded_at"]}])}
 
 
+def gate_step(came):
+    return {"id": "mid-gate", "tier": "middle", "at": came["at"], "order": 10, "actor": "WSO2 API Manager",
+            "title": "The front gate checks the app's pass", "tone": "ok",
+            "plain": "The pass (its token) is genuine, still valid and carries the needed permission, so the gate lets the request "
+                     "in. It attaches a signed note saying who is calling.",
+            "why": "Every app must come through this one door. Without a pass, nothing gets further.",
+            "proof": [{"label": "MI's log line. The client id in it was read from the gateway's signed note", "body": came["line"]}]}
+
+
 def build_steps(p, journal, outbox, hook, logs):
     """Pure function: records in, steps out."""
     out = []
@@ -123,10 +133,8 @@ def build_steps(p, journal, outbox, hook, logs):
     amount = f"{int(whole):,}{'.' + part if part else ''} {p['currency']}"
     came = logs.get("payments-accept-received")
     if came:
-        proof = {"label": "MI's log line. The client id in it was read from the gateway's signed note", "body": came["line"]}
-        add("gate", came["at"], 10, "WSO2 API Manager", "The front gate checks the app's pass",
-            "The pass is genuine and still valid, so the gate lets the request in. It attaches a signed note saying who "
-            "is calling.", "Every app must come through this one door. Without a pass, nothing gets further.", [proof])
+        out.append(gate_step(came))
+        proof = out[-1]["proof"][0]
         add("check", came["at"], 11, "WSO2 Integrator: MI", "The integrator checks the form",
             "Is the gate's note genuine? Is there a request key? Are the amount and account filled in properly? "
             "Then it hands the payment to the ledger.",
@@ -171,8 +179,12 @@ def build_steps(p, journal, outbox, hook, logs):
                                    f"few seconds. Failed tries so far: {tries}.")
         elif kind == "OUTCOME_COMPLETED":
             add("outcome", at, 40, "Ledger service", "The ledger records the bank's “yes”",
-                f"The payment is marked completed, together with the bank's receipt {p['ngb_ref'] or ''}.",
-                "“Completed” is only ever written with the bank's receipt as proof.", [record(j)])
+                f"The bank answered after {waited(journal[:i + 1])} seconds. The integrator reads its SOAP answer, and the payment is "
+                f"marked completed, together with the bank's receipt {p['ngb_ref'] or ''}.",
+                "“Completed” is only ever written with the bank's receipt as proof.",
+                [record(j), {"label": "The answer, translated back", "body":
+                             f"from the bank (SOAP):  <ngb:NgbRef>{p['ngb_ref']}</ngb:NgbRef>\nfor the client (JSON):  "
+                             + json.dumps({"status": "COMPLETED", "ngb_ref": p["ngb_ref"]})}])
         elif kind == "OUTCOME_REJECTED_BY_BANK":
             code = str((j["evidence"] or {}).get("fault_code", "")).split(":")[-1]
             add("outcome", at, 40, "Ledger service", "The ledger records the bank's “no”",
@@ -213,7 +225,8 @@ def build_steps(p, journal, outbox, hook, logs):
 def waited(journal):
     """Seconds from the last attempt to the last entry."""
     start = next((j for j in reversed(journal) if j["entry_type"] == "ATTEMPT_STARTED"), journal[0])
-    return round((journal[-1]["recorded_at"] - start["recorded_at"]).total_seconds())
+    seconds = (journal[-1]["recorded_at"] - start["recorded_at"]).total_seconds()
+    return round(seconds) if seconds >= 1 else round(seconds, 1)
 
 
 def split_words(code):

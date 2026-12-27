@@ -92,14 +92,14 @@ class Bank:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
-        self.slow_next = False
+        self.slow_next = 0                 # seconds the next answer is held back
         self.db.executescript(SCHEMA)
         if not self.db.execute("SELECT 1 FROM account").fetchone():
             self.reset()
 
     def reset(self):
         with self.lock:
-            self.slow_next = False
+            self.slow_next = 0
             self.db.execute("BEGIN")
             for t in ("account", "transfer", "entry", "message"):
                 self.db.execute(f"DELETE FROM {t}")
@@ -125,7 +125,7 @@ class Bank:
             self._log(at, kind, e2e, None, None, status, ref, 0, xml, reply)
             return 200, reply, 0
         with self.lock:
-            slow, self.slow_next = self.slow_next, False
+            slow, self.slow_next = self.slow_next, 0
             code, ref, result = self._book(e2e, creditor, amount, currency, at)
         if code is not None:
             status, reply = 500, fault(code)
@@ -134,8 +134,8 @@ class Bank:
             reply = ENV.format(f"<ngb:SubmitTransferResponse><ngb:EndToEndId>{escape(e2e)}</ngb:EndToEndId>"
                                f"<ngb:NgbRef>{ref}</ngb:NgbRef><ngb:Status>POSTED</ngb:Status>"
                                "</ngb:SubmitTransferResponse>")
-        self._log(at, kind, e2e, creditor, amount, result, ref, int(slow), xml, reply)
-        return status, reply, SLOW_SECONDS if slow else 0
+        self._log(at, kind, e2e, creditor, amount, result, ref, int(slow > 0), xml, reply)
+        return status, reply, slow
 
     def _book(self, e2e, creditor, amount, currency, at):
         """(fault code or None, receipt, result word). Call with the lock held."""
@@ -193,7 +193,7 @@ class Bank:
         messages = self._rows("SELECT * FROM message ORDER BY id DESC LIMIT 12")
         total = self._rows("SELECT coalesce(sum(CASE side WHEN 'DEBIT' THEN -fils ELSE fils END),0) n FROM entry")[0]["n"]
         return {"accounts": accounts, "entries": entries, "messages": messages, "balanced": total == 0,
-                "slow_next": self.slow_next, "slow_seconds": int(SLOW_SECONDS)}
+                "slow_next": self.slow_next > 0, "slow_seconds": self.slow_next}
 
     def message_count(self):
         return self._rows("SELECT count(*) n FROM message")[0]["n"]
@@ -363,19 +363,22 @@ class ConsoleHandler(Base):
         return self.send(200, self.bank.journey(m[1])) if m else self.send(404, {"error": "not found"})
 
     def do_POST(self):
-        self.body()
+        sent = self.body()
         if not same_origin(self):
             return self.send(403, {"error": "cross-site request refused"})
         if self.path in ("/api/open", "/api/close"):
             self.door.set(self.path == "/api/open")
         elif self.path == "/api/slow-next":
-            self.bank.slow_next = True
+            try:
+                self.bank.slow_next = min(120.0, max(0.0, float(json.loads(sent)["seconds"]))) if sent else SLOW_SECONDS
+            except (ValueError, KeyError, TypeError):
+                return self.send(422, {"error": "seconds must be a number"})
         elif self.path == "/api/reset":
             self.bank.reset()
             self.door.set(True)
         else:
             return self.send(404, {"error": "not found"})
-        return self.send(200, {"open": self.door.open, "slow_next": self.bank.slow_next})
+        return self.send(200, {"open": self.door.open, "slow_next": self.bank.slow_next > 0})
 
 
 def same_origin(h):

@@ -5,12 +5,15 @@ Publisher and Developer Portal (https://localhost:9443/publisher and /devportal)
     1. sign in to the admin APIs
     2. create the Payments API from the platform's own OpenAPI contract, pointing at MI
     3. deploy it on the gateway and publish it
-    4. register the client app and subscribe it to the API
-    5. issue the app's id and secret, and write them where the client tier reads them
+    4. create two groups of client owners, "may pay" and "may only read", and a limit of 20 requests a minute
+    5. register the Orbit Pay app, issue its id and secret, and write them where the client tier reads them
 
 Safe to run again: the API is reused, and so are the app's id and secret while they still work. If they do not (API Manager
 does not hand out an old secret again), the app is registered anew.
-Differences from production, as in scripts/e2e/run.sh: no client certificates and no per-operation scopes.
+Difference from production: no client certificates (mutual TLS).
+
+Permissions: the contract asks for payments:write to pay and payments:read to read. API Manager gives a permission to a
+client only if the client's owner has the matching role, so each client is owned by one of the two groups above.
 """
 import base64
 import json
@@ -29,7 +32,13 @@ APIM = os.environ.get("APIM", "https://apim:9443")
 OUT = os.environ.get("OUT", "/partner/client-credentials.json")
 CERT = os.environ.get("CERT", "/partner/gateway-cert.pem")
 ADMIN = "admin:admin"                      # the public image's default; this demo listens on your computer only
-SCOPES = "apim:api_view apim:api_create apim:api_publish apim:subscribe apim:app_manage apim:sub_manage"
+SCOPES = ("apim:api_view apim:api_create apim:api_publish apim:tier_view apim:tier_manage apim:admin "
+          "apim:subscription_view apim:subscription_block")
+OWNER_SCOPES = "apim:subscribe apim:app_manage apim:sub_manage apim:api_view"
+PERMISSIONS = {"payments:write": "mx-pay", "payments:read": "mx-read"}              # permission -> role
+OWNERS = {"pay": ("clients-may-pay", ["mx-pay", "mx-read"]), "read": ("clients-may-read", ["mx-read"])}
+LIMITS = {"trial": "Trial20PerMinute", "none": "Unlimited"}
+DP = "/api/am/devportal/v3"
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 ctx.check_hostname = False                 # the image's certificate says "localhost"; we trust exactly this certificate
 ctx.load_verify_locations(CERT)
@@ -68,18 +77,60 @@ def basic(pair):
     return {"Authorization": "Basic " + base64.b64encode(pair.encode()).decode()}
 
 
-def sign_in():
+def sign_in(user="admin", password="admin", scopes=SCOPES):
     app = call("POST", "/client-registration/v0.17/register",
                {"callbackUrl": "https://localhost", "clientName": "demo_setup", "owner": "admin",
                 "grantType": "client_credentials password refresh_token", "saasApp": True}, basic(ADMIN))
-    form = urllib.parse.urlencode({"grant_type": "password", "username": "admin", "password": "admin", "scope": SCOPES})
+    form = urllib.parse.urlencode({"grant_type": "password", "username": user, "password": password, "scope": scopes})
     token = call("POST", "/oauth2/token", form.encode(), {**basic(f"{app['clientId']}:{app['clientSecret']}"),
                  "Content-Type": "application/x-www-form-urlencoded"})
     return {"Authorization": "Bearer " + token["access_token"]}
 
 
+def owner(kind):
+    """Signed in as the owner of clients that may pay, or may only read."""
+    return sign_in(OWNERS[kind][0], os.environ["CLIENT_OWNER_PW"], OWNER_SCOPES)
+
+
+def users(action, body):
+    """API Manager's user store speaks SOAP only."""
+    ns = "http://service.ws.um.carbon.wso2.org"
+    xml = (f'<e:Envelope xmlns:e="http://schemas.xmlsoap.org/soap/envelope/" xmlns:s="{ns}"><e:Body><s:{action}>{body}</s:{action}>'
+           "</e:Body></e:Envelope>")
+    req = urllib.request.Request(APIM + "/services/RemoteUserStoreManagerService", data=xml.encode(), headers={
+        **basic(ADMIN), "Content-Type": "text/xml", "SOAPAction": "urn:" + action})
+    try:
+        with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+            return r.read().decode()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{action}: HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from e
+
+
+def create_owners():
+    for role in PERMISSIONS.values():
+        if ">true<" not in users("isExistingRole", f"<s:roleName>{role}</s:roleName>"):
+            users("addRole", f"<s:roleName>{role}</s:roleName>")
+    for name, roles in OWNERS.values():
+        if ">true<" not in users("isExistingUser", f"<s:userName>{name}</s:userName>"):
+            users("addUser", f"<s:userName>{name}</s:userName><s:credential>{os.environ['CLIENT_OWNER_PW']}</s:credential>"
+                  + "".join(f"<s:roleList>{x}</s:roleList>" for x in [*roles, "Internal/subscriber"])
+                  + "<s:requirePasswordChange>false</s:requirePasswordChange>")
+    return True
+
+
+def create_limit(auth):
+    base = "/api/am/admin/v4/throttling/policies/subscription"
+    if not any(p["policyName"] == LIMITS["trial"] for p in call("GET", base, headers=auth)["list"]):
+        call("POST", base, {"policyName": LIMITS["trial"], "displayName": "Trial, 20 requests a minute",
+                            "description": "20 requests a minute", "billingPlan": "FREE", "stopOnQuotaExceed": True,
+                            "subscriberCount": 0, "graphQLMaxComplexity": 0, "graphQLMaxDepth": 0,
+                            "defaultLimit": {"type": "REQUESTCOUNTLIMIT",
+                                             "requestCount": {"timeUnit": "min", "unitTime": 1, "requestCount": 20}}}, auth)
+    return True
+
+
 def contract():
-    """The platform's real contract, without the production-only per-operation permissions."""
+    """The platform's real contract. Its permissions are set on the API afterwards, tied to our two roles."""
     with open("/api/swagger.yaml", encoding="utf-8") as f:
         spec = yaml.safe_load(f)
     spec.pop("security", None)
@@ -98,7 +149,7 @@ def create_api(auth):
         return found[0]["id"]
     target = {"url": "http://mi:8290/payments/v1", "config": {"actionDuration": "5000", "actionSelect": "fault",
                                                                  "retryTimeOut": "0"}}
-    props = {"name": "PaymentsAPI", "version": "v1", "context": "/payments", "policies": ["Unlimited"],
+    props = {"name": "PaymentsAPI", "version": "v1", "context": "/payments", "policies": list(LIMITS.values()),
              "transport": ["https"], "enableSchemaValidation": True, "visibility": "PUBLIC",
              "endpointConfig": {"endpoint_type": "http", "production_endpoints": target, "sandbox_endpoints": target}}
     edge = "demo" + uuid.uuid4().hex
@@ -110,9 +161,25 @@ def create_api(auth):
                 {**auth, "Content-Type": f"multipart/form-data; boundary={edge}"})["id"]
 
 
+def set_permissions(auth, api):
+    """Pay needs payments:write, read needs payments:read. True if something had to change."""
+    path = f"/api/am/publisher/v4/apis/{api}"
+    a = call("GET", path, headers=auth)
+    if {s["scope"]["name"] for s in a.get("scopes", [])} == set(PERMISSIONS) and set(a["policies"]) == set(LIMITS.values()):
+        return False
+    a["policies"] = list(LIMITS.values())
+    a["scopes"] = [{"scope": {"name": n, "displayName": n, "description": n, "bindings": [role]}, "shared": False}
+                   for n, role in PERMISSIONS.items()]
+    for op in a["operations"]:
+        op["scopes"] = ["payments:write" if op["verb"].upper() == "POST" else "payments:read"]
+    call("PUT", path, a, auth)
+    return True
+
+
 def deploy_and_publish(auth, api):
     base = f"/api/am/publisher/v4/apis/{api}"
-    if not call("GET", base + "/revisions?query=deployed:true", headers=auth).get("list"):
+    changed = set_permissions(auth, api)
+    if changed or not call("GET", base + "/revisions?query=deployed:true", headers=auth).get("list"):
         rev = call("POST", base + "/revisions", {"description": "three-tier demo"}, auth)["id"]
         call("POST", f"{base}/deploy-revision?revisionId={rev}",
              [{"name": "Default", "vhost": "localhost", "displayOnDevportal": True}], auth)
@@ -126,38 +193,51 @@ def saved_keys():
     try:
         with open(OUT, encoding="utf-8") as f:
             k = json.load(f)
-        call("POST", "/oauth2/token", b"grant_type=client_credentials", {
-            **basic(f"{k['client_id']}:{k['client_secret']}"), "Content-Type": "application/x-www-form-urlencoded"})
-        return k
+        return k if "payments:write" in token(k["client_id"], k["client_secret"]).get("scope", "").split() else None
     except (OSError, ValueError, KeyError, RuntimeError):
         return None
 
 
-def subscribe(auth, api):
-    dp = "/api/am/devportal/v3"
-    retry("API visible in the Developer Portal", lambda: call("GET", f"{dp}/apis/{api}", headers=auth))
-    apps = [a for a in call("GET", dp + "/applications?query=orbit-pay-app", headers=auth)["list"]
-            if a["name"] == "orbit-pay-app"]
-    for old in apps:
-        call("DELETE", f"{dp}/applications/{old['applicationId']}", headers=auth, ok=(200, 204))
-    app = call("POST", dp + "/applications", {"name": "orbit-pay-app", "throttlingPolicy": "Unlimited",
-                                               "description": "The client app of the three-tier demo"}, auth)["applicationId"]
-    call("POST", dp + "/subscriptions", {"applicationId": app, "apiId": api, "throttlingPolicy": "Unlimited"}, auth)
-    keys = call("POST", f"{dp}/applications/{app}/generate-keys",
+def token(client_id, secret):
+    return call("POST", "/oauth2/token", b"grant_type=client_credentials&scope=payments:write+payments:read", {
+        **basic(f"{client_id}:{secret}"), "Content-Type": "application/x-www-form-urlencoded"})
+
+
+def api_id(auth):
+    return next(a["id"] for a in call("GET", DP + "/apis?query=name:PaymentsAPI", headers=auth)["list"] if a["name"] == "PaymentsAPI")
+
+
+def new_client(auth, name, description, limit):
+    """Application, subscription, id and secret: what registering a client means in API Manager."""
+    app = call("POST", DP + "/applications", {"name": name, "throttlingPolicy": "Unlimited", "description": description}, auth)["applicationId"]
+    sub = call("POST", DP + "/subscriptions", {"applicationId": app, "apiId": api_id(auth), "throttlingPolicy": LIMITS[limit]}, auth)
+    keys = call("POST", f"{DP}/applications/{app}/generate-keys",
                 {"keyType": "PRODUCTION", "keyManager": "Resident Key Manager",
                  "grantTypesToBeSupported": ["client_credentials"], "callbackUrl": "", "validityTime": 3600}, auth)
-    return {"client_id": keys["consumerKey"], "client_secret": keys["consumerSecret"]}
+    return {"app": app, "subscription": sub["subscriptionId"], "keys": keys["keyMappingId"],
+            "client_id": keys["consumerKey"], "client_secret": keys["consumerSecret"]}
+
+
+def register_orbit_pay():
+    auth = owner("pay")
+    for old in call("GET", DP + "/applications?query=orbit-pay-app", headers=auth)["list"]:
+        if old["name"] == "orbit-pay-app":
+            call("DELETE", f"{DP}/applications/{old['applicationId']}", headers=auth, ok=(200, 204))
+    made = new_client(auth, "orbit-pay-app", "The client app of the three-tier demo", "none")
+    return {k: made[k] for k in ("client_id", "client_secret")}
 
 
 def main():
     print("1. sign in to WSO2 API Manager", flush=True)
     auth = retry("sign in", sign_in)
+    retry("client owners", create_owners, tries=5)
+    retry("request limit", lambda: create_limit(auth), tries=5)
     print("2. create the Payments API from its contract", flush=True)
     api = retry("create the API", lambda: create_api(auth), tries=5)
     print("3. deploy it on the gateway and publish it", flush=True)
     retry("deploy and publish", lambda: deploy_and_publish(auth, api), tries=8)
-    print("4. register and subscribe the client app", flush=True)
-    keys = saved_keys() or retry("subscribe the client app", lambda: subscribe(auth, api), tries=8)
+    print("4. register the Orbit Pay app", flush=True)
+    keys = saved_keys() or retry("register the client app", register_orbit_pay, tries=10)
     tmp = OUT + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(keys, f)

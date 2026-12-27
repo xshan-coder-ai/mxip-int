@@ -6,6 +6,8 @@
 #   ledger          Java / Spring Boot    the memory: writes every payment down before anything else happens
 #   postgres        PostgreSQL            where the ledger keeps its records
 #   rabbitmq        RabbitMQ              the waiting line between "written down" and "sent to the bank"
+#   registration-desk  Python (demo only) registers new clients in the API Manager
+#   ledger-door     Toxiproxy (demo only) lets the demo take the ledger away for a moment
 #   webhook-signer  Java                  the seal: signs results so the app knows they are genuine
 #   step-viewer     Python (demo only)    a read-only window on all of the above
 name: mxdemo-middle
@@ -41,6 +43,15 @@ services:
       - ./gateway-setup:/setup:ro
       - ../../../apim/payments-api/Definitions/swagger.yaml:/api/swagger.yaml:ro      # the platform's real API contract
       - ../.run/partner:/partner
+    environment: { CLIENT_OWNER_PW: "${DEMO_CLIENT_OWNER_PW:?run ../start.sh, it creates this}" }
+    networks: [core]
+
+  registration-desk:   # registers new clients in the API Manager; used by the presenter's screen
+    image: mxdemo/tools:dev
+    command: ["python3", "/setup/registry.py"]
+    depends_on: { gateway-setup: { condition: service_completed_successfully } }
+    volumes: [ "./gateway-setup:/setup:ro", "../.run/partner:/partner:ro", "clients:/data" ]
+    environment: { CLIENT_OWNER_PW: "${DEMO_CLIENT_OWNER_PW:?run ../start.sh, it creates this}", PYTHONDONTWRITEBYTECODE: "1" }
     networks: [core]
 
   # ---------------------------------------------------------------- the translator
@@ -49,9 +60,10 @@ services:
     depends_on:
       gateway-cert: { condition: service_completed_successfully }
       ledger: { condition: service_healthy }
+      ledger-door: { condition: service_started }
     environment:
       JAVA_OPTS: >-
-        -Dmx.ledger.base.url=http://ledger:8080 -Dsun.net.inetaddr.ttl=5
+        -Dmx.ledger.base.url=http://ledger-door:8080 -Dsun.net.inetaddr.ttl=5
         -Dngb.sftp.host=localhost -Dngb.sftp.port=22 -Dngb.sftp.user=mx -Dngb.sftp.dir=/outbound/mx
         -Dngb.sftp.key=/none -Dngb.sftp.poll.seconds=86400
       NGB_COREBANK_URL: http://bank:8080/CoreBank/TransferService
@@ -78,6 +90,12 @@ services:
       - ../../../deploy/compose/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
       - ./step-viewer/viewer-role.sql:/docker-entrypoint-initdb.d/02-viewer.sql:ro
     healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U mxtl_owner -d mxtl"], interval: 3s, retries: 40 }
+    networks: [core]
+
+  ledger-door:         # MI reaches the ledger through this small relay, so the demo can show "the ledger is away"
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/config/ledger-door.json"]
+    volumes: [ "./ledger-door.json:/config/ledger-door.json:ro" ]
     networks: [core]
 
   ledger-tables:       # runs once: creates the ledger's tables
@@ -149,6 +167,7 @@ services:
 volumes:
   gateway-cert: {}
   mi-logs: {}
+  clients: {}
 networks:
   core: { name: mxdemo-core, external: true }             # inside the middle tier (plus the presenter's screen)
   front: { name: mxdemo-front, external: true }           # client app <-> middle tier

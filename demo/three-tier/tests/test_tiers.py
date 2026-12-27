@@ -82,7 +82,7 @@ class BankTest(unittest.TestCase):
         self.assertIn("POSTED", self.b.handle(soap("GetTransferStatus", "MXE7"))[1])
 
     def test_slow_applies_to_one_payment_and_the_money_moves_first(self):
-        self.b.slow_next = True
+        self.b.slow_next = 0.2
         self.assertGreater(self.b.handle(soap("SubmitTransfer", "MXE1"))[2], 0)
         self.assertEqual(self.b.journey("MXE1")["times_money_moved"], 1)
         self.assertEqual(self.b.handle(soap("SubmitTransfer", "MXE2"))[2], 0)

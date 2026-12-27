@@ -17,6 +17,7 @@ import json
 import os
 import re
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -37,7 +38,7 @@ CUSTOMER = "Layla"
 PEOPLE = {   # what the app shows the customer: name -> account
     "NGB0012345678": "Karim Hassan", "NGB0023456789": "Noor Traders", "NGB0034567890": "Old Bazaar Shop"}
 STATUS_WORDS = {"SENDING": "Sending", "PENDING": "On its way", "COMPLETED": "Paid", "FAILED": "Not paid, money returned",
-                "REFUSED": "Not accepted, money returned", "UNSURE": "Checking"}
+                "REFUSED": "Not accepted, money returned", "UNSURE": "Checking", "TOKEN": "Has a token"}
 
 
 class Unreachable(Exception):
@@ -70,7 +71,7 @@ class Gate:
         except (OSError, ValueError) as e:
             raise Unreachable("the middle tier has not issued this app's id and secret yet") from e
         pair = base64.b64encode(f"{c['client_id']}:{c['client_secret']}".encode()).decode()
-        status, _, text = self.http("POST", TOKEN_URL, b"grant_type=client_credentials",
+        status, _, text = self.http("POST", TOKEN_URL, b"grant_type=client_credentials&scope=payments:write+payments:read",
                                     {"Authorization": "Basic " + pair, "Content-Type": "application/x-www-form-urlencoded"})
         if status != 200:
             raise Unreachable(f"the gate did not issue a pass (HTTP {status})")
@@ -234,6 +235,8 @@ class App:
         return 200
 
     def _apply(self, p, msg, sig):
+        if p.get("console"):
+            return self.console.sealed(p, msg, sig)
         status = msg["status"]
         if status not in ("COMPLETED", "FAILED"):
             return
@@ -282,14 +285,14 @@ class App:
                         if p["held"] and p["status"] in ("SENDING", "PENDING", "UNSURE")), Decimal(0))
             rows = [{k: p[k] for k in ("ref", "to", "status", "txn", "receipt", "at", "note")}
                     | {"amount": f"{p['amount']:,}", "words": STATUS_WORDS[p["status"]]}
-                    for p in reversed(self.payments.values()) if not any(s["actor"] == "Unknown program" for s in p["steps"])]
+                    for p in reversed(self.payments.values()) if not p.get("console") and not any(s["actor"] == "Unknown program" for s in p["steps"])]
             return {"customer": CUSTOMER, "balance": f"{self.balance:,}", "on_hold": f"{hold:,}" if hold else None,
                     "people": [{"account": a, "name": n} for a, n in PEOPLE.items()], "payments": rows[:10]}
 
     def journey(self, ref):
         p = self.payments.get(ref)
         return {"ref": ref, "txn": p["txn"], "status": p["status"], "words": STATUS_WORDS[p["status"]],
-                "steps": list(p["steps"])} if p else None
+                "http": p.get("http"), "steps": list(p["steps"])} if p else None
 
 
 def replay(headers):
@@ -358,6 +361,14 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, AttributeError):
                 ref, problem = None, "The request could not be read."
             return self.send(202, {"ref": ref}) if ref else self.send(422, {"error": problem})
+        if self.path == "/api/console/run":                     # a newly registered client: see console.py
+            try:
+                b = json.loads(raw)
+                if not all(isinstance(b["client"][k], str) and b["client"][k] for k in ("name", "id", "secret")):
+                    raise ValueError
+                return self.send(202, {"ref": self.app.console.start(b)})
+            except (ValueError, KeyError, TypeError):
+                return self.send(422, {"error": "The client's id or secret is missing."})
         if self.path == "/api/reset":
             self.app.reset()
             return self.send(200, {"ok": True})
@@ -372,6 +383,10 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if len(WEBHOOK_KEY) < 32:
         raise SystemExit("DEMO_WEBHOOK_KEY is missing: start the demo with start.sh, it creates the key")
+    sys.path.insert(0, HERE)
+    sys.modules["app"] = sys.modules["__main__"]
+    from console import Console
     Handler.app = App()
+    Handler.app.console = Console(Handler.app)
     print(f"client app on :{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

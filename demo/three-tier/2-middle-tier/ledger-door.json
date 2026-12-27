@@ -1,0 +1,1 @@
+[{ "name": "ledger", "listen": "0.0.0.0:8080", "upstream": "ledger:8080", "enabled": true }]

@@ -16,6 +16,7 @@ prepare() {
   if [[ ! -s "$ENV_FILE" ]]; then     # the key that seals results; new for every installation, never committed
     (umask 077; echo "DEMO_WEBHOOK_KEY=$(openssl rand -hex 32)" > "$ENV_FILE")
   fi
+  grep -q '^DEMO_CLIENT_OWNER_PW=' "$ENV_FILE" || echo "DEMO_CLIENT_OWNER_PW=Own-$(openssl rand -hex 12)-1" >> "$ENV_FILE"
   for n in mxdemo-front mxdemo-core mxdemo-bank; do docker network inspect "$n" >/dev/null 2>&1 || docker network create "$n" >/dev/null; done
 }
 
