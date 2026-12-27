@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -284,8 +285,9 @@ class ConsoleTest(unittest.TestCase):
             return orig()
         self.con._stamp_last = None
         self.con._stamp = counting
-        for _ in range(3):
-            self.req("GET", "/api/lab")
+        with mock.patch.object(console, "STAMP_TTL_S", 3600):    # a slow runner must not end the window mid-test
+            for _ in range(3):
+                self.req("GET", "/api/lab")
         self.assertLessEqual(len(calls), 1)    # it was 100+ walks per request: tens of seconds on Windows
 
     def test_catalogue_is_cached_until_a_target_file_changes(self):
