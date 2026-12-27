@@ -35,4 +35,5 @@
 | New in the platform | P-020: MI signs in to each bank and routes by account number (off by default). V15: a payment of "0" is refused with 422, not 500 |
 | Handbook | `demo/three-apps/HANDBOOK.md` |
 | Checks | `tests/test_apps.py`, `run_cases.py` (all cases in a browser), `check_alone.py`, `measure_bank_wait.py`; CI `.github/workflows/demo-three-apps.yml` |
+| Verified | Commit `d3b9c1f`, 2026-12-28: all 53 cases, separate start and stop, and the bank wait on real WSO2 (run 52173608511); platform `ci`, compose and Kubernetes e2e included (run 52173607872) |
 | Work on the page | `python3 tests/local_demo.py`: the real apps with a stand-in for MXIP, no Docker |
