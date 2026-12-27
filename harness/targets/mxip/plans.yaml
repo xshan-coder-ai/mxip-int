@@ -1,10 +1,11 @@
 # Named test plans: a fixed, ordered list of scenarios run together (run.sh --plan <name>; the console lists each plan
 # as a test list). The order is the plan's ranking. Lint: every id exists and is implemented, no id twice.
+# `doc` is relative to the harness folder, so that a copy of the harness under another name still finds it.
 plans:
   release-gate:
     title: Release gate (top 10)
     text: "The 10 scenarios that decide whether MXIP can be trusted with real money. All must pass for a release."
-    doc: harness/docs/TEST_PLAN_RELEASE_GATE.md
+    doc: docs/TEST_PLAN_RELEASE_GATE.md
     scenarios:
       - SN-PAY-01            # 1 a normal payment goes through
       - SN-IDEM-01           # 2 the same request sent twice makes one payment

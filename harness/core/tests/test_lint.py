@@ -1,5 +1,6 @@
 """Self-test for harness/core/lint.py: every check fires on a bad catalogue; targets in this harness pass."""
 import pathlib
+import shutil
 import sys
 import tempfile
 import textwrap
@@ -74,6 +75,18 @@ class LintTest(unittest.TestCase):
         errs = self.errors([a, b])
         self.assertFires(errs, "duplicate id")
         self.assertFires(errs, "alias 'B'")
+
+    def test_plan_doc_is_found_in_a_renamed_copy_of_the_harness(self):
+        plan = {"title": "Gate", "text": "The ones that matter.", "doc": "docs/GATE.md", "scenarios": ["RN-BANK-B"]}
+        target = self.make([scenario()], extra_files={"plans.yaml": yaml.safe_dump({"plans": {"gate": plan}})})
+        self.assertFires(lint.lint(target)[0], "doc docs/GATE.md does not exist")
+        (target.harness / "docs").mkdir()
+        (target.harness / "docs/GATE.md").write_text("# Gate\n")
+        self.assertEqual(lint.lint(target)[0], [])
+        copy = target.harness.with_name("harness-standalone")
+        shutil.copytree(target.harness, copy)
+        shutil.rmtree(target.harness)                  # so that only the copy can satisfy the check
+        self.assertEqual(lint.lint(lint.Target(copy / "targets/demo"))[0], [])
 
     def test_planned_needs_gap_and_no_driver(self):
         self.assertFires(self.errors([scenario(implemented=False)]), "planned scenario has a driver")
