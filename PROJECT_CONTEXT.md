@@ -33,5 +33,5 @@
 | Separation | Networks `mxdemo-front` (app, gate, MI for webhooks), `mxdemo-core` (middle tier), `mxdemo-bank` (MI, bank); the presenter's screen joins all three |
 | Handbook | `demo/three-tier/HANDBOOK.md` |
 | Checks | `tests/test_tiers.py` (no Docker), `tests/check_demo.py` (running demo); CI `.github/workflows/demo-three-tier.yml` |
-| Verified | Real APIM 4.7.0 and MI 4.6.0 in CI, run 52128215205 (2026-12-27): six situations, tier separation |
+| Verified | Real APIM 4.7.0 and MI 4.6.0 in CI, run 52130681359 (2026-12-27): six situations, tier separation, restart of the middle tier |
 | Finding | `NgbCoreBankEP` has a 10 s timeout, but MI accepted a reply after 15 s (run 52127207359) and gave up on a slower one after 22 s (run 52128215205). Likely Synapse's timeout-check interval; not confirmed. In-flight window (30 s) still covers it |
