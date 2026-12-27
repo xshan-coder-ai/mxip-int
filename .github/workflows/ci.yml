@@ -42,6 +42,8 @@ jobs:
         with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
       - name: Architecture conformance (T30-01)
         run: python3 tests/arch/check_mi_boundaries.py integration/mi/src/main/wso2mi/artifacts
+      - name: MI timeout sweep set in every configuration (P-019)
+        run: python3 tests/arch/check_mi_timeout_sweep.py
       - name: Install MI 4.6.0 provided jars (from the runtime image)
         run: integration/mi-extensions/scripts/install-mi-provided-jars.sh wso2/wso2mi:4.6.0
       - name: Extensions (JWT handler) build + tests
@@ -177,7 +179,7 @@ jobs:
         run: python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token
       - name: Demo console reset with payments waiting for a bank file (M34; settles the k6 and demo payments at the next file sequence)
         run: python3 tools/demo-console/server.py --selftest reset_waiting
-      - name: Fault cases A-D (Toxiproxy + mock modes)
+      - name: Fault cases A-E (Toxiproxy + mock modes; E measures MI's real wait)
         run: scripts/e2e/fault-cases.sh
       - name: Webhook cases W1-W4 (signed delivery, 503 retry, receiver down)
         run: scripts/e2e/webhook-cases.sh

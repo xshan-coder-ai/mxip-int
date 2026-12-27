@@ -42,7 +42,7 @@ jobs:
         run: python3 demo/three-tier/tests/check_demo.py
       - name: MI waits for the bank as long as NgbCoreBankEP says
         run: |
-          docker exec mxdemo-middle-mi-1 grep -n timeout_handler_interval /home/wso2carbon/wso2mi-4.6.0/conf/synapse.properties || echo "sweep interval not set: MI's default"
+          docker exec mxdemo-middle-mi-1 grep -n timeout_handler_interval /home/wso2carbon/wso2mi-4.6.0/conf/synapse.properties
           python3 demo/three-tier/tests/measure_bank_wait.py
       - name: Stop the middle tier, start again, and pay
         run: |
