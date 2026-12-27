@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WSO2 and services</title>
+<style>
+:root { --ink:#1b1f3b; --soft:#555a76; --rule:#dfd0e4; --own:#7a2e8e; --own-bg:#f4e8f7; --bad:#bd2130; --wait:#a85f00; --ok:#0b7552; }
+@font-face { font-family:"Atkinson Hyperlegible Next"; src:url(/font.woff2) format("woff2"); font-weight:200 800; }
+* { box-sizing:border-box; }
+body { margin:0; font:18px/1.45 "Atkinson Hyperlegible Next", system-ui, sans-serif; color:var(--ink); background:#fff; }
+button, input, select { font:inherit; color:inherit; }
+button { cursor:pointer; }
+:focus-visible { outline:3px solid var(--own); outline-offset:3px; }
+h1 { font-size:27px; margin:0; font-weight:750; letter-spacing:-.01em; } h2 { font-size:20px; margin:0 0 8px; font-weight:700; }
+.soft { color:var(--soft); }
+[hidden] { display:none !important; }
+header { background:var(--own); color:#fff; padding:18px 32px; display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+.parts { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); background:var(--own-bg); margin:0; padding:18px 32px; list-style:none; gap:0 26px; }
+.parts li { border-top:4px solid var(--rule); padding-top:10px; } .parts li.lit { border-color:var(--own); }
+.parts b { display:block; } .parts span { font-size:16px; color:var(--soft); display:block; line-height:1.35; }
+main { padding:26px 32px 48px; display:grid; grid-template-columns:minmax(0,340px) minmax(0,1fr); gap:44px; max-width:1300px; }
+.pick { display:block; width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--rule); padding:11px 10px; }
+.pick[aria-current=true] { background:var(--own-bg); } .pick small { display:block; font-size:15px; color:var(--soft); }
+ol { list-style:none; margin:0; padding:0; } ol > li { padding:0 0 20px 26px; border-left:4px solid var(--own); position:relative; margin-left:8px; }
+ol > li:last-child { border-color:transparent; }
+ol > li::before { content:""; position:absolute; left:-11px; top:5px; width:18px; height:18px; border-radius:50%; background:#fff; border:4px solid var(--own); }
+ol > li.wait::before { border-color:var(--wait); } ol > li.bad::before { border-color:var(--bad); }
+ol h3 { font-size:20px; margin:0; } ol p { margin:3px 0 6px; max-width:44em; overflow-wrap:anywhere; } .by { font-size:16px; color:var(--own); font-weight:650; }
+summary { cursor:pointer; font-size:16px; } details p { font-size:15px; color:var(--soft); }
+pre { font:14px/1.5 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; background:#f8f3fa; padding:12px; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 10px; }
+@media (max-width:900px) { main { grid-template-columns:minmax(0,1fr); padding:20px 18px; gap:24px; } .parts { grid-template-columns:minmax(0,1fr); padding:16px 18px; gap:10px; } header { padding:16px 18px; } }
+</style>
+</head>
+<body>
+<header><h1>WSO2 and services</h1><span>What happens between the app and the bank</span></header>
+<ul class="parts" id="parts"></ul>
+<main>
+  <section><h2>Payments</h2><div id="list"></div></section>
+  <section><h2 id="head">Steps</h2><p class="soft" id="sub"></p><ol id="steps"></ol></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const PARTS = [['WSO2 API Manager', 'The front gate. Checks every app’s pass.'], ['WSO2 Integrator: MI', 'The translator. Checks the form and talks to the bank.'],
+  ['Ledger service', 'The memory. Writes down every payment and every change.'], ['RabbitMQ', 'The waiting line. Nothing is lost while the bank is busy.'], ['Signing service', 'The seal. Proves to the app that a result is genuine.']];
+let chosen = null, followNewest = true, lastList = '', lastSteps = '';
+async function get(u) { try { const r = await fetch(u); return r.ok ? await r.json() : null; } catch { return null; } }
+function parts(names) { $('parts').replaceChildren(...PARTS.map(([n, d]) => { const li = el('li', names.has(n) ? 'lit' : ''); li.append(el('b', '', n), el('span', '', d)); return li; })); }
+async function load() {
+  const rows = await get('/api/recent');
+  if (!rows) { $('sub').textContent = 'The ledger is not answering yet. This page keeps trying.'; lastSteps = ''; return; }
+  if (!rows.length) { $('list').replaceChildren(el('p', 'soft', 'No payments yet. Pay someone in the client app.')); return; }
+  if (followNewest) chosen = rows[0].mx_txn_id;
+  const sig = JSON.stringify(rows) + chosen;
+  if (sig !== lastList) { lastList = sig;
+    $('list').replaceChildren(...rows.map(p => { const b = el('button', 'pick', Number(p.amount).toLocaleString('en') + ' ' + p.currency); b.append(el('small', '', new Date(p.created_at).toLocaleTimeString() + ', ' + p.state_words));
+      b.setAttribute('aria-current', p.mx_txn_id === chosen); b.onclick = () => { chosen = p.mx_txn_id; followNewest = p === rows[0]; load(); }; return b; })); }
+  const j = await get('/api/journey/' + chosen); if (!j || !j.found) return;
+  const now = JSON.stringify(j); if (now === lastSteps) return; lastSteps = now;
+  $('head').textContent = 'Now: ' + j.state_words; $('sub').textContent = 'Tracking number ' + j.mx_txn_id;
+  const names = new Set(j.steps.map(s => s.actor)); if (j.steps.some(s => s.id === 'mid-notify')) names.add('Signing service'); parts(names);
+  const open = new Set([...document.querySelectorAll('details[open]')].map(d => d.dataset.id));
+  $('steps').replaceChildren(...j.steps.map(s => { const li = el('li', s.tone), d = el('details'); d.dataset.id = s.id; d.open = open.has(s.id);
+    d.append(el('summary', '', 'Show the proof')); s.proof.forEach(p => d.append(el('p', '', p.label), el('pre', '', p.body)));
+    li.append(el('span', 'by', s.actor), el('h3', '', s.title), el('p', '', s.plain), d); return li; }));
+}
+parts(new Set()); load(); setInterval(load, 1000);
+</script>
+</body>
+</html>

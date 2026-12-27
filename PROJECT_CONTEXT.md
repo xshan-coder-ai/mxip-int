@@ -23,3 +23,15 @@
 | Invitation | Final email and WhatsApp wording: `docs/demo/INVITATION.md` (2026-12-18; ngrok URL changes on restart) |
 | Screenshots | `docs/demo/invitation/`: Step 1 Visit Site (ngrok notice), Step 2 payment flow, Step 3 transaction status (late bank); Steps 2–3 captured through ngrok on the live lab |
 | Verified | Live through ngrok 2026-12-18: 7/7 scenarios "behaved exactly as designed", reset ready; CI 50286185086 on main |
+
+## Three-tier demo (branch `demo/three-tier`)
+
+| Item | Value |
+|---|---|
+| What | One payment through three separate tiers, step by step: client app, WSO2 and services, bank. `demo/three-tier`, `./start.sh`, http://localhost:8700 |
+| Middle tier | The platform's own MI artifacts, ledger, signer and API contract; only the compose wiring, the gateway setup (REST, no apictl) and a read-only step viewer are new |
+| Separation | Networks `mxdemo-front` (app, gate, MI for webhooks), `mxdemo-core` (middle tier), `mxdemo-bank` (MI, bank); the presenter's screen joins all three |
+| Handbook | `demo/three-tier/HANDBOOK.md` |
+| Checks | `tests/test_tiers.py` (no Docker), `tests/check_demo.py` (running demo); CI `.github/workflows/demo-three-tier.yml` |
+| Verified | Real APIM 4.7.0 and MI 4.6.0 in CI, run 52130681359 (2026-12-27): six situations, tier separation, restart of the middle tier |
+| Finding | MI waited 10 to 25 s for NGB instead of 10 s: Synapse checks timeouts only every 15 s by default. Fixed and measured at 10.1 to 10.9 s (P-019) |

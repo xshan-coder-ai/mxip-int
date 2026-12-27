@@ -1,0 +1,69 @@
+name: demo-three-tier
+
+# The three-tier demo (demo/three-tier): self-tests, then the whole demo on real WSO2 images: every situation of the
+# presenter's screen, the tier separation, and screenshots of the four screens.
+on:
+  push:
+    paths: ["demo/three-tier/**", ".github/workflows/demo-three-tier.yml"]
+  pull_request:
+    paths: ["demo/three-tier/**", ".github/workflows/demo-three-tier.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-three-tier-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    name: Self-tests (no Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install --quiet "psycopg[binary]==3.3.11" "PyYAML==6.0.3"
+      - run: python3 -m unittest discover -s demo/three-tier/tests -p 'test_*.py' -v
+
+  demo:
+    name: Whole demo on WSO2 APIM 4.7.0 and MI 4.6.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
+      - name: Start the demo (builds the platform's images first)
+        run: demo/three-tier/start.sh
+      - name: Every situation, and the tier separation
+        run: python3 demo/three-tier/tests/check_demo.py
+      - name: MI waits for the bank as long as NgbCoreBankEP says
+        run: |
+          docker exec mxdemo-middle-mi-1 grep -n timeout_handler_interval /home/wso2carbon/wso2mi-4.6.0/conf/synapse.properties
+          python3 demo/three-tier/tests/measure_bank_wait.py
+      - name: Stop the middle tier, start again, and pay
+        run: |
+          docker compose -p mxdemo-middle stop
+          demo/three-tier/start.sh
+          python3 demo/three-tier/tests/check_demo.py normal
+      - name: Screenshots
+        if: always()
+        run: |
+          pip install --quiet playwright && python3 -m playwright install --with-deps chromium >/dev/null
+          python3 demo/three-tier/tests/screenshots.py shots
+      - name: Logs
+        if: failure()
+        run: |
+          for p in middle client bank stage; do docker compose -p mxdemo-$p ps -a; done
+          for c in gateway-cert gateway-setup apim mi ledger ledger-tables step-viewer; do echo "===== $c"; docker logs --tail 90 mxdemo-middle-$c-1 2>&1 | cut -c1-400; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: demo-screenshots, path: shots/, retention-days: 30, if-no-files-found: ignore }
+      - name: Stop, and nothing is left behind
+        if: always()
+        run: |
+          demo/three-tier/stop.sh
+          test -z "$(docker ps -aq --filter name=mxdemo-)"

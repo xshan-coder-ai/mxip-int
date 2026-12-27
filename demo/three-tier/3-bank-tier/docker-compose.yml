@@ -1,0 +1,17 @@
+# Tier 3: the bank. It joins one network only, "mxdemo-bank", which it shares with the middle tier.
+name: mxdemo-bank
+services:
+  bank:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/app/bank.py"]
+    volumes: [ "./bank.py:/app/bank.py:ro", "./web:/app/web:ro", "bank-books:/data" ]
+    networks: [bank]
+    ports: ["127.0.0.1:8703:8081"]        # the bank's screen; the SOAP port is NOT published to your computer
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/api/health"]
+      interval: 3s
+      retries: 20
+volumes:
+  bank-books: {}
+networks:
+  bank: { name: mxdemo-bank, external: true }

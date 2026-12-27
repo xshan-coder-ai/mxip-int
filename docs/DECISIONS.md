@@ -277,3 +277,24 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Revisit trigger:** refused reversals on fee payments becoming frequent, or a need for a four-eyes "release
   review" operation that restores the saga's last state from its journal without CPR evidence.
 
+### P-019 MI looks for overdue calls every second — Proposed (2026-12-27; found by the three-tier demo)
+
+- **Problem:** `NgbCoreBankEP` has a 10 s timeout, but MI accepted a reply after 15 s and gave up on others after 14.7 to
+  23.9 s.
+- **Cause:** MI does not time each non-blocking call. Synapse's `TimeoutHandler` (4.1.0-wso2v48, in MI 4.6.0) wakes on a
+  fixed interval and expires calls already past their timeout. The interval is `synapse.timeout_handler_interval`, default
+  15 s, which MI 4.6.0 leaves unset. The real wait is the timeout plus 0 to 15 s. Every non-blocking endpoint is affected:
+  the ledger (3 s) and NGB inquiry (5 s) too. Blocking calls use the socket timeout instead and are not affected.
+- **Confirmed on the real stack** (demo run 52153281143): five payments sent 2.3 s apart were expired in one sweep, within
+  12 ms of each other and 89.999 s (6 x 15 s) after an earlier expiry.
+- **Choice:** `[synapse_properties] 'synapse.timeout_handler_interval' = "1000"` in all four MI configurations. It has to be
+  under `[synapse_properties]`: MI 4.6.0's key mappings have no `[mediation]` name for it. Measured after the change
+  (run 52154492733): 10.1 to 10.9 s.
+- **Why not a shorter endpoint timeout:** the spread would still be 15 s.
+- **Costs:** a sweep walks the calls in flight once a second instead of every 15 s; the dispatch gate keeps those few.
+  Accepts and status reads now also give up on a stuck ledger after 3 to 4 s, not 3 to 18 s, so a stall that used to
+  end in a slow 202 now ends in 503. That is safe: the partner retries with the same key.
+- **Also restores** the assumption behind `mxtl.dispatch.in-flight-window` (30 s, "above MI's 10 s timeout plus the outcome
+  call"): with a 25 s wait plus an outcome call of up to 18 s it did not always hold.
+- **Proof:** fault case E (platform e2e), `demo/three-tier/tests/measure_bank_wait.py` (demo), and
+  `tests/arch/check_mi_timeout_sweep.py`, which also covers the production file that no lab runs.
