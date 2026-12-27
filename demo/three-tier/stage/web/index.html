@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Follow one payment</title>
+<style>
+@font-face { font-family:"Atkinson Hyperlegible Next"; src:url(/font.woff2) format("woff2"); font-weight:200 800; }
+:root { --ink:#1b1f3b; --soft:#555a76; --rule:#d5d8e5;
+  --client:#1f5fd6; --client-bg:#e6edfb; --middle:#7a2e8e; --middle-bg:#f4e8f7; --bank:#0b7552; --bank-bg:#e0f3eb;
+  --wait:#a85f00; --bad:#bd2130; }
+* { box-sizing:border-box; }
+html, body { height:100%; }
+body { margin:0; font:18px/1.45 "Atkinson Hyperlegible Next", system-ui, sans-serif; color:var(--ink); background:#fff;
+  display:flex; flex-direction:column; min-height:100%; }
+button { font:inherit; color:inherit; cursor:pointer; background:none; border:0; }
+:focus-visible { outline:3px solid var(--client); outline-offset:3px; }
+header { display:flex; align-items:center; gap:28px; padding:14px 32px; flex-wrap:wrap; }
+h1 { font-size:26px; font-weight:750; margin:0; letter-spacing:-.01em; }
+.sub { color:var(--soft); }
+.grow { flex:1; }
+.health { display:flex; gap:18px; font-size:15px; }
+.health span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:7px; background:var(--bad); }
+.health .up::before { background:var(--bank); }
+
+/* the route: three floors, one line */
+#route { position:relative; border-block:1px solid var(--rule); }
+.floor { height:clamp(84px, 14.5vh, 132px); padding:12px 0 0 32px; }
+.floor b { display:block; font-size:21px; line-height:1.2; }
+.floor small { font-size:15px; color:var(--soft); display:block; width:210px; line-height:1.3; }
+.floor.client { background:var(--client-bg); } .floor.client b { color:var(--client); }
+.floor.middle { background:var(--middle-bg); } .floor.middle b { color:var(--middle); }
+.floor.bank { background:var(--bank-bg); } .floor.bank b { color:var(--bank); }
+#route svg { position:absolute; inset:0; width:100%; height:100%; }
+#line { fill:none; stroke:var(--ink); stroke-width:5; stroke-linejoin:round; stroke-linecap:round; }
+.stop { cursor:pointer; }
+.stop circle { fill:#fff; stroke:var(--ink); stroke-width:4; }
+.stop text { font-size:18px; font-weight:700; text-anchor:middle; dominant-baseline:central; fill:var(--ink); }
+.stop.wait circle { stroke:var(--wait); } .stop.bad circle { stroke:var(--bad); }
+.stop.now circle { fill:var(--ink); } .stop.now text { fill:#fff; }
+.stop.now.wait circle { fill:var(--wait); } .stop.now.bad circle { fill:var(--bad); }
+#coin { fill:var(--ink); }
+
+main { flex:1; padding:24px 32px 12px; }
+/* choosing */
+.choices { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0 36px; margin:0; padding:0; list-style:none; }
+.choices button { width:100%; text-align:left; padding:14px 0; border-top:2px solid var(--ink); display:block; }
+.choices button:hover strong { text-decoration:underline; text-underline-offset:4px; }
+.choices strong { font-size:23px; display:block; line-height:1.25; }
+.choices small { font-size:15px; color:var(--soft); }
+/* telling */
+.tell { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:44px; }
+.who { font-size:17px; font-weight:650; margin:0 0 2px; }
+.who.client { color:var(--client); } .who.middle { color:var(--middle); } .who.bank { color:var(--bank); }
+h2 { font-size:34px; line-height:1.15; margin:0 0 10px; font-weight:750; letter-spacing:-.015em; text-wrap:balance; }
+.plain { font-size:22px; margin:0 0 14px; max-width:34em; overflow-wrap:anywhere; }
+.why { margin:0; padding-left:16px; border-left:4px solid var(--rule); color:var(--soft); max-width:36em; }
+.why b { color:var(--ink); }
+.proof h3 { font-size:16px; margin:0 0 6px; font-weight:650; }
+.proof pre { margin:0 0 14px; padding:12px 14px; background:#f3f4f9; font:14px/1.5 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  white-space:pre-wrap; overflow-wrap:anywhere; max-height:27vh; overflow:auto; }
+.checks { list-style:none; padding:0; margin:0; font-size:20px; }
+.checks li { padding:6px 0 6px 34px; position:relative; }
+.checks li::before { content:"✓"; position:absolute; left:4px; font-weight:800; color:var(--bank); }
+.checks li.no::before { content:"✗"; color:var(--bad); }
+footer { display:flex; align-items:center; gap:14px; padding:12px 32px 20px; flex-wrap:wrap; }
+.btn { padding:11px 22px; border-radius:6px; border:2px solid var(--ink); font-weight:650; }
+.btn.main { background:var(--ink); color:#fff; min-width:170px; }
+.btn:disabled { opacity:.4; cursor:default; }
+.link { text-decoration:underline; text-underline-offset:4px; padding:11px 6px; }
+#hint { color:var(--soft); font-size:16px; }
+.problem { color:var(--bad); font-weight:650; }
+#controls { display:contents; }
+[hidden] { display:none !important; }
+@media (max-width:900px) {
+  .choices, .tell { grid-template-columns:1fr; gap:0 24px; } .tell { gap:24px; }
+  header, main, footer { padding-left:18px; padding-right:18px; } .floor { padding-left:18px; } .floor small { display:none; }
+  .floor b { font-size:17px; width:90px; } h2 { font-size:27px; } .plain { font-size:19px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Follow one payment</h1>
+  <span class="sub" id="sub">A demo with pretend money</span>
+  <span class="grow"></span>
+  <div class="health" id="health" aria-label="Which tiers are running"></div>
+</header>
+
+<section id="route" aria-label="Where the payment is">
+  <div class="floor client"><b>Client app</b><small>What the customer sees</small></div>
+  <div class="floor middle"><b>WSO2 and services</b><small>Checks, remembers and translates</small></div>
+  <div class="floor bank"><b>Bank</b><small>Where the money is</small></div>
+  <svg id="svg" aria-hidden="true"><path id="line"/><g id="stops"></g><circle id="coin" r="11" hidden/></svg>
+</section>
+
+<main>
+  <section id="choose"><ul class="choices" id="choices"></ul><p class="problem" id="problem" role="alert"></p></section>
+  <section id="tell" class="tell" hidden aria-live="polite">
+    <div><p class="who" id="who"></p><h2 id="what"></h2><p class="plain" id="plain"></p><p class="why" id="why"></p></div>
+    <div class="proof" id="proof"></div>
+  </section>
+</main>
+
+<footer>
+  <div id="controls" hidden>
+    <button class="btn" id="back">Back</button>
+    <button class="btn main" id="next">Next step</button>
+    <button class="btn" id="play">Play by itself</button>
+    <button class="link" id="other">Choose another</button>
+  </div>
+  <button class="btn" id="reset">Start fresh for a new audience</button>
+  <span id="hint"></span>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const NS = 'http://www.w3.org/2000/svg';
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FLOOR = { client: 0, middle: 1, bank: 2 };
+const ACTOR_TIER = { client: 'Client app', middle: 'WSO2 and services', bank: 'Bank' };
+let titles = {}, run = null;            // run: { ref, title, steps, at, done, verdict, auto, timer, poll }
+
+async function api(method, url) {
+  try {
+    const r = await fetch(url, { method });
+    const body = await r.json();
+    return r.ok ? { body } : { problem: body.error || 'That did not work.' };
+  } catch { return { problem: 'This screen has lost its connection. Check that the demo is still running.' }; }
+}
+
+async function health() {
+  const { body } = await api('GET', '/api/health');
+  $('health').replaceChildren(...(body || []).map(t => el('span', t.up ? 'up' : '', t.name + (t.up ? '' : ': ' + t.why))));
+}
+
+async function loadChoices() {
+  const { body, problem } = await api('GET', '/api/scenarios');
+  if (problem) { $('problem').textContent = problem; return; }
+  $('choices').replaceChildren(...body.map(s => {
+    titles[s.id] = s.title;
+    const li = el('li'), b = el('button');
+    b.append(el('strong', '', s.title), el('span', '', s.short + ' '), el('small', '', s.seconds > 20 ? `About ${s.seconds} seconds` : ''));
+    b.dataset.id = s.id; b.onclick = () => start(s.id); li.append(b); return li;
+  }));
+}
+
+/* ---- the route */
+function place(i, n) {
+  const box = $('route').getBoundingClientRect(), left = box.width < 900 ? 130 : 290, h = box.height / 3;
+  const gap = (box.width - left - 50) / Math.max(13, n - 1);
+  return { x: left + i * gap, y: h * FLOOR[run.steps[i].tier] + h / 2 };
+}
+function draw(moveFrom) {
+  const g = $('stops'); g.replaceChildren();
+  if (!run || run.at < 0) { $('line').setAttribute('d', ''); $('coin').setAttribute('hidden', ''); return; }
+  const last = Math.min(run.at, run.steps.length - 1), n = run.steps.length;
+  const pts = run.steps.slice(0, last + 1).map((_, i) => place(i, n));
+  $('line').setAttribute('d', pts.map((p, i) => (i ? 'L' : 'M') + p.x + ' ' + p.y).join(' '));
+  run.steps.slice(0, last + 1).forEach((s, i) => {
+    const e = document.createElementNS(NS, 'g');
+    e.setAttribute('class', `stop ${s.tone}${i === run.at ? ' now' : ''}`);
+    e.dataset.i = i; e.setAttribute('transform', `translate(${pts[i].x} ${pts[i].y})`);
+    const c = document.createElementNS(NS, 'circle'), t = document.createElementNS(NS, 'text'), tip = document.createElementNS(NS, 'title');
+    c.setAttribute('r', i === run.at ? 24 : 18); t.textContent = i + 1; tip.textContent = s.title;
+    e.append(c, t, tip); e.onclick = () => go(i); g.append(e);
+  });
+  if (moveFrom != null && !calm && moveFrom < last && document.visibilityState === 'visible') travel(pts[moveFrom], pts[last]);
+}
+function travel(a, b) {                       // the payment walks to its next stop
+  const coin = $('coin'), stop = $('stops').lastElementChild, t0 = performance.now(), line = $('line');
+  const full = line.getAttribute('d'), base = full.slice(0, full.lastIndexOf('L'));
+  stop.style.opacity = 0; coin.removeAttribute('hidden');
+  const tick = now => {
+    const k = Math.min(1, (now - t0) / 520), e = 1 - Math.pow(1 - k, 3), x = a.x + (b.x - a.x) * e, y = a.y + (b.y - a.y) * e;
+    if (!stop.isConnected) { coin.setAttribute('hidden', ''); return; }
+    coin.setAttribute('cx', x); coin.setAttribute('cy', y); line.setAttribute('d', `${base}L${x} ${y}`);
+    if (k < 1) requestAnimationFrame(tick); else { stop.style.opacity = 1; coin.setAttribute('hidden', ''); line.setAttribute('d', full); }
+  };
+  requestAnimationFrame(tick);
+}
+
+/* ---- the telling */
+const atEnd = () => run.done && run.at >= run.steps.length;
+function show() {
+  const s = run.steps[run.at];
+  $('proof').replaceChildren();
+  if (atEnd()) {
+    $('who').className = 'who'; $('who').textContent = run.title;
+    $('what').textContent = run.verdict.text; $('plain').textContent = ''; $('why').hidden = true;
+    const ul = el('ul', 'checks'); run.verdict.checks.forEach(c => ul.append(el('li', c.ok ? '' : 'no', c.text)));
+    $('proof').append(el('h3', '', 'Checked in each tier’s own records'), ul);
+  } else if (s) {
+    $('who').className = 'who ' + s.tier; $('who').textContent = `${ACTOR_TIER[s.tier]}: ${s.actor}`;
+    $('what').textContent = s.title; $('plain').textContent = s.plain;
+    $('why').hidden = false; $('why').replaceChildren(el('b', '', 'Why it matters. '), document.createTextNode(s.why));
+    s.proof.forEach(p => $('proof').append(el('h3', '', p.label), el('pre', '', p.body)));
+  } else {
+    $('who').className = 'who'; $('who').textContent = run.title; $('what').textContent = 'The payment is on its way';
+    $('plain').textContent = 'Its first steps appear in a moment.'; $('why').hidden = true;
+  }
+  controls();
+}
+function controls() {
+  const more = run.at < run.steps.length - 1 || (run.done && run.at < run.steps.length);
+  $('back').disabled = run.at <= 0; $('next').disabled = !more;
+  $('next').textContent = run.done && run.at === run.steps.length - 1 ? 'Show the result' : 'Next step';
+  $('play').textContent = run.auto ? 'Pause' : 'Play by itself'; $('play').hidden = atEnd();
+  const waiting = !more && !run.done;
+  $('hint').className = run.problem ? 'problem' : '';
+  $('hint').textContent = run.problem || (waiting ? 'Waiting for the next step to really happen…' : atEnd() ? '' : 'You can also use the arrow keys');
+}
+function go(i) {
+  const from = run.at, max = run.steps.length - (run.done ? 0 : 1);
+  run.at = Math.max(0, Math.min(i, max)); if (run.steps.length === 0) run.at = -1;
+  draw(run.at === from + 1 && from >= 0 && !atEnd() ? from : null); show();
+}
+async function refresh() {
+  const me = run; if (!me) return;
+  const { body, problem } = await api('GET', '/api/journey/' + me.ref);
+  if (run !== me) return;
+  me.problem = problem || '';
+  if (body) {
+    const first = me.steps.length === 0 && body.steps.length > 0;
+    const now = me.steps[me.at] && me.steps[me.at].id;
+    me.steps = body.steps; me.done = body.done; me.verdict = body.verdict;
+    if (first) return go(0), me.done || (me.poll = setTimeout(refresh, 900));
+    const again = now ? me.steps.findIndex(s => s.id === now) : -1;
+    if (again >= 0) me.at = again;
+    draw(); if (again >= 0) refreshCurrent(); controls();
+  }
+  if (!me.done) me.poll = setTimeout(refresh, 900);
+}
+function refreshCurrent() {                   // a waiting step's text can grow (tries so far) while it is on screen
+  const s = run.steps[run.at]; if (s && $('plain').textContent !== s.plain) $('plain').textContent = s.plain;
+}
+function autoplay(on) {
+  run.auto = on; clearInterval(run.timer);
+  if (on) run.timer = setInterval(() => { if (!$('next').disabled) go(run.at + 1); if (atEnd()) autoplay(false); }, 5000);
+  controls();
+}
+
+async function start(id) {
+  $('problem').textContent = ''; document.querySelectorAll('.choices button').forEach(b => b.disabled = true);
+  const { body, problem } = await api('POST', '/api/run/' + id);
+  document.querySelectorAll('.choices button').forEach(b => b.disabled = false);
+  if (problem) { $('problem').textContent = problem; return; }
+  run = { ref: body.ref, title: titles[id], steps: [], at: -1, done: false };
+  $('title').textContent = titles[id]; $('sub').textContent = 'Payment ' + body.ref;
+  $('choose').hidden = true; $('tell').hidden = false; $('controls').hidden = false; $('reset').hidden = true;
+  draw(); show(); refresh(); $('next').focus({ preventScroll: true });
+}
+function leave() {
+  if (run) { clearInterval(run.timer); clearTimeout(run.poll); } run = null;
+  $('title').textContent = 'Follow one payment'; $('sub').textContent = 'A demo with pretend money';
+  $('choose').hidden = false; $('tell').hidden = true; $('controls').hidden = true; $('reset').hidden = false; $('hint').textContent = '';
+  draw(); health();
+}
+$('next').onclick = () => go(run.at + 1);
+$('back').onclick = () => go(run.at - 1);
+$('play').onclick = () => autoplay(!run.auto);
+$('other').onclick = leave;
+$('reset').onclick = async () => {
+  const { problem } = await api('POST', '/api/reset');
+  $('hint').className = problem ? 'problem' : ''; $('hint').textContent = problem || 'Fresh wallet, fresh bank books. Ready.';
+};
+addEventListener('keydown', e => {
+  if (!run || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'ArrowRight' && !$('next').disabled) go(run.at + 1);
+  else if (e.key === 'ArrowLeft' && !$('back').disabled) go(run.at - 1);
+  else if (e.key === 'Escape') leave();
+});
+addEventListener('resize', () => draw());
+loadChoices(); health(); setInterval(() => { if (!run) health(); }, 5000);
+</script>
+</body>
+</html>

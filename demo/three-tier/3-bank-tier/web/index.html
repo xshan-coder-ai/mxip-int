@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northgate Bank</title>
+<style>
+:root { --ink:#1b1f3b; --soft:#555a76; --rule:#c9ddd4; --own:#0b7552; --own-bg:#e0f3eb; --bad:#bd2130; --wait:#a85f00; }
+@font-face { font-family:"Atkinson Hyperlegible Next"; src:url(/font.woff2) format("woff2"); font-weight:200 800; }
+* { box-sizing:border-box; }
+body { margin:0; font:18px/1.45 "Atkinson Hyperlegible Next", system-ui, sans-serif; color:var(--ink); background:#fff; }
+button, input, select { font:inherit; color:inherit; }
+button { cursor:pointer; }
+:focus-visible { outline:3px solid var(--own); outline-offset:3px; }
+h1 { font-size:27px; margin:0; font-weight:750; letter-spacing:-.01em; } h2 { font-size:20px; margin:0 0 8px; font-weight:700; }
+.soft { color:var(--soft); }
+[hidden] { display:none !important; }
+header { background:var(--own); color:#fff; padding:18px 32px; display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+header .grow { flex:1; } header b { font-size:19px; }
+main { padding:26px 32px 48px; max-width:1240px; margin:0 auto; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:34px 48px; }
+table { width:100%; border-collapse:collapse; } th { text-align:left; font-size:15px; font-weight:600; color:var(--soft); }
+th, td { padding:9px 8px 9px 0; border-bottom:1px solid var(--rule); vertical-align:top; } .n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; padding-right:0; }
+td small { display:block; color:var(--soft); font-size:14px; }
+.controls { grid-column:1/-1; background:var(--own-bg); padding:16px 20px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+.controls button { padding:10px 18px; border-radius:6px; border:2px solid var(--own); background:#fff; font-weight:650; }
+.controls p { margin:0; flex:1 1 320px; }
+.wide { grid-column:1/-1; } details { border-bottom:1px solid var(--rule); padding:10px 0; } summary { cursor:pointer; }
+summary .r { font-weight:700; } .POSTED, .ALREADY_DONE { color:var(--own); } .NOT_FOUND { color:var(--wait); } .bad { color:var(--bad); }
+pre { font:14px/1.5 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; background:#f2f7f5; padding:12px; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; }
+@media (max-width:900px) { main { grid-template-columns:minmax(0,1fr); padding:20px 18px; } header { padding:16px 18px; } }
+</style>
+</head>
+<body>
+<header><h1>Northgate Bank</h1><span>The bank’s own screen</span><span class="grow"></span><b id="open"></b></header>
+<main>
+  <div class="controls"><p id="mode"></p><button id="door"></button><button id="slow">Make the next answer slow</button></div>
+  <section><h2>Accounts</h2><table><thead><tr><th>Holder</th><th class="n">Balance in IQD</th></tr></thead><tbody id="accounts"></tbody></table></section>
+  <section><h2>The books</h2><p class="soft" id="balanced" style="margin:0 0 6px"></p>
+    <table><thead><tr><th>Entry</th><th class="n">Out</th><th class="n">In</th></tr></thead><tbody id="entries"></tbody></table></section>
+  <section class="wide"><h2>Messages from the middle tier</h2><div id="messages"></div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const SAY = { POSTED:'Done', ALREADY_DONE:'Already done, same receipt', NOT_FOUND:'Not found', AccountClosed:'Refused: account closed',
+  InvalidCreditorAccount:'Refused: no such account', AmountLimitExceeded:'Refused: above the limit', InsufficientFunds:'Refused: not enough money', UNREADABLE:'Not readable' };
+let last = '', open = true;
+function row(...cells) { const r = el('tr'); r.append(...cells); return r; }
+function two(a, b) { const d = el('td', '', a); d.append(el('small', '', b)); return d; }
+async function load() {
+  let s; try { s = await (await fetch('/api/state')).json(); } catch { return; }
+  const now = JSON.stringify(s); if (now === last) return; last = now; open = s.open;
+  $('open').textContent = s.open ? 'Open' : 'Closed'; $('door').textContent = s.open ? 'Close the bank' : 'Open the bank';
+  $('mode').textContent = !s.open ? 'The bank is closed. Nobody can connect to it.' : s.slow_next ? 'The bank is open. It will move the next payment at once but answer 15 seconds later.' : 'The bank is open and answers at once.';
+  $('slow').disabled = s.slow_next || !s.open;
+  $('accounts').replaceChildren(...s.accounts.map(a => row(two(a.holder, a.id + (a.status === 'OPEN' ? '' : ', closed')), el('td', 'n', a.balance))));
+  $('balanced').textContent = s.balanced ? 'What went out equals what came in.' : 'The books do not balance.';
+  $('entries').replaceChildren(...(s.entries.length ? s.entries.map(e => row(two(e.holder, 'Receipt ' + e.ngb_ref), el('td', 'n', e.side === 'DEBIT' ? e.amount : ''), el('td', 'n', e.side === 'CREDIT' ? e.amount : '')))
+    : [row(el('td', 'soft', 'No money has moved yet.'), el('td'), el('td'))]));
+  const wasOpen = new Set([...document.querySelectorAll('details[open]')].map(d => d.dataset.id));
+  $('messages').replaceChildren(...(s.messages.length ? s.messages.map(m => {
+    const d = el('details'), h = el('summary'); d.dataset.id = m.id; d.open = wasOpen.has(String(m.id));
+    h.append(el('span', '', (m.kind === 'GetTransferStatus' ? 'Asked: did you move this money? ' : 'Asked: move ' + (Number(m.amount) || 0).toLocaleString('en') + ' IQD to ' + m.creditor + '. ')),
+      el('span', 'r ' + (['POSTED','ALREADY_DONE','NOT_FOUND'].includes(m.result) ? m.result : 'bad'), m.kind === 'GetTransferStatus' && m.result === 'POSTED' ? 'Yes' : SAY[m.result] || m.result));
+    d.append(h, el('p', 'soft', 'Request'), el('pre', '', m.request), el('p', 'soft', 'Answer'), el('pre', '', m.reply)); return d; })
+    : [el('p', 'soft', 'Nothing yet. Messages appear here the moment they arrive.')]));
+}
+async function press(url) { await fetch(url, { method: 'POST' }); load(); }
+$('door').onclick = () => press(open ? '/api/close' : '/api/open'); $('slow').onclick = () => press('/api/slow-next');
+load(); setInterval(load, 1000);
+</script>
+</body>
+</html>

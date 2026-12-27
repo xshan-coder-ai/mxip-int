@@ -1,0 +1,18 @@
+
+# The gate signs a short note about who is calling and hands it to MI (header X-JWT-Assertion).
+# MI refuses every call without that signature, so nobody can walk around the gate.
+[apim.jwt]
+enable = true
+encoding = "base64url"
+claim_dialect = "http://wso2.org/claims"
+header = "X-JWT-Assertion"
+signing_algorithm = "SHA256withRSA"
+
+# Error answers (application/problem+json) are JSON.
+[[custom_message_formatters]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamFormatter"
+
+[[custom_message_builders]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamBuilder"

@@ -1,0 +1,23 @@
+# Runtime settings of WSO2 Integrator: MI for this demo: deploy/compose/mi/deployment.local.toml without tracing.
+# DEMO ONLY: the keystores are the ones the public image ships with.
+[server]
+hostname = "localhost"
+
+[keystore.primary]
+file_name = "repository/resources/security/wso2carbon.jks"
+password = "wso2carbon"
+alias = "wso2carbon"
+key_password = "wso2carbon"
+
+[truststore]
+file_name = "repository/resources/security/client-truststore.jks"
+password = "wso2carbon"
+
+# RFC 9457 problem bodies: format/build application/problem+json as JSON, not XML.
+[[custom_message_formatters]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamFormatter"
+
+[[custom_message_builders]]
+content_type = "application/problem+json"
+class = "org.apache.synapse.commons.json.JsonStreamBuilder"
