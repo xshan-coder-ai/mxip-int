@@ -332,7 +332,8 @@ public class LedgerRepository {
                 .update() == 1;
     }
 
-    public record InquiryItem(String mxTxnId, String e2eId, int claimVersion, int attempts, long unknownForSeconds) {}
+    public record InquiryItem(String mxTxnId, String e2eId, int claimVersion, int attempts, long unknownForSeconds,
+                              String creditorNgbAccount) {}
 
     /** Leases due UNKNOWN payments to one inquiry worker (D-017); SKIP LOCKED keeps workers apart. */
     public List<InquiryItem> leaseInquiries(int limit, Duration lease) {
@@ -344,22 +345,22 @@ public class LedgerRepository {
                          ORDER BY next_inquiry_at LIMIT :lim FOR UPDATE SKIP LOCKED) due
                  WHERE t.mx_txn_id = due.mx_txn_id
                 RETURNING t.mx_txn_id, t.e2e_id, t.claim_version, t.inquiry_attempts,
-                          CAST(EXTRACT(EPOCH FROM now() - t.unknown_since) AS bigint)""")
+                          CAST(EXTRACT(EPOCH FROM now() - t.unknown_since) AS bigint), t.creditor_ngb_account""")
                 .param("lease", lease.toMillis() + " milliseconds").param("lim", limit)
                 .query((rs, i) -> new InquiryItem(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getInt(4),
-                        rs.getLong(5)))
+                        rs.getLong(5), rs.getString(6)))
                 .list();
     }
 
     public Optional<InquiryItem> inquiryContext(String mxTxnId, int claimVersion) {
         return jdbc.sql("""
                 SELECT mx_txn_id, e2e_id, claim_version, inquiry_attempts,
-                       CAST(EXTRACT(EPOCH FROM now() - unknown_since) AS bigint)
+                       CAST(EXTRACT(EPOCH FROM now() - unknown_since) AS bigint), creditor_ngb_account
                   FROM mx_transaction
                  WHERE mx_txn_id = :id AND claim_version = :cv AND state = 'UNKNOWN' FOR UPDATE""")
                 .param("id", mxTxnId).param("cv", claimVersion)
                 .query((rs, i) -> new InquiryItem(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getInt(4),
-                        rs.getLong(5)))
+                        rs.getLong(5), rs.getString(6)))
                 .optional();
     }
 

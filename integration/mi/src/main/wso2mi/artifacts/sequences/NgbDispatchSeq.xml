@@ -46,34 +46,29 @@
     </default>
   </switch>
 
-  <!-- 2. SubmitTransfer. Amount string goes through unchanged (O7). -->
-  <payloadFactory media-type="xml">
-    <format>
-      <ngb:SubmitTransferRequest xmlns:ngb="urn:example:ngb:corebank:v1">
-        <ngb:EndToEndId>$1</ngb:EndToEndId>
-        <ngb:Amount currency="$2">$3</ngb:Amount>
-        <ngb:CreditorAccount>$4</ngb:CreditorAccount>
-      </ngb:SubmitTransferRequest>
-    </format>
-    <args>
-      <arg evaluator="xml" expression="$ctx:e2e_id"/>
-      <arg evaluator="xml" expression="$ctx:currency"/>
-      <arg evaluator="xml" expression="$ctx:amount"/>
-      <arg evaluator="xml" expression="$ctx:creditor"/>
-    </args>
-  </payloadFactory>
-  <header name="Action" scope="default" value="urn:example:ngb:corebank:v1:SubmitTransfer"/>
-  <property name="messageType" value="application/soap+xml" scope="axis2"/>
-  <property name="dispatch_stage" value="ngb"/>
-  <call>
-    <endpoint key="NgbCoreBankEP"/>
-  </call>
+  <!-- 2. SubmitTransfer. A 401 means the bank did not look at the transfer: ask for a new token and send once more
+       with the same e2e_id. Refused again: NOT_SENT, MXTL retries later (P-020). -->
+  <sequence key="NgbSubmitSeq"/>
+  <filter source="$axis2:HTTP_SC" regex="^401$">
+    <then>
+      <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class>
+      <sequence key="NgbSubmitSeq"/>
+    </then>
+  </filter>
+  <filter source="$axis2:HTTP_SC" regex="^401$">
+    <then>
+      <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class>
+      <property name="outcome" value="NOT_SENT"/>
+      <property name="fault_code" value="bank-auth-REFUSED"/>
+      <sequence key="ReportOutcomeSeq"/>
+    </then>
+  </filter>
 
   <!-- 3. Classify. Only documented business faults are definitive rejections (I1). -->
   <filter xpath="boolean(//*[local-name()='Fault'])">
     <then>
       <property name="fault_code" expression="//*[local-name()='Fault']//*[local-name()='Subcode']/*[local-name()='Value']/text()"/>
-      <filter source="$ctx:fault_code" regex="^(ngb:)?(InsufficientFunds|AccountClosed|InvalidCreditorAccount|AmountLimitExceeded)$">
+      <filter source="$ctx:fault_code" regex="^(ngb:)?(InsufficientFunds|AccountClosed|InvalidCreditorAccount|AmountLimitExceeded|TransferNotPermitted)$">
         <then><property name="outcome" value="REJECTED_BY_BANK"/></then>
         <else><property name="outcome" value="AMBIGUOUS"/></else>
       </filter>

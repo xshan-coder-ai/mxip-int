@@ -17,7 +17,8 @@ import xml.etree.ElementTree as ET
 NS = "{http://ws.apache.org/ns/synapse}"
 FORBIDDEN_ELEMENTS = {"dblookup", "dbreport", "script", "class"}
 # Class mediators allowed only from integration/mi-extensions, each with its own unit tests (M16: WS-Security signing).
-ALLOWED_CLASS_MEDIATORS = {"io.meridian.mi.wssec.WsSecuritySignMediator"}
+ALLOWED_CLASS_MEDIATORS = {"io.meridian.mi.wssec.WsSecuritySignMediator",
+                           "io.meridian.mi.bank.BankTokenMediator"}           # P-020: the platform's token at the bank
 FORBIDDEN_TEXT = [
     (re.compile(r"jdbc:", re.I), "JDBC URL in an MI artifact"),
     (re.compile(r'level="full"'), "full-message log"),

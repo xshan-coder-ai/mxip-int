@@ -1,0 +1,69 @@
+name: demo-three-apps
+
+# The one-screen demo (demo/three-apps): self-tests and all cases against a stand-in, then all cases on real WSO2 images, played
+# on the page in a browser, and the check that every app stops and starts alone.
+on:
+  push:
+    paths: ["demo/three-apps/**", "integration/**", ".github/workflows/demo-three-apps.yml"]
+  pull_request:
+    paths: ["demo/three-apps/**", "integration/**", ".github/workflows/demo-three-apps.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-three-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-test:
+    name: Self-tests, and all cases without Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install --quiet "psycopg[binary]==3.3.11" "PyYAML==6.0.3" playwright && python3 -m playwright install --with-deps chromium >/dev/null
+      - run: python3 -m unittest discover -s demo/three-apps/tests -p 'test_*.py' -v
+      - run: |
+          python3 demo/three-apps/tests/local_demo.py &
+          sleep 15
+          python3 demo/three-apps/tests/run_cases.py
+
+  demo:
+    name: All cases on WSO2 APIM 4.7.0 and MI 4.6.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
+      - run: pip install --quiet playwright && python3 -m playwright install --with-deps chromium >/dev/null
+      - name: Start everything (builds the platform's images first)
+        run: demo/three-apps/start.sh
+      - name: Every case, played on the page
+        env: { TELL: "1" }
+        run: python3 demo/three-apps/tests/run_cases.py --shots shots
+      - name: Every app stops and starts alone
+        if: ${{ !cancelled() }}
+        run: python3 demo/three-apps/tests/check_alone.py
+      - name: MI waits for the bank as long as NgbCoreBankEP says
+        if: ${{ !cancelled() }}
+        run: python3 demo/three-apps/tests/measure_bank_wait.py
+      - name: Logs
+        if: failure()
+        run: |
+          docker ps -a
+          for c in demo-screen-screen-1 orbit-pay-app-1 mxip-console-1 mxip-gateway-setup-1; do echo "===== $c"; docker logs --tail 60 $c 2>&1 | cut -c1-400; done
+          echo "===== MI"; docker logs mxip-mi-1 2>&1 | grep -v "DEBUG" | grep -E "ERROR|WARN|bank-|Exception|Caused|dispatch" | tail -120 | cut -c1-500
+          for c in mxip-apim-1 mxip-ledger-1; do echo "===== $c"; docker logs --tail 40 $c 2>&1 | cut -c1-300; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: demo-screens, path: shots/, retention-days: 30, if-no-files-found: ignore }
+      - name: Stop, and nothing is left behind
+        if: always()
+        run: |
+          demo/three-apps/stop.sh --clean
+          test -z "$(docker ps -aq --filter name=mxip- --filter name=bank- --filter name=orbit-pay --filter name=demo-screen)"

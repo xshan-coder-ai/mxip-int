@@ -19,6 +19,7 @@
         <property name="mx_txn_id" expression="//items/mx_txn_id/text()"/>
         <property name="e2e_id" expression="//items/e2e_id/text()"/>
         <property name="claim_version" expression="//items/claim_version/text()"/>
+        <property name="creditor" expression="//items/creditor_ngb_account/text()"/>
         <payloadFactory media-type="xml">
           <format>
             <ngb:GetTransferStatusRequest xmlns:ngb="urn:example:ngb:corebank:v1">
@@ -30,7 +31,20 @@
         <header name="Action" scope="default" value="urn:example:ngb:corebank:v1:GetTransferStatus"/>
         <property name="messageType" value="application/soap+xml" scope="axis2"/>
         <property name="answer" value="ERROR"/>
-        <call><endpoint key="NgbCoreBankInquiryEP"/></call>
+        <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="attach"/></class>
+        <filter xpath="string-length($ctx:bank_url) &gt; 0">
+          <then>
+            <header name="To" expression="$ctx:bank_url"/>
+            <call><endpoint key="BankRouteEP"/></call>
+          </then>
+          <else>
+            <call><endpoint key="NgbCoreBankInquiryEP"/></call>
+          </else>
+        </filter>
+        <!-- An ended token: the answer stays ERROR, and the next run asks with a new one (P-020). -->
+        <filter source="$axis2:HTTP_SC" regex="^401$">
+          <then><class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="forget"/></class></then>
+        </filter>
         <switch source="//*[local-name()='GetTransferStatusResponse']/*[local-name()='Status']/text()">
           <case regex="POSTED">
             <property name="answer" value="POSTED"/>
@@ -50,6 +64,7 @@
           </args>
         </payloadFactory>
         <property name="messageType" value="application/json" scope="axis2"/>
+        <header name="Authorization" scope="transport" action="remove"/>
         <call><endpoint key="MxtlLedgerCommandEP"/></call>
         <log category="INFO">
           <property name="event" value="inquiry-result"/>
