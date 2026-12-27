@@ -24,15 +24,15 @@
 | Screenshots | `docs/demo/invitation/`: Step 1 Visit Site (ngrok notice), Step 2 payment flow, Step 3 transaction status (late bank); Steps 2–3 captured through ngrok on the live lab |
 | Verified | Live through ngrok 2026-12-18: 7/7 scenarios "behaved exactly as designed", reset ready; CI 50286185086 on main |
 
-## Three-tier demo (branch `demo/three-tier`)
+## One-screen demo (branch `demo/three-apps`)
 
 | Item | Value |
 |---|---|
-| What | One payment through three separate tiers, step by step: client app, WSO2 and services, bank. `demo/three-tier`, `./start.sh`, http://localhost:8700 |
-| Middle tier | The platform's own MI artifacts, ledger, signer and API contract; only the compose wiring, the gateway setup (REST, no apictl) and a read-only step viewer are new |
-| Separation | Networks `mxdemo-front` (app, gate, MI for webhooks), `mxdemo-core` (middle tier), `mxdemo-bank` (MI, bank); the presenter's screen joins all three |
-| Client registration | Branch `demo/client-registration`: registration desk (`gateway-setup/registry.py`, APIM DevPortal/Publisher APIs), per-client permissions through two owner roles, `console.py` as the client, 30 situations in `CLIENT_SCENARIOS` |
-| Handbook | `demo/three-tier/HANDBOOK.md` |
-| Checks | `tests/test_tiers.py` (no Docker), `tests/check_demo.py` (running demo); CI `.github/workflows/demo-three-tier.yml` |
-| Verified | Real APIM 4.7.0 and MI 4.6.0 in CI, run 52130681359 (2026-12-27): six situations, tier separation, restart of the middle tier |
-| Finding | MI waited 10 to 25 s for NGB instead of 10 s: Synapse checks timeouts only every 15 s by default. Fixed and measured at 10.1 to 10.9 s (P-019) |
+| What | One screen, http://localhost:8700, over separately running apps: Orbit Pay (client), MXIP on WSO2, and three banks (Northgate `NGB`, Eastbridge `EBB`, Cedar Valley `CVB`). Any token, any payload, 53 prepared cases. `demo/three-apps`, `./start.sh` |
+| Replaces | The earlier `demo/three-tier` (PR #4) and `demo/client-registration`; both stay on their own branches |
+| Alone | Every app has its own `start.sh` and `stop.sh`, project, data and address. Networks: `psp-to-mxip`, `mxip-core`, `mxip-to-bank` |
+| Evidence | The path is built from the apps' own records (`screen/story.py`): Orbit Pay's calls, MI's log, the ledger's journal, the bank's messages |
+| New in the platform | P-020: MI signs in to each bank and routes by account number (off by default). V15: a payment of "0" is refused with 422, not 500 |
+| Handbook | `demo/three-apps/HANDBOOK.md` |
+| Checks | `tests/test_apps.py`, `run_cases.py` (all cases in a browser), `check_alone.py`, `measure_bank_wait.py`; CI `.github/workflows/demo-three-apps.yml` |
+| Work on the page | `python3 tests/local_demo.py`: the real apps with a stand-in for MXIP, no Docker |

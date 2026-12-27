@@ -129,6 +129,9 @@ class Director:
                 self.token(c, keep_as="Old token")
             finally:
                 self.ask("MXIP", f"/api/clients/{c['id']}/token-life", {"seconds": 3600}, 60)
+        if not any(p["client"] == "Tigris Wallet" for p in orbit["payments"]):
+            self.say("Making one payment as another client…")
+            self.txn("other", c)
         self.token(c, write=False)
         self.token(c)
         self.setup = {"ready": True, "text": ""}
@@ -270,8 +273,16 @@ class Director:
         for p in orbit["payments"]:
             if p["client"] == client and (whose == "other" or p["status"] == "COMPLETED"):
                 return p["txn"]
+        for _ in range(7):                                         # the other client may have used up its limit for this minute
+            try:
+                return self.one_for(client, orbit, whose == "own")
+            except Stuck:
+                self.wait(10)
+        raise Stuck("A payment that this case needs did not go through. Try again in a minute.")
+
+    def one_for(self, client, orbit, final):
         n = self.ask("Orbit Pay", "/api/next", {})
-        return self.helper_payment(self.fresh_token(by(orbit["clients"], client)), n["ref"], n["key"], final=whose == "own")
+        return self.helper_payment(self.fresh_token(by(orbit["clients"], client)), n["ref"], n["key"], final=final)
 
     def world(self, what, code, extra):
         bank = lambda path, body: self.ask(code, path, body)

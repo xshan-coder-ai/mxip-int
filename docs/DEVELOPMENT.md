@@ -272,7 +272,7 @@ Work through it for every release to an environment beyond the lab; record the a
       operator identity and lost windows, V9 DR lost-window register, V10 DR site and runbook, V11 partner decimal
       profiles and outbox order, V12 CPR windows and webhook ops, V13 CPR window changes and probe, V14 dispatch
       trigger index and gate waiting line.
-- [ ] `flyway info` shows V1–V14 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
+- [ ] `flyway info` shows V1–V15 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
 - [ ] V11 seeds partner decimal profiles from current behaviour: review them for every onboarded partner.
 
 **3. Secrets (Vault, synced by ESO into each namespace; never in images, Git or values)**

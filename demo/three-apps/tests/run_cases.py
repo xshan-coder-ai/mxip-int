@@ -13,7 +13,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "screen"))
-from cases import CASES                                                          # noqa: E402
+from cases import BY_ID, CASES                                                          # noqa: E402
 
 OVERFLOW = """(tag) => { const o = [], d = document.documentElement;
   if (d.scrollHeight > innerHeight || d.scrollWidth > innerWidth || document.body.scrollHeight > innerHeight) o.push('the page scrolls');
@@ -55,10 +55,10 @@ def problems(page, case, story):
         out.append("the bank's records are missing")
     for tabs in TABS:
         for name in tabs:
-            page.get_by_role("button", name=name, exact=True).click()
+            page.get_by_role("button", name=name, exact=True).first.click()
         out += [f"{'/'.join(tabs)}: {x}" for x in page.evaluate(OVERFLOW, case["id"])]
     for name in TABS[0]:
-        page.get_by_role("button", name=name, exact=True).click()
+        page.get_by_role("button", name=name, exact=True).first.click()
     return out
 
 

@@ -75,6 +75,15 @@ class DecimalProfileIT {
         AcceptOutcome eur = pay("partner-b", "5", "EUR");
         assertEquals(422, eur.status());
         assertTrue(type(eur).contains("/unsupported-currency"));
+        for (String zero : new String[] {"0", "0.000"}) {
+            AcceptOutcome none = pay("partner-b", zero, "IQD");                    // V15: refused and stored, not a 500
+            assertEquals(422, none.status());
+            assertTrue(type(none).contains("/invalid-amount"), type(none));
+        }
+        assertEquals(2, jdbc.sql("SELECT count(*) FROM mx_transaction WHERE amount = 0 AND state = 'REJECTED'")
+                .query(Integer.class).single());
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.sql(
+                "UPDATE mx_transaction SET state = 'RECEIVED' WHERE amount = 0").update());
         assertEquals("partner-b:IQD=3/config partner-b:USD=2/config partner-c:USD=0/config", jdbc.sql("""
                 SELECT string_agg(client_id || ':' || currency || '=' || max_accept_decimals || '/' || source, ' '
                                   ORDER BY client_id, currency)

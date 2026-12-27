@@ -91,6 +91,8 @@ def gate_reason(a):
         return "This token may not send payments.", 4
     if code.startswith("9008"):
         return f"{t['client'] or 'The client'} passed its limit for this minute.", 5
+    if a["status"] >= 500:
+        return "Something went wrong inside MXIP.", None
     if a["status"] == 404:
         return "The gateway has nothing at this address.", None
     if a["status"] == 405:
@@ -136,7 +138,7 @@ class Story:
         self.answer(GOOD, "200 OK, token received", why + " It is attached to the next request.", e["text"])
 
     def on_no_token(self, e):
-        why = ASK_WHY.get(e["error"], "The token service does not accept this.")
+        e, why = {**e, "text": pretty(e["text"])}, ASK_WHY.get(e["error"], "The token service does not accept this.")
         self.add("tok", "psp", BAD, "The token service refuses", why, f"{phrase(e['status'])}\n{e['text']}")
         self.answer(BAD, f"{phrase(e['status'])}, {e['error']}", why, e["text"])
 
@@ -148,6 +150,7 @@ class Story:
         self.add("psp", "gw", "go", title, "Same request key, so it can never be paid twice." if e["renewed"] else "", e["text"], "token" if e["attached"] else "")
 
     def on_answer(self, e):
+        e = {**e, "text": pretty(e["text"])}
         status, line = e["status"], f"{phrase(e['status'])}\n{e['text']}"
         self.stop, t = 7, e["token"]
         if e["code"].isdigit():                                            # the gateway has its own number for every refusal
@@ -242,7 +245,7 @@ class Story:
     def not_yet(self, since, until=None):
         if p := self.polls(since, until):
             self.add("psp", "gw", "go", "Orbit Pay asks: is it done?", "It uses the same token.", p[0]["sent"], "token")
-            self.add("gw", "psp", WAIT, "Orbit Pay hears “not yet”", "", f"{phrase(p[0]['status'])}\n{p[0]['text']}")
+            self.add("gw", "psp", WAIT, "Orbit Pay hears “not yet”", "", f"{phrase(p[0]['status'])}\n{pretty(p[0]['text'])}")
 
     def one_try(self, t, again):
         seq, m = t["seq"], self.mxip

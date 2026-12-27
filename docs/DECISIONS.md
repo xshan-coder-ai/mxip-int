@@ -296,5 +296,28 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   end in a slow 202 now ends in 503. That is safe: the partner retries with the same key.
 - **Also restores** the assumption behind `mxtl.dispatch.in-flight-window` (30 s, "above MI's 10 s timeout plus the outcome
   call"): with a 25 s wait plus an outcome call of up to 18 s it did not always hold.
-- **Proof:** fault case E (platform e2e), `demo/three-tier/tests/measure_bank_wait.py` (demo), and
+- **Proof:** fault case E (platform e2e), `demo/three-apps/tests/measure_bank_wait.py` (demo), and
   `tests/arch/check_mi_timeout_sweep.py`, which also covers the production file that no lab runs.
+
+### P-020 MI signs in to each bank, and routes by account number — Proposed (2026-12-28; needed by the one-screen demo)
+
+- **Problem:** MI sent SubmitTransfer without any authorisation of its own (production relies on mutual TLS alone), and knew one
+  bank only.
+- **Choice:** `BankTokenMediator` (integration/mi-extensions) runs before every call to a bank. It picks the bank by the beginning
+  of the receiving account's number (`BankRoutes`, a mounted properties file), and attaches this platform's own OAuth 2.0
+  client-credentials token at that bank (`BankTokens`): one token per bank, kept until 30 s before it ends. The id and secret are
+  read from a mounted file on every use, so a new secret needs no restart.
+- **Off by default:** without `NGB_TOKEN_URL` and `BANK_ROUTES_FILE`, every payment goes to NGB without a token, as before. No
+  Helm value sets them yet.
+- **What a refusal means for the payment:** no token, or a second 401, means the bank did not look at the transfer: `NOT_SENT`,
+  and MXTL retries. A first 401 renews the token and sends once more with the same e2e id. `TransferNotPermitted` (403) is a
+  definite "no", like the other business faults. A read timeout stays `AMBIGUOUS`.
+- **Further banks use `BankRouteEP`** (address from the message, no breaker): one breaker shared by several banks would let
+  trouble at one stop the others. NGB keeps its own endpoint and breaker.
+- **Why not MI's built-in OAuth on HTTP endpoints:** its token call has no outcome that the sequence can tell apart (refused or
+  unreachable), and the bank and its secret are fixed per endpoint.
+- **Costs:** the token call blocks one dispatch thread for at most 4 s, once per token. The inquiry lease now also returns
+  `creditor_ngb_account`, so that the right bank is asked.
+- **Not covered:** settlement files and reconciliation still know NGB only; every bank must speak the same SOAP contract.
+- **Proof:** `BankTokensTest`, `BankRoutesTest`; on real WSO2, `demo/three-apps/tests/run_cases.py` (cases e2, e3, b6, m1 to m5) and
+  `check_alone.py`.

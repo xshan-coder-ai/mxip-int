@@ -32,7 +32,7 @@ class Demo:
         p = [base + i for i in range(10)]
         self.url = f"http://127.0.0.1:{p[0]}"
         folder = tempfile.mkdtemp()
-        os.environ.update(SLOW_SECONDS="6")
+        os.environ.update(SLOW_SECONDS="9")
         self.banks, self.servers = {}, []
         for i, (code, name) in enumerate((("NGB", "Northgate Bank"), ("EBB", "Eastbridge Bank"), ("CVB", "Cedar Valley Bank"))):
             os.environ.update(BANK_CODE=code, BANK_NAME=name)
@@ -41,7 +41,7 @@ class Demo:
             door.set(True)
             self.banks[code] = (bank, door)
             self.servers.append(console)
-        self.middle = stand_in_mxip.Middle({c: f"http://127.0.0.1:{p[7 + i]}" for i, c in enumerate(self.banks)}, wait=8.0)
+        self.middle = stand_in_mxip.Middle({c: f"http://127.0.0.1:{p[7 + i]}" for i, c in enumerate(self.banks)}, wait=7.0)
         self.servers += [stand_in_mxip.serve(self.middle, p[2], "console"), stand_in_mxip.serve(self.middle, p[6], "gate")]
         self.orbit = load("orbit", "orbit-pay/app.py")
         self.orbit.GATE, self.orbit.TOKEN_URL = f"http://127.0.0.1:{p[6]}", f"http://127.0.0.1:{p[6]}/oauth2/token"
