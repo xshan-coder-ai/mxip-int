@@ -204,12 +204,10 @@ class Stage:
                 return None, "The bank tier is not answering. Start it with start.sh."
             if not before.get("open"):
                 self.call("POST", BANK + "/api/open")
-            short = None
-            if sid in ("expired-token", "renewed-token"):
-                status, r = self.desk(cid, "short-token", {"secret": secret})
-                if status != 200:
-                    return None, "The desk could not get a short-lived token. Check the id and secret."
-                short = r["token"]
+            if sid in ("expired-token", "renewed-token") and c:
+                if self.desk(cid, "token-life", {"seconds": 6})[0] != 200:
+                    return None, "The desk could not shorten this client's tokens. Try again in a moment."
+                undo.append((4, lambda: self.desk(cid, "token-life", {"seconds": 3600})))
             if sid == "suspended":
                 if not c:
                     return None, "Only a registered client can be switched off."
@@ -227,7 +225,7 @@ class Stage:
             if sid == "too-late":
                 self.call("POST", BANK + "/api/slow-next")
             status, r = self.call("POST", APP + "/api/console/run", {
-                "scenario": sid, "client": {"name": c["name"] if c else "Unknown client", "id": cid, "secret": secret}, **pay, "short_token": short})
+                "scenario": sid, "client": {"name": c["name"] if c else "Unknown client", "id": cid, "secret": secret}, **pay})
             if status != 202:
                 return None, r.get("error") or "The client tier is not answering. Start it with start.sh."
             with self.lock:

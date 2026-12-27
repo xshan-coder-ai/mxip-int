@@ -71,19 +71,19 @@ class Console:
         self.app, self.gate = app, app.gate
 
     def start(self, b):
-        """b: scenario, client {name, id, secret}, account, amount, short_token (made by the registration desk)."""
+        """b: scenario, client {name, id, secret}, account, amount."""
         c = b["client"]
         ref = f"CL-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
         p = {"ref": ref, "to": b["account"], "account": b["account"], "amount": str(b["amount"]), "status": "SENDING", "txn": None,
              "receipt": None, "steps": [], "key": str(uuid.uuid4()), "at": int(time.time() * 1000), "held": False, "note": "",
              "console": True, "name": c["name"], "id": c["id"], "secret": c["secret"], "http": None, "sealed": False}
         self.app.payments[ref] = p
-        threading.Thread(target=self._run, args=(p, b["scenario"], b.get("short_token")), daemon=True).start()
+        threading.Thread(target=self._run, args=(p, b["scenario"]), daemon=True).start()
         return ref
 
-    def _run(self, p, sid, short_token):
+    def _run(self, p, sid):
         try:
-            getattr(self, "s_" + sid.replace("-", "_"), self.s_ok)(p, short_token)
+            getattr(self, "s_" + sid.replace("-", "_"), self.s_ok)(p)
         except (Unreachable, KeyError, ValueError, IndexError) as e:
             p["note"] = str(e)
             self._add(p, "lost", 60, "The client gets no usable answer", "The connection to the gate failed, or its answer made no sense.",
@@ -253,65 +253,69 @@ class Console:
         return None
 
     # -------------------------------------------------------------- the situations
-    def s_ok(self, p, _):
+    def s_ok(self, p):
         """Also: the bank refuses, is slow, late or closed, and a switched-off client. The difference is not in the client."""
         if token := self._token(p):
             self._pay(p, token)
 
-    def s_token_only(self, p, _):
+    def s_token_only(self, p):
         if self._token(p):
             p["http"], p["status"] = 200, "TOKEN"
 
-    def s_wrong_secret(self, p, _):
+    def s_wrong_secret(self, p):
         self._token(p, note=", with a wrong secret", secret="not-" + p["secret"][:-1])
 
-    def s_unknown_client(self, p, _):
+    def s_unknown_client(self, p):
         self._token(p, note=", with an id nobody registered", cid="nobody_" + p["id"][7:])
 
-    def s_wrong_grant(self, p, _):
+    def s_wrong_grant(self, p):
         self._token(p, note=" with a user's password instead", grant="password", extra="username=layla&password=guess")
 
-    def s_unknown_grant(self, p, _):
+    def s_unknown_grant(self, p):
         self._token(p, note=" in a way that does not exist", grant="please")
 
-    def s_no_grant(self, p, _):
+    def s_no_grant(self, p):
         self._token(p, note=" but forgets to say how", grant=None)
 
-    def s_asks_too_much(self, p, _):
+    def s_asks_too_much(self, p):
         """A permission nobody has. The gate either refuses, or issues a token without it."""
         token = self._token(p, note=" with a permission it was never given", scope="payments:refund")
         if token:
             self._pay(p, token)
 
-    def s_no_token(self, p, _):
+    def s_no_token(self, p):
         self._pay(p, None, title="The client forgets to attach a token")
 
-    def s_secret_as_token(self, p, _):
+    def s_secret_as_token(self, p):
         pair = base64.b64encode(f"{p['id']}:{p['secret']}".encode()).decode()
         self._pay(p, None, title="The client sends its id and secret instead of a token", auth="Basic " + pair)
 
-    def s_changed_token(self, p, _):
+    def s_changed_token(self, p):
         if token := self._token(p):
             self._pay(p, changed(token), title="Somebody changes one letter of the token, then sends it")
 
-    def _expired(self, p, short_token):
-        """A real token that the gate issued for a few seconds only."""
-        left = (claims(short_token).get("exp") or 0) - time.time()
-        self._add(p, "short", 0, "The client holds a token that works for a few seconds only",
-                  "The gate issued it a moment ago with a very short life.", "Every token expires. Here you do not have to wait an hour for it.",
-                  [{"label": "What is written inside the token", "body": readable(short_token)}])
+    def _expired(self, p):
+        """The desk has set this client's tokens to a few seconds. The client uses one after its time is over."""
+        if not (token := self._token(p)):
+            return None
+        left = (claims(token).get("exp") or 0) - time.time()
+        if left > 20:
+            raise ValueError(f"the token still works for {round(left)} seconds")
         time.sleep(max(0, left) + 1.5)
-        return self._send(p, short_token, title="The token's time is over, and the client still uses it")
+        return token, *self._send(p, token, title="The token's time is over, and the client still uses it")
 
-    def s_expired_token(self, p, short_token):
-        status, h, text = self._expired(p, short_token)
-        self._refused(p, status, text) if status != 202 else (self._accepted(p, status, h, text), self._final(p, short_token))
+    def s_expired_token(self, p):
+        if got := self._expired(p):
+            token, status, h, text = got
+            self._refused(p, status, text) if status != 202 else (self._accepted(p, status, h, text), self._final(p, token))
 
-    def s_renewed_token(self, p, short_token):
-        status, h, text = self._expired(p, short_token)
+    def s_renewed_token(self, p):
+        if not (got := self._expired(p)):
+            return
+        token, status, h, text = got
         if status == 202:
             self._accepted(p, status, h, text)
-            return self._final(p, short_token)
+            return self._final(p, token)
         self._refused(p, status, text, "-first")
         if token := self._token(p, sid="again", note=" again"):
             status, h, text = self._send(p, token, sid="-again", title="The client sends the same payment with the new token")
@@ -320,7 +324,7 @@ class Console:
             self._accepted(p, status, h, text)
             self._final(p, token)
 
-    def s_revoked_token(self, p, _):
+    def s_revoked_token(self, p):
         if not (token := self._token(p)):
             return
         pair = base64.b64encode(f"{p['id']}:{p['secret']}".encode()).decode()
@@ -333,16 +337,16 @@ class Console:
                   [{"label": "What the client sent", "body": f"POST /oauth2/revoke\nAuthorization: Basic (id and secret, hidden)\n\ntoken={token[:14]}…\n\nHTTP {status}"}])
         self._pay(p, token, title="Somebody uses the cancelled token")
 
-    def s_no_permission(self, p, _):
+    def s_no_permission(self, p):
         if token := self._token(p, note=" that may only read", scope=READ):
             self._pay(p, token, title="The client tries to pay with a token that may only read")
 
-    def s_suspended(self, p, _):
+    def s_suspended(self, p):
         if token := self._token(p):
             self._until_refused(token)
             self._pay(p, token)
 
-    def s_quota(self, p, _):
+    def s_quota(self, p):
         if not (token := self._token(p)):
             return
         sent, end = 0, time.time() + 45
@@ -356,20 +360,20 @@ class Console:
                   "One client's mistake must not slow down everybody else.", [{"label": "Questions sent", "body": f"{sent} × GET /payments/v1/{NOBODY}\nthe last answer: HTTP {status}"}], "wait")
         self._pay(p, token, title="Then the client tries to pay")
 
-    def s_no_key(self, p, _):
+    def s_no_key(self, p):
         if token := self._token(p):
             self._pay(p, token, title="The client forgets the request key", key=None)
 
-    def s_bad_form(self, p, _):
+    def s_bad_form(self, p):
         if token := self._token(p):
             self._pay(p, token, title="The client leaves the amount out", body=self._body(p, amount=None))
 
-    def s_amount_rule(self, p, _):
+    def s_amount_rule(self, p):
         if token := self._token(p):
             p["amount"] = p["amount"].split(".")[0] + ".5"
             self._pay(p, token, title="The client sends half a dinar")
 
-    def s_key_reuse(self, p, _):
+    def s_key_reuse(self, p):
         if not (token := self._token(p)):
             return
         status, h, text = self._send(p, token)
@@ -381,7 +385,7 @@ class Console:
         self._refused(p, status, text) if status != 202 else p.update(http=status)
         self._final(p, token)
 
-    def s_twice(self, p, _):
+    def s_twice(self, p):
         if not (token := self._token(p)):
             return
         status, h, text = self._send(p, token)
@@ -398,7 +402,7 @@ class Console:
                   "ok" if same else "bad")
         self._final(p, token)
 
-    def s_not_mine(self, p, _):
+    def s_not_mine(self, p):
         """Asks for a payment that belongs to Orbit Pay."""
         other = next((x for x in reversed(list(self.app.payments.values())) if x["txn"] and not x.get("console")), None)
         if not other:
@@ -417,7 +421,7 @@ class Console:
         status, _, text = self.gate.http("GET", f"{GATE}/{other['txn']}", None, {"Authorization": "Bearer " + token, "X-Correlation-ID": p["ref"]})
         self._refused(p, status, text)
 
-    def s_ledger_down(self, p, _):
+    def s_ledger_down(self, p):
         """The ledger is away for a few seconds. The client repeats the same request with the same key."""
         if not (token := self._token(p)):
             return

@@ -19,6 +19,7 @@ DATA = os.environ.get("DATA", "/data/clients.json")
 GATE = os.environ.get("GATE_URL", "https://apim:8243/payments/v1")
 NOBODY = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 MOST = 50
+SHORT = 6                                    # seconds, for showing an expired token
 lock = threading.RLock()
 
 
@@ -141,13 +142,21 @@ def change(client_id, action, b):
             am.call("DELETE", f"{am.DP}/applications/{c['app']}", headers=auth, ok=(200, 204))
             save([x for x in clients if x is not c])
             return public(c)
+        keys = f"{am.DP}/applications/{c['app']}/oauth-keys/{c['keys']}"
         if action == "new-secret":
-            made = am.call("POST", f"{am.DP}/applications/{c['app']}/oauth-keys/{c['keys']}/regenerate-secret", {}, auth)
-            return {**public(c), "secret": made["consumerSecret"]}
-        if action == "short-token":
-            made = am.call("POST", f"{am.DP}/applications/{c['app']}/oauth-keys/{c['keys']}/generate-token",
-                           {"consumerSecret": b.get("secret", ""), "validityPeriod": 6, "scopes": list(am.PERMISSIONS)}, auth)
-            return {"token": made["accessToken"]}
+            old = [x["secretId"] for x in am.call("GET", keys + "/secrets", headers=auth)["list"]]
+            made = am.call("POST", keys + "/generate-secret", {"additionalProperties": {"description": "issued by the registration desk"}}, auth)
+            for x in old:
+                am.call("POST", keys + "/revoke-secret", {"secretId": x}, auth, ok=(200, 204))
+            return {**public(c), "secret": made["secretValue"]}
+        if action == "token-life":                          # how long this client's next tokens work
+            seconds = b.get("seconds")
+            if seconds not in (SHORT, 3600):
+                raise Refused(422, {"seconds": f"{SHORT} or 3600"})
+            k = am.call("GET", keys, headers=auth)
+            k["additionalProperties"] = {**(k.get("additionalProperties") or {}), "application_access_token_expiry_time": seconds}
+            am.call("PUT", keys, k, auth)
+            return public(c)
     raise Refused(404, {"client": "unknown action"})
 
 
@@ -169,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            m = re.fullmatch(r"/clients/([A-Za-z0-9_-]{8,80})/(off|on|remove|new-secret|short-token)", self.path)
+            m = re.fullmatch(r"/clients/([A-Za-z0-9_-]{8,80})/(off|on|remove|new-secret|token-life)", self.path)
             if self.path == "/clients":
                 self.send(201, register(b if isinstance(b, dict) else {}))
             elif m:
