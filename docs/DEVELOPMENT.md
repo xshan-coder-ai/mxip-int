@@ -190,6 +190,18 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
   certificate; the secret goes to curl on stdin, the token is masked and passed to k6 through the environment). The
   k8s-e2e mints its smoke token with the same script.
 
+## Three layers, each on its own address (P-021, P-022)
+
+| Layer | Start | Address |
+|---|---|---|
+| Middleware, MXIP | `make mxip` | https://localhost:8243 (API gateway), https://localhost:9443 (token service, admin) |
+| Client, Orbit Pay | `make client` | http://localhost:8096 |
+| Bank, Northgate | `make bank` | http://localhost:8097 (staff), https://localhost:8447 (MXIP only) |
+
+MXIP first; the other two in any order. `make stop` stops all three and deletes their lab data. Without `make bank`, MXIP uses
+the bank simulator, as the e2e cases need. Do not run the one-screen demo (`demo/three-apps`) at the same time: it uses the
+same container names. The workflow `three-layers` plays all situations on the three together.
+
 ## Orbit Pay client app (`clients/orbit-pay`, P-021)
 
 A separate product that only uses MXIP's public addresses. After `scripts/e2e/run.sh`: `make client`, then open the address it

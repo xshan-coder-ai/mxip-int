@@ -340,3 +340,16 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Costs:** registering it restarts the ledger once in the lab, because the application id exists only afterwards. The app
   signs people in with one shared password.
 - **Revisit trigger:** a second real user (personal sign-in), or the app moving to its own repository.
+
+### P-022 Northgate Bank is a separate product, reached only over HTTPS — Proposed (2026-12-28)
+
+- **Context:** the bank is the third layer that is hosted on its own (P-021). MXIP already signs in to its banks (P-020).
+- **Decision:** `banks/northgate` puts two ports around `demo/three-apps/banks/bank.py`, used unchanged: MXIP's entrance
+  (HTTPS, only the token service and the transfer service) and the staff's page (own password). MI gets the bank's addresses,
+  id and secret file, and trusts the bank's certificate. No contract changed.
+- **Closing the bank** means no new tokens (503) and the old one ended, so MXIP records NOT_SENT and retries. A closed port
+  behind a proxy could look like an unclear answer.
+- **The simulator stays:** `mocks/ngb` keeps the settlement files, reversals and fault cases that the e2e suite needs.
+- **Costs:** no settlement files here, so these payments stay COMPLETED.
+- **Proof:** `banks/northgate/test_server.py`; on real WSO2, `scripts/e2e/northgate.sh --check` (workflow `three-layers`).
+- **Revisit trigger:** a second bank to host, or settlement from this bank.
