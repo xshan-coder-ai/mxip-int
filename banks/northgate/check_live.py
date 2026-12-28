@@ -84,9 +84,9 @@ def moved(before, amount, to="NGB0012345678"):
     assert st["balanced"] and after[to] - before[to] == amount and before["OPSETTLE01"] - after["OPSETTLE01"] == amount, (before, after)
 
 
-def waits(rid, seconds=12):
-    """The payment goes nowhere, and the bank books nothing."""
-    n = newest()
+def waits(rid, n, seconds=12):
+    """MXIP has the payment, but it goes nowhere: the bank books nothing after its n-th message."""
+    until(lambda: run(rid)["status"] == "PENDING", 10, lambda: run(rid))
     end = time.time() + seconds
     while time.time() < end:
         assert run(rid)["status"] == "PENDING", run(rid)
@@ -126,11 +126,11 @@ def token_ended():
 
 
 def suspended():
-    b = money()
+    b, n = money(), newest()
     bank("partner", {"on": False})
     try:
         rid = pay()
-        waits(rid)
+        waits(rid, n)
     finally:
         bank("partner", {"on": True})
     ends(rid, "COMPLETED", 90)
@@ -138,10 +138,10 @@ def suspended():
 
 
 def new_secret():
-    b = money()
+    b, n = money(), newest()
     fresh = bank("new-secret", {})["secret"]
     rid = pay()
-    waits(rid)
+    waits(rid, n)
     subprocess.run(E["HAND_OVER"].split(), input=fresh + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
     ends(rid, "COMPLETED", 90)
     moved(b, 250000)
@@ -163,10 +163,10 @@ def lost_answer():
 
 
 def closed():
-    b = money()
+    b, n = money(), newest()
     bank("mode", {"mode": "closed"})
     rid = pay()
-    waits(rid)
+    waits(rid, n)
     ends(rid, "COMPLETED", 150)
     moved(b, 250000)
 
@@ -190,16 +190,16 @@ def wrong_certificate(name):
     ends(pay(), "COMPLETED")
     for f in ("pem", "key"):
         shutil.copyfile(f"{CERTS}/bank.{f}", f"{CERTS}/good.{f}")
-    b = money()
+    b, n = money(), newest()
     try:
         use_certificate(name)
         assert bank("state")["token"] == "valid"
         first = pay()
-        waits(first, 15)
+        waits(first, n, 15)
         bank("end-token", {})
         knocks = bank("state")["sign_ins"]
         second = pay()
-        waits(second, 15)
+        waits(second, n, 15)
         assert bank("state")["sign_ins"] == knocks, "MXIP sent its secret to a bank it cannot trust"
         assert money() == b
     finally:
@@ -222,9 +222,9 @@ def the_door():
         assert got == want, (path, got)
 
 
-CASES = [("a payment moves money at the bank", paid), ("closed account, above the limit, unknown account", refusals), ("MXIP has no right to pay", no_right_to_pay),
+CASES = [("a payment moves money at the bank", paid), ("strangers at the door", the_door), ("closed account, above the limit, unknown account", refusals), ("MXIP has no right to pay", no_right_to_pay),
          ("the bank ended MXIP's token", token_ended), ("MXIP is suspended, then let in", suspended), ("a new secret, handed over", new_secret),
-         ("a slow answer", slow), ("a lost answer", lost_answer), ("the bank is closed for a minute", closed), ("strangers at the door", the_door),
+         ("a slow answer", slow), ("a lost answer", lost_answer), ("the bank is closed for a minute", closed),
          ("a certificate made for another name", lambda: wrong_certificate("other-name")), ("a certificate MXIP does not know", lambda: wrong_certificate("unknown"))]
 
 

@@ -44,14 +44,14 @@ TLS_KEY=/certs/bank.key
 DEMO_CONTROLS=on
 ENV
 )
-BANK=(docker compose -f "$ROOT/banks/northgate/compose.yml")
+STACK=(docker compose -f "$ROOT/banks/northgate/compose.yml")
 if [[ "$(docker info -f '{{.OperatingSystem}}')" != *"Docker Desktop"* ]]; then     # reachable from MXIP's containers, not from the network
   BRIDGE=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
-  printf 'services:\n  app:\n    ports: [ "%s:%s:8443" ]\n' "$BRIDGE" "$PARTNER" > "$OUT/ports.yml"; BANK+=(-f "$OUT/ports.yml")
+  printf 'services:\n  app:\n    ports: [ "%s:%s:8443" ]\n' "$BRIDGE" "$PARTNER" > "$OUT/ports.yml"; STACK+=(-f "$OUT/ports.yml")
 fi
 export NORTHGATE_ENV="$OUT/app.env" NORTHGATE_CERTS="$OUT/certs" NORTHGATE_STAFF_PORT="$STAFF" NORTHGATE_PARTNER_PORT="$PARTNER"
 echo "1. the bank"
-"${BANK[@]}" up -d --build --wait --wait-timeout 120 || { "${BANK[@]}" logs --tail 50; exit 1; }
+"${STACK[@]}" up -d --build --wait --wait-timeout 120 || { "${STACK[@]}" logs --tail 50; exit 1; }
 
 echo "2. MXIP trusts the bank's certificate, and signs in there"
 trust() {  # certificate files, added to MI's own trust list
