@@ -213,6 +213,7 @@ class Console:
         self.stopping = None      # the run a Stop was sent to: a second Stop is not sent again (it would cut the teardown)
         self.cleaning = None      # {"run", "state": running|done|failed, "stacks"}: one clean-up at a time
         self.lock = threading.Lock()
+        self._stamp_lock = threading.Lock()
         self._cache = {}
         # the lab (Prep, Play, Clean up): one warm stack at a time, one job at a time, nothing started on launch
         self.lab = {"state": "cold", "stack": None, "message": "Nothing is running. Press Prep to warm up, or play a check: it warms up first.",
@@ -229,19 +230,23 @@ class Console:
     def _stamp(self):
         """A fingerprint of the target's files: the catalogue, plain words and coverage are rebuilt only when one
         changes (rebuilding took 0.1-0.4 s, on every page load and run opened). Taken at most once every
-        STAMP_TTL_S: walking the files costs ~1 ms per file on Windows, and one request may ask many times."""
-        now = time.monotonic()
-        last = getattr(self, "_stamp_last", None)
-        if last and now - last[0] < STAMP_TTL_S:
+        STAMP_TTL_S: walking the files costs ~1 ms per file on Windows, and one request may ask many times. Requests
+        and the lab's own threads ask at the same time: one walks, the others wait for its answer."""
+        with self._stamp_lock:
+            now = time.monotonic()
+            last = getattr(self, "_stamp_last", None)
+            if not last or now - last[0] >= STAMP_TTL_S:
+                last = self._stamp_last = (now, self._walk())
             return last[1]
+
+    def _walk(self):
         h = []
         for p in sorted(x for x in self.target.dir.rglob("*") if "fixtures" not in x.parts and "__pycache__" not in x.parts):
             if not p.is_file():
                 continue
             st = p.stat()
             h.append((str(p), st.st_mtime_ns, st.st_size))
-        self._stamp_last = (now, hash(tuple(h)))
-        return self._stamp_last[1]
+        return hash(tuple(h))
 
     def _cached(self, name, build):
         stamp = self._stamp()

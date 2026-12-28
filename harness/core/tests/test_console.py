@@ -277,18 +277,22 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(plan, [{"id": "plan-gate", "title": "Gate", "text": "t", "plan": "gate", "scenarios": ["SN-W1", "RN-A"]}])
 
     def test_lab_state_walks_the_target_files_at_most_once(self):
-        calls = []
-        orig = console.Console._stamp.__get__(self.con)
-        def counting():
-            if not (self.con._stamp_last and time.monotonic() - self.con._stamp_last[0] < console.STAMP_TTL_S):
-                calls.append(1)
-            return orig()
-        self.con._stamp_last = None
-        self.con._stamp = counting
-        with mock.patch.object(console, "STAMP_TTL_S", 3600):    # a slow runner must not end the window mid-test
+        walks, walk = [], self.con._walk
+        def slow_walk():
+            walks.append(1)
+            time.sleep(0.2)                    # long enough for every thread below to arrive meanwhile
+            return walk()
+        with mock.patch.object(console, "STAMP_TTL_S", 3600), mock.patch.object(self.con, "_walk", slow_walk):
+            with self.con._stamp_lock:         # after a walk that the lab's thread may have under way
+                self.con._stamp_last = None
+            askers = [threading.Thread(target=self.con._stamp) for _ in range(4)]    # as the lab's own threads do
+            for t in askers:
+                t.start()
             for _ in range(3):
                 self.req("GET", "/api/lab")
-        self.assertLessEqual(len(calls), 1)    # it was 100+ walks per request: tens of seconds on Windows
+            for t in askers:
+                t.join()
+        self.assertEqual(len(walks), 1)        # it was 100+ walks per request: tens of seconds on Windows
 
     def test_catalogue_is_cached_until_a_target_file_changes(self):
         first = self.con.catalogue_doc()
