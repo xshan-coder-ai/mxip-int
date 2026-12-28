@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 # Starts MXIP, the middleware on WSO2, and nothing else. 3 to 6 minutes the first time, about 2 minutes later on.
-# The first start also builds the platform's images from this repository, which needs Java 21 and Maven (make build).
+# The first start, and the first one after an update, also builds the platform's images (images.sh). That needs Java 21,
+# Maven and make.
 set -euo pipefail
 cd "$(dirname "$0")"
-ROOT="$(cd ../../.. && pwd)"
 for n in psp-to-mxip mxip-core mxip-to-bank; do docker network inspect "$n" >/dev/null 2>&1 || docker network create "$n" >/dev/null; done
 if [[ ! -s .run/mxip.env ]]; then        # made anew for every installation, never committed
   mkdir -p .run
   (umask 077; printf 'MXIP_WEBHOOK_KEY=%s\nMXIP_CLIENT_OWNER_PW=Own-%s-1\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 12)" > .run/mxip.env)
 fi
-if ! docker image inspect mxip/mi:dev mxip/mxtl-ledger:dev mxip/webhook-signer:dev >/dev/null 2>&1; then
-  command -v mvn >/dev/null || { echo "Java 21 and Maven are needed once, to build the platform's images. Install them and run this again." >&2; exit 1; }
-  make -C "$ROOT" build
-fi
+./images.sh
 C=(docker compose --env-file .run/mxip.env)
 "${C[@]}" build -q console
 "${C[@]}" up -d || { echo "MXIP did not start. The gateway's set-up said:" >&2; "${C[@]}" logs --tail 30 gateway-setup >&2; exit 1; }

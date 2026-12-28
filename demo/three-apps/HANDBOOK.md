@@ -22,7 +22,7 @@ Orbit Pay and the banks are on separate networks and cannot reach each other. On
 
 ## 2. Before the audience arrives
 
-You need Docker with Compose v2, with about 6 GB of memory for it. The first start also needs Java 21, Maven and an internet connection, because it builds the platform's images.
+You need Docker with Compose v2, with about 6 GB of memory for it. The first start, and the first one after an update, also needs Java 21, Maven, make and an internet connection, because it builds the platform's images.
 
 1. In the repository, on branch `demo/three-apps`: `cd demo/three-apps && ./start.sh`.
 2. Open http://localhost:8700.
@@ -256,6 +256,7 @@ Do not quote a figure from this demo. It runs one payment at a time on one compu
 | "Not ready yet: …" in the top line | Wait. It tries again every few seconds. If it stays, look at `docker logs demo-screen-screen-1` |
 | A case says that something is not running | Every case needs Orbit Pay, MXIP and its own bank. Start the missing one |
 | The path stops and the number ends with "…" | The request is still running. A closed bank or a lost answer takes 10 to 40 seconds |
+| "No clear answer" on **A payment that works**, and the bank stays idle | The integrator is from an older version of the demo. Get the latest version of this branch and run `mxip/start.sh`, which builds it again |
 | "The limit was not reached" | Play the case again. The limit counts within one minute |
 | `mxip/start.sh` says a port is already in use | Stop the main lab: `make down` in the repository's root folder |
 | `mxip/start.sh` gives up waiting | Run the command it prints to see the log. The usual cause is too little memory for Docker |

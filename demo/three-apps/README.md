@@ -15,6 +15,6 @@ One screen over separately running apps. Send a payment with any token and any p
 ./stop.sh --clean    # also removes them
 ```
 
-Needs Docker with Compose v2, plus Java 21 and Maven for the first start (it builds the platform's images).
+Needs Docker with Compose v2, plus Java 21, Maven and make for the first start and the first one after an update (it builds the platform's images).
 
 **Presenting or testing it: read [HANDBOOK.md](HANDBOOK.md).**

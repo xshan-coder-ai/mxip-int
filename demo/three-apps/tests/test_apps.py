@@ -5,6 +5,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -194,6 +196,50 @@ class RecordsTest(unittest.TestCase):
     def test_the_integrators_log_line(self):
         e = records.parse_log_line("[2026-12-28 01:02:03,456]  INFO {LogMediator} - {inboundendpoint:NgbDispatchInbound} event = bank-auth, mx_txn_id = 01AB, bank = EBB, result = REUSED")
         self.assertEqual((e["event"], e["bank"], e["result"], e["at"] % 1000), ("bank-auth", "EBB", "REUSED", 456))
+
+
+class ImagesTest(unittest.TestCase):
+    """mxip/images.sh with stand-ins for docker, make and mvn: when are the platform's images built again?"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.script = self.root / "demo/three-apps/mxip/images.sh"
+        for d in ("demo/three-apps/mxip", "integration", "services", "bin"):
+            (self.root / d).mkdir(parents=True)
+        shutil.copy(pathlib.Path(__file__).resolve().parents[1] / "mxip/images.sh", self.script)
+        self.source = self.root / "integration/Seq.xml"
+        self.source.write_text("one")
+        self.ids, self.builds = self.root / "ids", self.root / "builds"
+        self.tool("docker", f'[ -f "{self.ids}" ] && cat "{self.ids}"')
+        self.tool("make", f'echo x >> "{self.builds}"; echo "built $(wc -l < "{self.builds}")" > "{self.ids}"; '
+                          f'mkdir -p "{self.root}/integration/target"; date > "{self.root}/integration/target/out"')
+        self.tool("mvn", "true")
+
+    def tool(self, name, body):
+        f = self.root / "bin" / name
+        f.write_text(f"#!/bin/sh\n{body}\n")
+        f.chmod(0o755)
+
+    def start(self):
+        subprocess.run([str(self.script)], check=True, capture_output=True,
+                       env={**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}"})
+        return len(self.builds.read_text().split()) if self.builds.exists() else 0
+
+    def test_built_once_and_not_again(self):
+        self.assertEqual([self.start(), self.start()], [1, 1])
+
+    def test_images_of_an_older_demo_are_not_used(self):
+        self.ids.write_text("an old integrator")
+        self.assertEqual(self.start(), 1)
+
+    def test_built_again_after_the_sources_or_the_images_change(self):
+        self.start()
+        self.source.write_text("two")
+        self.assertEqual(self.start(), 2)
+        self.ids.write_text("built on another branch")
+        self.assertEqual(self.start(), 3)
 
 
 class CasesTest(unittest.TestCase):
