@@ -349,6 +349,9 @@ the precision they already had, so no partner's behaviour changed on upgrade.
   id and secret file, and trusts the bank's certificate. No contract changed.
 - **Closing the bank** means no new tokens (503) and the old one ended, so MXIP records NOT_SENT and retries. A closed port
   behind a proxy could look like an unclear answer.
+- **Certificates:** MI checks chain and host name for transfers and for its sign-in (measured on MI 4.6.0, no setting needed).
+  A refused certificate during a transfer is error 101500, which stays AMBIGUOUS on purpose (it can also mean a connection
+  that broke while sending): nothing is paid twice, the payment is FAILED after the finality window (10 min).
 - **The simulator stays:** `mocks/ngb` keeps the settlement files, reversals and fault cases that the e2e suite needs.
 - **Costs:** no settlement files here, so these payments stay COMPLETED.
 - **Proof:** `banks/northgate/test_server.py`; on real WSO2, `scripts/e2e/northgate.sh --check` (workflow `three-layers`).

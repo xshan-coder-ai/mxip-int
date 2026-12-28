@@ -137,12 +137,16 @@ def suspended():
     moved(b, 250000)
 
 
+def hand_over(secret):
+    subprocess.run(E["HAND_OVER"].split(), input=secret + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+
+
 def new_secret():
     b, n = money(), newest()
     fresh = bank("new-secret", {})["secret"]
     rid = pay()
     waits(rid, n)
-    subprocess.run(E["HAND_OVER"].split(), input=fresh + "\n", text=True, check=True, stdout=subprocess.DEVNULL)
+    hand_over(fresh)
     ends(rid, "COMPLETED", 90)
     moved(b, 250000)
 
@@ -186,7 +190,9 @@ def use_certificate(name):
 
 
 def wrong_certificate(name):
-    """Once while MXIP still holds a valid token (its transfer must not go out), once without one (nor must its secret)."""
+    """MXIP must refuse this bank twice: while it holds a token (no transfer goes out) and when it needs a new one (its secret
+    does not go out). The first payment stays open afterwards: a connection that broke is no proof that nothing was sent, so
+    MXIP asks the bank and never pays again by itself. After its finality window it is FAILED (scripts/e2e/finality-cases.sh)."""
     ends(pay(), "COMPLETED")
     for f in ("pem", "key"):
         shutil.copyfile(f"{CERTS}/bank.{f}", f"{CERTS}/good.{f}")
@@ -196,17 +202,17 @@ def wrong_certificate(name):
         assert bank("state")["token"] == "valid"
         first = pay()
         waits(first, n, 15)
-        bank("end-token", {})
+        hand_over(bank("new-secret", {})["secret"])
         knocks = bank("state")["sign_ins"]
         second = pay()
         waits(second, n, 15)
         assert bank("state")["sign_ins"] == knocks, "MXIP sent its secret to a bank it cannot trust"
-        assert money() == b
+        assert not seen(n) and money() == b
     finally:
         use_certificate("good")
     ends(second, "COMPLETED", 120)
-    ends(first, "COMPLETED", 120)
-    moved(b, 500000)
+    waits(first, newest(), 5)
+    moved(b, 250000)
 
 
 def the_door():
