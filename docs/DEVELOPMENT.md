@@ -277,7 +277,7 @@ Work through it for every release to an environment beyond the lab; record the a
 - [ ] One transaction per migration (Flyway's default): never `-group=true` or `FLYWAY_GROUP=true`. V15 stops all use of
       `mx_transaction` for a moment; it waits for open transactions first, and payments wait behind it, so end long-running
       queries on that table before the Job. V16 reads the whole table while payments go on; its time grows with the table,
-      so allow for it in the Job's time limit.
+      so allow for it in Helm's `--timeout` (10 min in `scripts/dev-deploy.sh`), which also covers the migrations Job.
 - [ ] If V16 fails, an old row breaks the amount rule: V15 stays, and new rows are still checked. Find the row, decide with
       the ledger's owner, then run the Job again.
 - [ ] `flyway info` shows V1–V16 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
