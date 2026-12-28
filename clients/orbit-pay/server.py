@@ -39,7 +39,8 @@ UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 WRITE, READ, PERMITS = "payments:write", "payments:read", "permits:read"
 CASES = ("none", "cancelled", "read", "twice", "reuse")     # "refuse" and "slow" are only special amounts
 NOBODY = "01ARZ3NDEKTSV4RRFFQ69G5FAV"                       # well formed, never a payment: a harmless question
-PAYEES = {"NGB0012345678": "Karim Hassan", "NGB0023456789": "Noor Traders", "NGB0045678901": "Dilan Yusuf"}
+PAYEES = {"NGB0012345678": "Karim Hassan", "NGB0023456789": "Noor Traders", "NGB0045678901": "Dilan Yusuf",
+          "NGB0034567890": "Old Bazaar Shop"}
 STATUSES = ("PENDING", "COMPLETED", "FAILED", "REVERSING", "REVERSED")
 SESSION_SECONDS, SIGN_INS_PER_MINUTE, MOST_BODY = 8 * 3600, 10, 64_000
 

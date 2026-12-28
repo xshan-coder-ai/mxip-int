@@ -38,6 +38,9 @@ mxtl:
   db:
     url: jdbc:postgresql://pg-ledger-rw.mx-z3-core.svc:5432/mxtl?sslmode=verify-full
     pool: 20
+  # Signing in at the bank (P-020). Off while tokenUrl is empty: the bank is then called without a token. clientSecret names
+  # a Secret with the key client.properties (lines client_id=... and client_secret=...); MI reads it again on every use.
+  ngbSignIn: { tokenUrl: "", scope: "transfers:create", clientSecret: "" }
   rabbit: { host: rabbitmq.mx-z3-core.svc, port: 5671, tls: true }
   externalSecret:
     storeRef: vault-mxip            # ClusterSecretStore backed by HashiCorp Vault

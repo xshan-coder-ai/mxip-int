@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northgate Bank, staff</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div id="front" hidden>
+  <form id="sign-in">
+    <h1>Northgate Bank, staff only</h1>
+    <p>This page can shut MXIP out and close accounts, so it needs a password.</p>
+    <input type="text" name="username" value="northgate-staff" autocomplete="username" hidden>
+    <label>Staff password<input id="password" type="password" autocomplete="current-password" required></label>
+    <p id="sign-in-error" class="error" role="alert"></p>
+    <button class="primary">Sign in</button>
+  </form>
+</div>
+<div id="desk" hidden>
+  <aside>
+    <div class="brand"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32"><path d="M4 29V13a12 12 0 0 1 24 0v16M11 29V14a5 5 0 0 1 10 0v15"></path></svg>Northgate Bank</div>
+    <nav aria-label="Main" id="nav">
+      <button type="button" data-screen="transfers">Transfers</button>
+      <button type="button" data-screen="accounts">Accounts</button>
+      <button type="button" data-screen="access">MXIP’s access</button>
+    </nav>
+    <div class="door" aria-live="polite"><b><span class="dot" id="door-dot" aria-hidden="true"></span><span id="door-a"></span></b><span id="door-b"></span></div>
+    <button type="button" id="sign-out" class="quiet">Sign out</button>
+  </aside>
+  <main>
+    <p id="trouble" class="note bad" role="alert" hidden></p>
+    <section id="screen-transfers">
+      <div class="row">
+        <div class="list"><h1>What MXIP asked for</h1><ul id="transfers"></ul><p id="no-transfers">Nothing yet. A payment from Orbit Pay appears here by itself.</p></div>
+        <section class="card" id="chosen" aria-label="The chosen transfer" hidden>
+          <div aria-live="polite"><h2 id="t-head"></h2><p id="t-sub" class="soft"></p></div>
+          <div class="sheet" id="sheet"><div><span>Out of Orbit Pay’s account</span><b id="t-out"></b></div><div><span id="t-to"></span><b id="t-in"></b></div></div>
+          <div><h3>Seven questions, always in this order</h3><ol id="checks"></ol></div>
+          <div><button type="button" id="raw-flip" class="link" aria-expanded="false" aria-controls="raw">Show the message, for engineers</button><pre id="raw" hidden></pre></div>
+        </section>
+      </div>
+    </section>
+    <section id="screen-accounts" hidden>
+      <h1>Accounts</h1><p class="soft">Every payment leaves Orbit Pay’s account and enters one of the others.</p>
+      <div class="row stretch"><div class="own"><span id="own-name"></span><b id="own"></b></div><div class="books" id="books"><b id="books-a"></b><p>Money out and money in are written together, or not at all.</p></div></div>
+      <div class="card table"><table><thead><tr><th scope="col">Holder</th><th scope="col" class="num">Balance</th><th scope="col">Account</th><th scope="col"><span class="hidden">Change</span></th></tr></thead><tbody id="accounts"></tbody></table></div>
+    </section>
+    <section id="screen-access" hidden>
+      <h1>MXIP’s access</h1><p class="soft">MXIP is our only partner. It signs in with its own id and secret, and gets a token for 15 minutes.</p>
+      <div class="row stretch">
+        <div class="card rights"><h2>What MXIP may do</h2>
+          <div class="right"><span><b>MXIP may sign in</b><small>Suspend it to shut MXIP out at once.</small></span><i id="r-active"></i><button type="button" id="b-active"></button></div>
+          <div class="right"><span><b>It may pay from Orbit Pay’s account</b><small>Without this, every transfer is refused.</small></span><i id="r-may"></i><button type="button" id="b-may"></button></div>
+          <div class="right"><span><b>Its token</b><small>MXIP gets a new one by itself.</small></span><i id="r-token"></i><button type="button" id="b-token">End it now</button></div>
+          <div class="right"><span><b>Its secret</b><small>A new one stops the old one at once. Payments wait until MXIP has it.</small></span><button type="button" id="b-secret">Make a new one</button></div>
+          <div id="secret-box" class="note" aria-live="polite" hidden>Shown once. Hand it to MXIP safely:<b id="secret" class="mono"></b></div>
+        </div>
+        <div class="side">
+          <div class="card"><h2>Who knocked on the door</h2><ul id="knocks"></ul></div>
+          <fieldset class="card" id="demo" hidden><legend class="hidden">The next transfer</legend><h2 aria-hidden="true">For the demo: the next transfer</h2>
+            <label><input type="radio" name="mode" value="ok">Answer normally</label>
+            <label><input type="radio" name="mode" value="slow">Answer slowly, after 5 seconds</label>
+            <label><input type="radio" name="mode" value="late">Move the money, but lose the answer</label>
+            <label><input type="radio" name="mode" value="closed">Close the bank for a minute</label></fieldset>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

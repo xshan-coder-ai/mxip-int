@@ -61,6 +61,11 @@ spec:
             {{- end }}
             - { name: NGB_COREBANK_URL, value: {{ $v.ngbCoreBankUrl | quote }} }
             - { name: NGB_COREBANK_INQUIRY_URL, value: {{ $v.ngbCoreBankInquiryUrl | quote }} }
+            {{- with $v.ngbSignIn }}{{- if .tokenUrl }}
+            - { name: NGB_TOKEN_URL, value: {{ .tokenUrl | quote }} }
+            - { name: NGB_TOKEN_SCOPE, value: {{ .scope | quote }} }
+            - { name: NGB_CLIENT_FILE, value: /home/wso2carbon/bank-client/client.properties }
+            {{- end }}{{- end }}
             - { name: RABBIT_HOST, value: {{ $v.rabbit.host | quote }} }
             - { name: RABBIT_PORT, value: {{ $v.rabbit.port | quote }} }
             - { name: RABBIT_TLS, value: {{ $v.rabbit.tls | quote }} }
@@ -94,8 +99,15 @@ spec:
             {{- with $v.cprWsSec.keySecret }}
             - { name: cpr-wssec, mountPath: /home/wso2carbon/cpr-wssec, readOnly: true }
             {{- end }}
+            {{- if $v.ngbSignIn.tokenUrl }}
+            - { name: bank-client, mountPath: /home/wso2carbon/bank-client, readOnly: true }
+            {{- end }}
           {{- include "mxip.containerSecurity" (dict "readOnly" false) | nindent 10 }}
       volumes:
+        {{- if $v.ngbSignIn.tokenUrl }}
+        - name: bank-client
+          secret: { secretName: {{ required "mi.ngbSignIn.clientSecret" $v.ngbSignIn.clientSecret }}, items: [ { key: client.properties, path: client.properties } ] }
+        {{- end }}
         - name: gateway-jwt
           secret: { secretName: {{ $v.gatewayJwtCertSecret }}, items: [ { key: tls.crt, path: gateway-jwt.pem } ] }
         {{- with $v.deploymentTomlConfigMap }}

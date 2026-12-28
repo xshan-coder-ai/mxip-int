@@ -80,6 +80,8 @@ jobs:
         run: python3 -m unittest discover -s tools/demo-console -p 'test_*.py' -v
       - name: Orbit Pay client app self-test (keys, webhooks, sign-in, secrets, certificates)
         run: python3 -m unittest discover -s clients/orbit-pay -p 'test_*.py' -v
+      - name: Northgate Bank unit tests
+        run: python3 -m unittest discover -s banks/northgate -p 'test_*.py' -v
       - name: apictl retry helper self-test (revision race, Publisher indexing; shared by k8s-e2e and dev-deploy)
         run: bash tests/ci/test_apictl_retry.sh
 

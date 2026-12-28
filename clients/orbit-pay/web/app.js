@@ -40,8 +40,9 @@ $('sign-in').addEventListener('submit', guard('sign-in-error', async () => {
 }));
 
 // ---------------------------------------------------------------- the payment being written
+const CLOSED = 'NGB0034567890'; // a closed account at both banks, the simulator and Northgate
 function caseAmount(v) { // the bank simulator decides by the last three digits
-  const n = v.replace(/\D/g, '').slice(0, 12), end = { refuse: '999', slow: '777' }[$('case').value];
+  const n = v.replace(/\D/g, '').slice(0, 12), end = { slow: '777' }[$('case').value];
   return end && n ? (n.length > 3 ? n.slice(0, -3) : '250') + end : n;
 }
 function payload() {
@@ -208,7 +209,7 @@ $('kind-p').onclick = () => { kind = 'p'; if ($('case').value === 'refuse' || $(
 $('who').onchange = written;
 $('amount').oninput = () => { const n = $('amount').value.replace(/\D/g, '').slice(0, 12); $('amount').value = fmt(n); written(); };
 $('amount').onchange = () => { $('amount').value = fmt(caseAmount($('amount').value)); written(); };
-$('case').onchange = () => { const c = $('case').value; if (c === 'refuse' || c === 'slow') { kind = 't'; $('amount').value = fmt(caseAmount($('amount').value)); } else if (/(999|777)$/.test($('amount').value)) $('amount').value = '250,000'; written(); };
+$('case').onchange = () => { const c = $('case').value; if (c === 'refuse' || c === 'slow') kind = 't'; if (c === 'refuse') $('who').value = CLOSED; else if ($('who').value === CLOSED) $('who').selectedIndex = 0; if (c === 'slow') $('amount').value = fmt(caseAmount($('amount').value)); else if (/777$/.test($('amount').value)) $('amount').value = '250,000'; written(); };
 $('permit').oninput = () => { quote = null; written(); };
 $('find-fee').onclick = guard('pay-error', async () => { quote = await api('quote', { permit: $('permit').value }); written(); });
 $('permit').onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('find-fee').click(); } };

@@ -1,0 +1,55 @@
+name: three-layers
+
+# The three separately hosted products together, each on its own address: Orbit Pay (8096), MXIP (8243) and Northgate Bank
+# (8097 for its staff, 8447 for MXIP). ci.yml plays Orbit Pay against the bank simulator; this one uses the bank itself.
+on:
+  push:
+    branches: [three-layers]
+  pull_request:
+    paths: ["banks/**", "clients/**", "integration/**", "demo/three-apps/banks/**", "scripts/e2e/**", "deploy/compose/**", ".github/workflows/three-layers.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: three-layers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Client, MXIP and bank on their own addresses
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s banks/northgate -p 'test_*.py' -v
+      - run: python3 -m unittest discover -s clients/orbit-pay -p 'test_*.py'
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21", cache: maven }
+      - uses: ./.github/actions/maven-mirror
+        with: { url: "${{ vars.MAVEN_MIRROR_URL || 'https://maven-central.storage-download.googleapis.com/maven2/' }}" }
+      - name: Tools (apictl 4.7.3, PyYAML)
+        run: |
+          curl -sSL https://github.com/wso2/product-apim-tooling/releases/download/v4.7.3/apictl-4.7.3-linux-amd64.tar.gz | tar xz
+          echo "$PWD/apictl" >> "$GITHUB_PATH"
+          pip install --quiet pyyaml
+      - name: MXIP
+        run: make mxip
+      - name: How MI checks host names
+        run: docker exec mxip-mi-1 sh -c 'grep -rn -i -A1 "hostnameverif" conf/axis2 bin/*.sh repository/resources/conf 2>/dev/null | cut -c1-240 | head -30; ps -ef | tr " " "\n" | grep -i "truststore" | sort -u' || true
+      - name: The client app
+        run: make client
+      - name: The bank, and every situation on the three of them
+        run: scripts/e2e/northgate.sh --check
+      - name: Logs
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs mxip-mi-1 2>&1 | grep -E "ERROR|WARN|SSL|Exception|Caused|bank|dispatch" | tail -150 | cut -c1-420
+          docker logs --tail 40 northgate-bank-app-1; docker logs --tail 40 orbit-pay-app-1; docker logs --tail 60 mxip-mxtl-1 | cut -c1-300
+      - name: Stop, and nothing is left behind
+        if: always()
+        run: |
+          make stop
+          test -z "$(docker ps -aq --filter name=mxip- --filter name=northgate-bank --filter name=orbit-pay)"

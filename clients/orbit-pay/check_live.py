@@ -3,6 +3,8 @@
 address. Exit 0 only if every one ends as it should. Lab use: it makes real (lab) payments.
 
     ORBIT_URL=http://localhost:8096 APP_PASSWORD=... python3 clients/orbit-pay/check_live.py
+
+BANK=northgate leaves out the late answer, which only the bank simulator gives by amount.
 """
 import http.cookiejar
 import json
@@ -91,10 +93,14 @@ def permit():
     assert r["to"] == "Civic Permits Registry", r["to"]
 
 
-CASES = [("a payment that works", paid), ("the bank refuses", lambda: final(pay("250999"), "FAILED")), ("Pay pressed twice", twice),
+CASES = [("a payment that works", paid), ("the bank refuses", lambda: final(pay(account="NGB0034567890"), "FAILED")), ("Pay pressed twice", twice),
          ("a request key used again", lambda: refused(pay("111000", "reuse"), 422, "idempotency-key-reused")), ("a cancelled token, then a new one", cancelled),
          ("a made-up token, and none", made_up), ("half a dinar", lambda: refused(pay("250.5"), 422, "too-many-decimals")),
          ("a message without an amount", lambda: refused(pay(None), 400)), ("a permit fee", permit), ("a bank that answers too late", lambda: final(pay("250777"), "COMPLETED", 300))]
+
+
+if os.environ.get("BANK") == "northgate":          # its staff page decides who is slow, not the amount
+    CASES.pop()
 
 
 def main():

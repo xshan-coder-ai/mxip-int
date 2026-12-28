@@ -1,0 +1,4 @@
+*
+!demo/three-apps/banks/bank.py
+!banks/northgate/server.py
+!banks/northgate/web

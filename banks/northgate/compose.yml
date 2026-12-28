@@ -1,0 +1,20 @@
+# Northgate Bank on its own: one container, its own settings (.env), its own data. It uses nothing of MXIP or Orbit Pay.
+#   cp .env.example .env, fill it in, then: docker compose up -d --build
+name: northgate-bank
+services:
+  app:
+    image: northgate-bank:dev
+    build: { context: ../.., dockerfile: banks/northgate/Dockerfile }
+    env_file: [ "${NORTHGATE_ENV:-.env}" ]
+    volumes:
+      - data:/data
+      - "${NORTHGATE_CERTS:-./certs}:/certs:ro"
+    ports:
+      - "${NORTHGATE_STAFF_BIND:-127.0.0.1}:${NORTHGATE_STAFF_PORT:-8097}:8080"      # the staff's page: keep it private
+      - "${NORTHGATE_PARTNER_BIND:-127.0.0.1}:${NORTHGATE_PARTNER_PORT:-8447}:8443"  # MXIP's entrance (HTTPS)
+    read_only: true
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    restart: unless-stopped
+volumes:
+  data: {}
