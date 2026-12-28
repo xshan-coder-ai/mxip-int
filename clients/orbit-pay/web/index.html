@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Pay</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand"><svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="8"></circle><path d="M5 24c4 6 24-3 25-13"></path><circle class="moon" cx="30" cy="9" r="2.5"></circle></svg>Orbit Pay</div>
+    <nav aria-label="Main" id="nav" hidden>
+      <button type="button" data-screen="pay">Pay</button>
+      <button type="button" data-screen="list">Payments</button>
+      <button type="button" data-screen="link">Connection</button>
+    </nav>
+    <button type="button" id="chip" class="chip" data-screen="link" hidden><span class="dot" aria-hidden="true"></span><span id="chip-text"></span></button>
+  </div>
+</header>
+
+<main>
+  <p id="lost" class="note bad" role="alert" hidden></p>
+
+  <form id="sign-in" class="card narrow" hidden>
+    <h1>Sign in to Orbit Pay</h1>
+    <p class="soft">This page can send payments, so it needs a password.</p>
+    <input type="text" name="username" value="orbit-pay" autocomplete="username" hidden>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <p id="sign-in-error" class="error" role="alert"></p>
+    <button class="primary">Sign in</button>
+  </form>
+
+  <section id="screen-pay" class="screen" hidden>
+    <div class="row">
+      <form id="pay-form" class="card stack form" aria-label="New payment">
+        <h1>What would you like to pay?</h1>
+        <div class="switch"><button type="button" id="kind-t">A person or shop</button><button type="button" id="kind-p">A permit fee</button></div>
+        <div id="for-t" class="stack">
+          <label>Who gets the money?<select id="who"></select><small id="who-account"></small></label>
+          <label>How much?<span class="money"><input id="amount" inputmode="numeric" autocomplete="off" value="250,000"><span>IQD</span></span></label>
+        </div>
+        <div id="for-p" class="stack" hidden>
+          <label for="permit">Permit number<span class="pair"><input id="permit" autocomplete="off" maxlength="64"><button type="button" id="find-fee">Find the fee</button></span></label>
+          <div class="fee" aria-live="polite"><b id="fee-a">No fee yet</b><span id="fee-b">Enter the permit number, then find the fee.</span></div>
+        </div>
+        <button class="primary big" id="pay">Pay</button>
+        <p id="pay-error" class="error" role="alert"></p>
+        <label class="trouble">For the demo: make something go wrong
+          <select id="case">
+            <option value="none">Nothing, let it work</option>
+            <option value="cancelled">Our token was cancelled</option>
+            <option value="read" id="case-read" hidden disabled>Our token may only look, not pay</option>
+            <option value="twice">Press Pay twice by accident</option>
+            <option value="reuse">Reuse the last request key for new money</option>
+            <option value="refuse">The bank refuses (amount ending in 999)</option>
+            <option value="slow">The bank is slow to answer (amount ending in 777)</option>
+          </select></label>
+      </form>
+
+      <section class="card night" aria-label="Where the payment is">
+        <div aria-live="polite" class="hero"><div id="hero-ref"></div><h2 id="hero-title"></h2><p id="hero-sub"></p><button type="button" id="hero-again" hidden>Send it again, safely</button></div>
+        <div class="path">
+          <div class="line" aria-hidden="true"><div id="fill"></div></div>
+          <div class="stops">
+            <div class="stop" id="stop-0"><span class="disc"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 2h10v20H7zM11 18h2"></path></svg></span><b>Orbit Pay</b><span class="word"></span></div>
+            <div class="stop" id="stop-1"><span class="disc"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h15l-4-4M21 16H6l4 4"></path></svg></span><b>MXIP</b><span class="word"></span></div>
+            <div class="stop" id="stop-2"><span class="disc"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9l9-6 9 6zM5 9v9M10 9v9M14 9v9M19 9v9M3 21h18"></path></svg></span><b>The bank</b><span class="word"></span></div>
+          </div>
+        </div>
+        <ol id="story"></ol>
+      </section>
+    </div>
+
+    <section class="card tech" aria-label="Technical message">
+      <button type="button" id="tech-flip" aria-expanded="false" aria-controls="tech"><b>The message behind the button</b><span>For engineers. Edit what is sent and see the raw answer.</span><i id="tech-word">Show</i></button>
+      <div id="tech" class="row" hidden>
+        <div class="stack half">
+          <div class="mono"><b>POST</b> /payments/v1/<br>Authorization: Bearer <span id="tech-token"></span></div>
+          <label for="key">Idempotency-Key<span class="pair"><input id="key" class="mono" autocomplete="off" spellcheck="false" maxlength="100"><button type="button" id="new-key">New key</button></span></label>
+          <label>Payload<textarea id="body" class="mono" rows="11" spellcheck="false"></textarea></label>
+          <button type="button" class="primary fit" id="send">Send exactly this</button>
+        </div>
+        <div class="stack half"><b>What was really sent and answered</b><pre id="raw"></pre></div>
+      </div>
+    </section>
+  </section>
+
+  <section id="screen-list" class="screen" hidden>
+    <div class="top"><h1>Payments</h1><div id="filters" class="pills"></div></div>
+    <div class="row start">
+      <div class="card wide">
+        <table><thead><tr><th scope="col">Paid to</th><th scope="col" class="num">Amount</th><th scope="col">Where it is</th><th scope="col"><span class="hidden">Open</span></th></tr></thead><tbody id="rows"></tbody></table>
+        <p id="no-rows" class="soft" hidden>No payments here.</p>
+      </div>
+      <aside class="card stack side" id="detail" aria-label="Payment details" hidden>
+        <div><div id="d-ref" class="soft"></div><h2 id="d-head"></h2><p id="d-say" class="soft"></p></div>
+        <dl><dt>Tracking number from MXIP</dt><dd id="d-txn" class="mono"></dd><dt>Bank receipt</dt><dd id="d-receipt" class="mono"></dd><dt>News from MXIP</dt><dd id="d-news"></dd></dl>
+        <button type="button" id="d-ask">Ask MXIP where it is now</button>
+        <button type="button" id="d-again" hidden>Send it again, safely</button>
+        <pre id="d-told" aria-live="polite" hidden></pre>
+      </aside>
+    </div>
+  </section>
+
+  <section id="screen-link" class="screen" hidden>
+    <h1>Our connection to MXIP</h1>
+    <p class="lead">Orbit Pay shows its id and secret, and gets a token: a pass that opens the door for one hour.</p>
+    <div class="row">
+      <section class="card stack form">
+        <h2>Who we are</h2>
+        <label>Client id<input id="cid" class="mono" readonly></label>
+        <div><b>Client secret</b><p class="soft flat">Kept on Orbit Pay’s server. It is never sent to this page.</p></div>
+        <fieldset id="scopes" hidden><legend>What the token should let us do</legend></fieldset>
+        <button type="button" class="primary big" id="get-token">Get a new token</button>
+        <p id="token-error" class="error" role="alert"></p>
+      </section>
+      <section class="card stack side2">
+        <h2>The token we use</h2>
+        <div id="token-box" class="note" aria-live="polite"><b id="token-head"></b><span id="token-say"></span></div>
+        <div class="mono soft" id="token-shown"></div>
+        <label>Try a different token<textarea id="typed" class="mono" rows="4" spellcheck="false" placeholder="Paste or type anything. MXIP decides whether it is genuine."></textarea></label>
+        <div class="pair"><button type="button" id="use-typed">Use this one</button><button type="button" id="use-none">Use no token</button></div>
+      </section>
+    </div>
+    <section class="card gap">
+      <div class="top"><h2>News MXIP sent us</h2><span class="mono soft" id="hook"></span></div>
+      <p class="soft flat">When a payment finishes, MXIP calls Orbit Pay. We check its signature before we believe it.</p>
+      <ul id="news"></ul>
+    </section>
+    <p><button type="button" id="sign-out">Sign out</button></p>
+  </section>
+</main>
+</body>
+</html>

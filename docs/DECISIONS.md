@@ -277,3 +277,20 @@ the precision they already had, so no partner's behaviour changed on upgrade.
 - **Revisit trigger:** refused reversals on fee payments becoming frequent, or a need for a four-eyes "release
   review" operation that restores the saga's last state from its journal without CPR evidence.
 
+### P-021 Orbit Pay's client app is a separate product with its own registration (2026-12-28)
+
+(P-019 and P-020 are used by the open pull requests #4 and #5.)
+
+- **Context:** client app, middleware and bank will each be hosted separately. The client can assume nothing about the
+  MXIP stack except its public addresses.
+- **Decision:** `clients/orbit-pay` has its own image, compose project, settings and data. It is its own application in API
+  Manager, so MXTL sees its own `client_id` and sends its webhooks to its own address (`mxtl.webhooks.targets`, built for this
+  in CH-27). `orbitpay-mock` keeps every other client's webhooks. No MXIP code or contract changed.
+- **Signature check:** the image contains `mocks/orbitpay/orbitpay_mock.py` unchanged and calls its `verify()`. One
+  implementation, so a contract change is noticed in one place.
+- **Certificates:** always checked, chain and name. `TLS_NAME` says which name to expect when the address differs (lab
+  certificate: `localhost`). Proven against `wso2/wso2am:4.7.0` on 9443 and 8243 before building.
+- **Checker:** `check_invariants.py --orbitpay` takes several receivers separated by commas (O9, O21, O25).
+- **Costs:** registering it restarts the ledger once in the lab, because the application id exists only afterwards. The app
+  signs people in with one shared password.
+- **Revisit trigger:** a second real user (personal sign-in), or the app moving to its own repository.

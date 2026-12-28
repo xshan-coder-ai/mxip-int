@@ -1,7 +1,10 @@
 """Proves each oracle check fires (python3 -m unittest discover tests/oracle)."""
+import io
+import json
 import unittest
+from unittest import mock
 from check_invariants import (check, check_cpr_release, check_ngb_concurrency, check_finality, check_cpr_signatures, check_quote_cutoff, check_cpr_windows, check_webhook_ops, check_approvals, check_breaks, check_corrections, check_dr, check_failover, check_lost_windows, check_outbox, check_profiles, check_recon,
-                              check_reversals, check_saga, check_webhooks)
+                              check_reversals, check_saga, check_webhooks, load_webhooks)
 
 T = "01ARYZ6S41TSV4RRFFQ69G5FAV"
 E = "MXE" + T
@@ -535,6 +538,15 @@ class M20OracleTest(unittest.TestCase):
         self.assertTrue(any("O32" in x for x in check_ngb_concurrency({"max_in_flight": 9}, 8)))
         self.assertEqual([], check_ngb_concurrency({"max_in_flight": 99}, 0))     # limit not configured
         self.assertEqual([], check_ngb_concurrency(None, 8))                      # mock without stats
+
+
+class WebhookReceiversTest(unittest.TestCase):
+    def test_attempts_of_every_receiver_are_read(self):
+        def answer(url, timeout):
+            return io.BytesIO(json.dumps({"attempts": [url]}).encode())
+        with mock.patch("urllib.request.urlopen", answer):
+            self.assertEqual(["http://a/__admin/webhooks"], load_webhooks("http://a"))
+            self.assertEqual(["http://a/__admin/webhooks", "http://b/__admin/webhooks"], load_webhooks("http://a, http://b"))
 
 
 if __name__ == "__main__":

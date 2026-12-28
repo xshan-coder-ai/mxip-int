@@ -1,0 +1,19 @@
+# Orbit Pay on its own: one container, its own settings (.env), its own data. It uses nothing of the MXIP stack.
+#   cp .env.example .env, fill it in, then: docker compose up -d --build
+name: orbit-pay
+services:
+  app:
+    image: orbit-pay:dev
+    build: { context: ../.., dockerfile: clients/orbit-pay/Dockerfile }
+    env_file: [ "${ORBIT_ENV:-.env}" ]
+    volumes:
+      - data:/data
+      - "${ORBIT_CERTS:-./certs}:/certs:ro"
+    ports: [ "${ORBIT_BIND:-127.0.0.1}:${ORBIT_PORT:-8096}:8080" ]   # put an HTTPS reverse proxy in front (README.md)
+    extra_hosts: [ "host.docker.internal:host-gateway" ]             # an MXIP on this same computer
+    read_only: true
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    restart: unless-stopped
+volumes:
+  data: {}

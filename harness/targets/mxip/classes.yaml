@@ -33,10 +33,10 @@ classes:
     paths: ["deploy/observability/**", "deploy/compose/grafana/**", "tests/alerts/**", "tools/mx-ops/**", "scripts/gen_dashboards.py"]
   credentials:
     title: Credential or certificate handling
-    paths: ["scripts/ci/partner-token.sh", "scripts/e2e/approval.sh"]
+    paths: ["scripts/ci/partner-token.sh", "scripts/partners/**", "scripts/e2e/approval.sh"]
   harness:
     title: Mock, harness, oracle
-    paths: ["harness/**", "mocks/**", "tests/oracle/**", "scripts/e2e/**", "tests/k6/**", "tools/demo-console/**"]
+    paths: ["harness/**", "mocks/**", "tests/oracle/**", "scripts/e2e/**", "tests/k6/**", "tools/demo-console/**", "clients/**"]
   pipeline:
     title: CI and deploy pipeline
     paths: [".github/**", "scripts/ci/**", "scripts/dev-deploy.sh", "tests/ci/**", "Makefile", ".gitignore"]

@@ -131,8 +131,12 @@ def load_deliveries(compose_dir: str):
 
 
 def load_webhooks(orbitpay: str):
-    with urllib.request.urlopen(f"{orbitpay}/__admin/webhooks", timeout=30) as r:
-        return json.load(r).get("attempts", [])
+    """Every webhook attempt the partners saw. Several receivers, separated by commas: each payment has one receiver."""
+    attempts = []
+    for base in filter(None, (x.strip() for x in orbitpay.split(","))):
+        with urllib.request.urlopen(f"{base}/__admin/webhooks", timeout=30) as r:
+            attempts += json.load(r).get("attempts", [])
+    return attempts
 
 
 def drain(compose_dir: str, seconds: int):
@@ -968,7 +972,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--compose-dir", default="deploy/compose")
     ap.add_argument("--wiremock", default="http://localhost:8089")
-    ap.add_argument("--orbitpay", default="http://localhost:8090")
+    ap.add_argument("--orbitpay", default="http://localhost:8090", help="webhook receivers, separated by commas")
     ap.add_argument("--cpr", default="", help="CPR mock admin base URL; empty skips the CPR call check")
     ap.add_argument("--drain-seconds", type=int, default=120)
     ap.add_argument("--ngb-holidays", default="", help="NGB holidays (ISO dates, space or comma separated)")

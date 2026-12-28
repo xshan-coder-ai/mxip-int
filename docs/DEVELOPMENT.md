@@ -187,6 +187,13 @@ only to DNS, `mxtl:8081` and the APIM control plane (apictl).
   certificate; the secret goes to curl on stdin, the token is masked and passed to k6 through the environment). The
   k8s-e2e mints its smoke token with the same script.
 
+## Orbit Pay client app (`clients/orbit-pay`, P-021)
+
+A separate product that only uses MXIP's public addresses. After `scripts/e2e/run.sh`: `make client`, then open the address it
+prints. `scripts/e2e/orbit-pay.sh --check` plays ten situations through it (CI runs this on the live stack).
+`scripts/partners/register-orbit-pay.sh` registers it with any MXIP. Hosting, settings and limits:
+`clients/orbit-pay/README.md`.
+
 ## Demo console (M31, lab only)
 
 A one-page web UI for non-technical demos of the local lab stack. Start the stack (`scripts/e2e/run.sh`), then
