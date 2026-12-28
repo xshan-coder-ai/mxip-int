@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  One SubmitTransfer call to the bank that the receiving account belongs to, with the platform's own token at that bank
+  attached when it asks for one (P-020).
+  No token means nothing was sent: NOT_SENT, and MXTL schedules the retry. bank_auth is OFF where no token address is
+  configured, and the call goes out as before. The amount string goes through unchanged (O7).
+-->
+<sequence xmlns="http://ws.apache.org/ns/synapse" name="NgbSubmitSeq">
+  <class name="io.meridian.mi.bank.BankTokenMediator"><property name="action" value="attach"/></class>
+  <log category="INFO">
+    <property name="event" value="bank-auth"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="bank" expression="$ctx:bank_id"/>
+    <property name="result" expression="$ctx:bank_auth"/>
+  </log>
+  <filter source="$ctx:bank_auth" regex="^(REFUSED|UNREACHABLE)$">
+    <then>
+      <property name="outcome" value="NOT_SENT"/>
+      <property name="fault_code" expression="fn:concat('bank-auth-', $ctx:bank_auth)"/>
+      <sequence key="ReportOutcomeSeq"/>
+    </then>
+  </filter>
+  <payloadFactory media-type="xml">
+    <format>
+      <ngb:SubmitTransferRequest xmlns:ngb="urn:example:ngb:corebank:v1">
+        <ngb:EndToEndId>$1</ngb:EndToEndId>
+        <ngb:Amount currency="$2">$3</ngb:Amount>
+        <ngb:CreditorAccount>$4</ngb:CreditorAccount>
+      </ngb:SubmitTransferRequest>
+    </format>
+    <args>
+      <arg evaluator="xml" expression="$ctx:e2e_id"/>
+      <arg evaluator="xml" expression="$ctx:currency"/>
+      <arg evaluator="xml" expression="$ctx:amount"/>
+      <arg evaluator="xml" expression="$ctx:creditor"/>
+    </args>
+  </payloadFactory>
+  <header name="Action" scope="default" value="urn:example:ngb:corebank:v1:SubmitTransfer"/>
+  <property name="messageType" value="application/soap+xml" scope="axis2"/>
+  <property name="dispatch_stage" value="ngb"/>
+  <filter xpath="string-length($ctx:bank_url) &gt; 0">
+    <then>
+      <header name="To" expression="$ctx:bank_url"/>
+      <call><endpoint key="BankRouteEP"/></call>
+    </then>
+    <else>
+      <call><endpoint key="NgbCoreBankEP"/></call>
+    </else>
+  </filter>
+  <log category="INFO">
+    <property name="event" value="bank-answer"/>
+    <property name="mx_txn_id" expression="$ctx:mx_txn_id"/>
+    <property name="bank" expression="$ctx:bank_id"/>
+    <property name="http_status" expression="$axis2:HTTP_SC"/>
+  </log>
+</sequence>

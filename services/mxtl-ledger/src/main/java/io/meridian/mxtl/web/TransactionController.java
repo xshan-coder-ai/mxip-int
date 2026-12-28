@@ -111,6 +111,7 @@ public class TransactionController {
             m.put("mx_txn_id", it.mxTxnId());
             m.put("e2e_id", it.e2eId());
             m.put("claim_version", it.claimVersion());
+            m.put("creditor_ngb_account", it.creditorNgbAccount());      // MI chooses the bank by it (P-020)
             sb.append(Json.objectString(m));
         }
         return json(200, sb.append("]}").toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));

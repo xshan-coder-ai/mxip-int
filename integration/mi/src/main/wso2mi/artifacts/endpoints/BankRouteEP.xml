@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Any bank after the first: the address is the message's To, chosen from the bank routes (P-020). No breaker here: one
+  shared by several banks would let trouble at one stop the others. A closed bank is refused at once, and the ledger's
+  retry interval keeps the tries apart. Same read timeout as NgbCoreBankEP, with the same meaning.
+-->
+<endpoint xmlns="http://ws.apache.org/ns/synapse" name="BankRouteEP">
+  <default format="soap12">
+    <timeout>
+      <duration>10000</duration>
+      <responseAction>fault</responseAction>
+    </timeout>
+    <suspendOnFailure>
+      <errorCodes>-1</errorCodes>
+      <initialDuration>0</initialDuration>
+      <progressionFactor>1.0</progressionFactor>
+      <maximumDuration>0</maximumDuration>
+    </suspendOnFailure>
+    <markForSuspension>
+      <errorCodes>-1</errorCodes>
+    </markForSuspension>
+  </default>
+</endpoint>

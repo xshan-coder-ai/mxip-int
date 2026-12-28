@@ -49,6 +49,9 @@ path (`deploy/compose/toxiproxy`, API on :8474); see `scripts/e2e/fault-cases.sh
 - Amounts are strings end to end; never parse them to `double`.
 - Logs and spans carry `mx_txn_id`, `e2e_id`, `correlation_id`, never request or response bodies.
 - Migrations are expand-only (add, backfill, then remove in a later release).
+- A new check on a table in use takes two migrations: one adds it `NOT VALID`, the next holds only `VALIDATE CONSTRAINT`
+  (V15 and V16). In one migration the table would stay locked for the whole scan.
+  The first also sets `SET LOCAL lock_timeout = '1s'`: a waiting `ALTER TABLE` holds up every payment behind it.
 - A new partner-facing error needs a problem type, a row in ARCHITECTURE §4.1 and a stored/not-stored decision.
 
 ## Kubernetes e2e (M4)
@@ -271,8 +274,18 @@ Work through it for every release to an environment beyond the lab; record the a
       saga and reconciliation, V5 reversals and poll slot, V6 break workflow, V7 corrections and approvals, V8
       operator identity and lost windows, V9 DR lost-window register, V10 DR site and runbook, V11 partner decimal
       profiles and outbox order, V12 CPR windows and webhook ops, V13 CPR window changes and probe, V14 dispatch
-      trigger index and gate waiting line.
-- [ ] `flyway info` shows V1–V14 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
+      trigger index and gate waiting line, V15 zero amounts on refused payments, V16 check of the rows from before V15.
+- [ ] One transaction per migration (Flyway's default): never `-group=true` or `FLYWAY_GROUP=true`. V15 stops all use of
+      `mx_transaction` for a moment. If a transaction is open on that table, V15 gives up after 1 s, so that payments
+      behind it wait no longer than that (the ledger refuses a payment that waits 2 s for a lock). V16 reads the whole table while payments go on; its time grows with the table,
+      so allow for it in Helm's `--timeout` (10 min in `scripts/dev-deploy.sh`), which also covers the migrations Job.
+- [ ] If V15 fails with SQLSTATE 55P03 (`lock timeout`), nothing has changed and `flyway repair` is not needed. The Job
+      tries once more by itself (`backoffLimit: 1`). If that fails too, find the open transaction in `pg_stat_activity`
+      (oldest `xact_start`), let it end or have its owner end it, then run the same `helm upgrade` again. Migrations
+      before V15 stay applied; Flyway continues at V15.
+- [ ] If V16 fails, an old row breaks the amount rule: V15 stays, and new rows are still checked. Find the row, decide with
+      the ledger's owner, then run the Job again.
+- [ ] `flyway info` shows V1–V16 Success and the app role (`mxtl_app`) has only the grants the migrations give it.
 - [ ] V11 seeds partner decimal profiles from current behaviour: review them for every onboarded partner.
 
 **3. Secrets (Vault, synced by ESO into each namespace; never in images, Git or values)**

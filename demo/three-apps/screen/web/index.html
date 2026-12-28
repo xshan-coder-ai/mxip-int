@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Follow a payment from the client to the bank</title>
+<style>
+@font-face{font-family:Figtree;font-weight:300 900;src:url(/figtree.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";src:url(/plexmono.woff2) format("woff2")}
+html,body{margin:0;height:100%;overflow:hidden;background:#dfe4eb}
+#stage{position:absolute;left:0;top:0;width:1440px;height:810px;transform-origin:0 0}
+button,input,select,textarea{font-family:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.55}
+:focus-visible{outline:3px solid #e0a11b;outline-offset:1px}
+textarea{scrollbar-width:none;overflow:auto}
+textarea::-webkit-scrollbar{display:none}
+</style>
+</head>
+<body>
+<!-- The page is drawn at 1440 x 810 and scaled to the window, so it never scrolls. runtime.js fills in the {{ values }} and
+     repeats <sc-for> and <sc-if> parts; app.js decides what they are. -->
+<div id="stage"></div>
+<template id="page">
+<div style="position: relative; width: 1440px; height: 810px; box-sizing: border-box; overflow: hidden; background: #dfe4eb; color: #1b2229; font-family: Figtree, sans-serif; font-size: 14px; line-height: 1.35; padding: 10px 12px">
+<header style="height: 34px; display: flex; gap: 10px; align-items: center; margin-bottom: 8px">
+<h1 style="margin: 0; flex: none; font-size: 21px; line-height: 34px; white-space: nowrap">Follow a payment from the client to the bank</h1>
+<span role="status" style="flex: 1.6 1 0; min-width: 0; text-align: right; font-weight: 600; color: {{ msg.c }}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ msg.t }}</span>
+<label style="font-weight: 600">Case <select value="{{ sel }}" onChange="{{ pick }}" style="width: 300px; margin-left: 5px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px">
+<optgroup label="Start here"><option value="ok">A payment that works</option><option value="get">Read a payment</option></optgroup>
+<optgroup label="Asking for a token"><option value="a1">Wrong secret</option><option value="a2">Unknown client id</option><option value="a3">Password sign-in, not allowed</option><option value="a4">Sign-in type does not exist</option><option value="a5">Sign-in type is missing</option><option value="a6">Made-up permission</option></optgroup>
+<optgroup label="Tokens that end"><option value="e1">Token ended, Orbit Pay renews it</option><option value="e2">MXIP reuses its bank token</option><option value="e3">Bank token ended, MXIP renews it</option></optgroup>
+<optgroup label="Token"><option value="t1">No token attached</option><option value="t2">Id and secret in place of a token</option><option value="t3">Made-up token</option><option value="t4">Token with one letter changed</option><option value="t5">Token has expired</option><option value="t6">Token was cancelled</option><option value="t7">Read-only token used to pay</option><option value="t8">Client is suspended</option><option value="t9">Too many requests</option></optgroup>
+<optgroup label="Payload and headers"><option value="f1">No request key</option><option value="f2">Request key has the wrong form</option><option value="f3">Payload is not JSON</option><option value="f4">Amount is missing</option><option value="f5">Amount is a number, not text</option><option value="f6">Amount is negative</option><option value="f7">Account number is too short</option><option value="f8">Unknown extra field</option><option value="f9">Unknown purpose</option></optgroup>
+<optgroup label="Payment rules"><option value="r1">Half a dinar</option><option value="r2">Amount is zero</option><option value="r3">Currency not accepted</option><option value="r4">Permit fee without its quote</option><option value="r5">Same request sent twice</option><option value="r6">One request key for two payments</option><option value="r7">Same reference with a new key</option><option value="r8">Tracking number does not exist</option><option value="r9">Another client’s payment</option><option value="r10">Ledger is away for a moment</option></optgroup>
+<optgroup label="Bank"><option value="b1">Receiving account is closed</option><option value="b2">Receiving account does not exist</option><option value="b3">Above the bank’s limit</option><option value="b4">Not enough money at the bank</option><option value="b5">MXIP may not use this account</option><option value="b6">Bank refuses MXIP’s secret</option><option value="b7">Bank answers slowly</option><option value="b8">Bank is closed</option><option value="b9">Money moves, but the answer is lost</option></optgroup><optgroup label="Several banks"><option value="m1">Pay an Eastbridge account</option><option value="m2">Pay a Cedar Valley account</option><option value="m3">One bank is closed, another still pays</option><option value="m4">Only one bank refuses MXIP</option><option value="m5">Closed account at Cedar Valley</option></optgroup></select></label>
+<button type="button" onClick="{{ playCase }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #ffffff; background: #1b2229; border: 1px solid #1b2229; border-radius: 5px; ">Play this case</button></header>
+<section aria-label="Live flow" style="background: #ffffff; border-radius: 7px; overflow: hidden; margin-bottom: 10px">
+<div style="display: flex; gap: 12px; padding: 10px 12px">
+<div style="position: relative; width: 950px; height: 236px; flex: none">
+<div style="position: absolute; left: 0px; top: 0; width: 166px; height: 236px; background: #e6e9fd; border-radius: 8px"></div>
+<div style="position: absolute; left: 14px; top: 8px; color: #26349f; font-weight: 700; font-size: 15px; line-height: 20px">Orbit Pay</div>
+<div style="position: absolute; left: 252px; top: 0; width: 432px; height: 236px; background: #fbe9df; border-radius: 8px"></div>
+<div style="position: absolute; left: 266px; top: 8px; color: #8a3108; font-weight: 700; font-size: 15px; line-height: 20px">MXIP, on WSO2</div>
+<div style="position: absolute; left: 770px; top: 0; width: 180px; height: 236px; background: #dcebe4; border-radius: 8px"></div>
+<div style="position: absolute; left: 784px; top: 8px; color: #14503f; font-weight: 700; font-size: 15px; line-height: 20px">{{ zone }}</div>
+<svg role="img" aria-label="Between Orbit Pay and the token service" width="114" height="8" viewBox="0 0 114 8" preserveAspectRatio="none" style="position: absolute; left: 152px; top: 58px; width: 114px; height: 8px; overflow: visible; fill: none; stroke: {{e.psptok.c}}; stroke-width: {{e.psptok.w}}; stroke-linecap: round"><path d="M 0 4 L 114 4"></path></svg>
+<div style="position: absolute; left: 169px; top: 35px; width: 80px; text-align: center; font-size: 12px; line-height: 14px; color: #505a64">Token</div>
+<svg role="img" aria-label="Between Orbit Pay and the gateway" width="114" height="8" viewBox="0 0 114 8" preserveAspectRatio="none" style="position: absolute; left: 152px; top: 126px; width: 114px; height: 8px; overflow: visible; fill: none; stroke: {{e.pspgw.c}}; stroke-width: {{e.pspgw.w}}; stroke-linecap: round"><path d="M 0 4 L 114 4"></path></svg>
+<div style="position: absolute; left: 169px; top: 103px; width: 80px; text-align: center; font-size: 12px; line-height: 14px; color: #505a64">Request</div>
+<svg role="img" aria-label="Between the gateway and the integrator" width="140" height="8" viewBox="0 0 140 8" preserveAspectRatio="none" style="position: absolute; left: 406px; top: 126px; width: 140px; height: 8px; overflow: visible; fill: none; stroke: {{e.gwmi.c}}; stroke-width: {{e.gwmi.w}}; stroke-linecap: round"><path d="M 0 4 L 140 4"></path></svg>
+<div style="position: absolute; left: 436px; top: 103px; width: 80px; text-align: center; font-size: 12px; line-height: 14px; color: #505a64">Forward</div>
+<svg role="img" aria-label="Between the integrator and the ledger" width="140" height="8" viewBox="0 0 140 8" preserveAspectRatio="none" style="position: absolute; left: 406px; top: 194px; width: 140px; height: 8px; overflow: visible; fill: none; stroke: {{e.miled.c}}; stroke-width: {{e.miled.w}}; stroke-linecap: round"><path d="M 0 4 L 140 4"></path></svg>
+<div style="position: absolute; left: 436px; top: 171px; width: 80px; text-align: center; font-size: 12px; line-height: 14px; color: #505a64">Record</div>
+<svg role="img" aria-label="Between the gateway and the ledger" width="8" height="22" viewBox="0 0 8 22" preserveAspectRatio="none" style="position: absolute; left: 332px; top: 153px; width: 8px; height: 22px; overflow: visible; fill: none; stroke: {{e.gwled.c}}; stroke-width: {{e.gwled.w}}; stroke-linecap: round"><path d="M 4 0 L 4 22"></path></svg>
+<svg role="img" aria-label="Between the integrator and the bank sign-in" width="114" height="8" viewBox="0 0 114 8" preserveAspectRatio="none" style="position: absolute; left: 670px; top: 58px; width: 114px; height: 8px; overflow: visible; fill: none; stroke: {{e.mibtok.c}}; stroke-width: {{e.mibtok.w}}; stroke-linecap: round"><path d="M 0 4 L 114 4"></path></svg>
+<div style="position: absolute; left: 687px; top: 35px; width: 80px; text-align: center; font-size: 12px; line-height: 14px; color: #505a64">Bank token</div>
+<svg role="img" aria-label="Between the integrator and the core bank" width="114" height="8" viewBox="0 0 114 8" preserveAspectRatio="none" style="position: absolute; left: 670px; top: 126px; width: 114px; height: 8px; overflow: visible; fill: none; stroke: {{e.micore.c}}; stroke-width: {{e.micore.w}}; stroke-linecap: round"><path d="M 0 4 L 114 4"></path></svg>
+<div style="position: absolute; left: 687px; top: 103px; width: 80px; text-align: center; font-size: 12px; line-height: 14px; color: #505a64">Transfer</div>
+<svg role="img" aria-label="Between the core bank and the accounts" width="8" height="22" viewBox="0 0 8 22" preserveAspectRatio="none" style="position: absolute; left: 856px; top: 153px; width: 8px; height: 22px; overflow: visible; fill: none; stroke: {{e.coreacc.c}}; stroke-width: {{e.coreacc.w}}; stroke-linecap: round"><path d="M 4 0 L 4 22"></path></svg>
+<div style="position: absolute; left: 14px; top: 39px; width: 138px; height: 182px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.psp.c}}; box-shadow: 0 0 0 {{n.psp.r}} {{n.psp.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>PSP server</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.psp.c2}}">{{n.psp.t}}</span></span></div>
+<div style="position: absolute; left: 546px; top: 39px; width: 124px; height: 182px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.mi.c}}; box-shadow: 0 0 0 {{n.mi.r}} {{n.mi.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Integrator</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.mi.c2}}">{{n.mi.t}}</span></span></div>
+<div style="position: absolute; left: 266px; top: 39px; width: 140px; height: 46px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.tok.c}}; box-shadow: 0 0 0 {{n.tok.r}} {{n.tok.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Token service</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.tok.c2}}">{{n.tok.t}}</span></span></div>
+<div style="position: absolute; left: 266px; top: 107px; width: 140px; height: 46px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.gw.c}}; box-shadow: 0 0 0 {{n.gw.r}} {{n.gw.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Gateway</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.gw.c2}}">{{n.gw.t}}</span></span></div>
+<div style="position: absolute; left: 266px; top: 175px; width: 140px; height: 46px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.led.c}}; box-shadow: 0 0 0 {{n.led.r}} {{n.led.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Ledger</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.led.c2}}">{{n.led.t}}</span></span></div>
+<div style="position: absolute; left: 784px; top: 39px; width: 152px; height: 46px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.btok.c}}; box-shadow: 0 0 0 {{n.btok.r}} {{n.btok.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Bank sign-in</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.btok.c2}}">{{n.btok.t}}</span></span></div>
+<div style="position: absolute; left: 784px; top: 107px; width: 152px; height: 46px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.core.c}}; box-shadow: 0 0 0 {{n.core.r}} {{n.core.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Core bank</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.core.c2}}">{{n.core.t}}</span></span></div>
+<div style="position: absolute; left: 784px; top: 175px; width: 152px; height: 46px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffffff; border: 2px solid {{n.acc.c}}; box-shadow: 0 0 0 {{n.acc.r}} {{n.acc.g}}; border-radius: 7px; line-height: 1.2; font-size: 14px">
+<span><b>Accounts</b><br>
+<span style="font-size: 12px; font-weight: 600; color: {{n.acc.c2}}">{{n.acc.t}}</span></span></div>
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 46px; height: 24px; box-sizing: border-box; display: flex; gap: 3px; align-items: center; justify-content: center; border-radius: 12px; background: {{pk.bg}}; opacity: {{pk.o}}; transform: translate({{pk.x}}, {{pk.y}}); transition: {{pk.tr}}">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" style="flex: none; fill: none; stroke: #ffffff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><path d="M6 3h9l4 4v14H6zM9 11h6M9 15h6"></path></svg>
+<sc-if value="{{ pk.key }}">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" style="flex: none; fill: none; stroke: #ffd9a8; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round"><path d="M12 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 12h9M17 12v4M21 12v3"></path></svg></sc-if></div></div>
+<div data-fit="message" style="flex: 1 1 0; min-width: 0; height: 236px; box-sizing: border-box; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-family: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 16px; background: #f2f4f8; border-radius: 6px; padding: 6px 12px">{{ cur.msg }}</div></div>
+<div style="height: 48px; box-sizing: border-box; padding: 0 12px; display: flex; gap: 8px; align-items: center; background: {{ bar.bg }}; color: {{ bar.fg }}"><b style="font-size: 20px; width: 62px; flex: none">{{ pos }}</b>
+<div aria-live="polite" style="flex: 1 1 0; min-width: 0; line-height: 1.25"><b style="display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ cur.title }}</b>
+<span style="display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ cur.detail }}</span></div>
+<button type="button" onClick="{{ back }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">Back</button>
+<button type="button" onClick="{{ next }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">Next step</button>
+<button type="button" onClick="{{ play }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; width: 92px">{{ playLabel }}</button>
+<button type="button" onClick="{{ end }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">To the end</button></div></section>
+<div style="display: flex; gap: 10px">
+<section aria-label="Orbit Pay" style="width: 628px; flex: none; position: relative; background: #ffffff; border-radius: 7px; overflow: hidden">
+<div style="height: 40px; box-sizing: border-box; padding: 8px 10px 0; display: flex; gap: 4px; align-items: end; background: #3546d3; color: #ffffff">
+<h2 style="margin: 0 10px 0 4px; font-size: 17px; line-height: 30px; white-space: nowrap">Orbit Pay</h2>
+<button type="button" onClick="{{ tab.o0.pick }}" aria-pressed="{{ tab.o0.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.o0.bg }}; color: {{ tab.o0.fg }}">Request</button>
+<button type="button" onClick="{{ tab.o1.pick }}" aria-pressed="{{ tab.o1.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.o1.bg }}; color: {{ tab.o1.fg }}">Get a token</button>
+<button type="button" onClick="{{ tab.o2.pick }}" aria-pressed="{{ tab.o2.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.o2.bg }}; color: {{ tab.o2.fg }}">Payments</button></div>
+<sc-if value="{{ tab.o0.on }}">
+<div data-fit="Orbit Pay, Request" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 14px">
+<label style="display: block; font-weight: 600; font-size: 13px; ">Send as<select value="{{ auth }}" onChange="{{ setAuth }}" style="display: block; width: 100%; margin-top: 2px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px"><option value="bearer">Bearer token</option><option value="basic">Id and secret</option><option value="none">Nothing</option></select></label>
+<label style="display: block; font-weight: 600; font-size: 13px; ">Assign a token<select value="{{ tokPick }}" onChange="{{ setTokPick }}" style="display: block; width: 100%; margin-top: 2px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px"><option value="">My own</option><option each="mine" value="{{ each.id }}">{{ each.n }}, {{ each.d }}</option></select></label></div>
+<label style="display: block; font-weight: 600; font-size: 13px; ">Token: paste or type one<textarea rows="5" spellcheck="false" value="{{ token }}" onChange="{{ setToken }}" style="margin-top: 2px; font-weight: 400; word-break: break-all; display: block; width: 100%; box-sizing: border-box; padding: 7px 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-family: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 16px; resize: none"></textarea></label>
+<div style="padding: 7px 10px; border-radius: 5px; background: {{ read.bg }}; color: {{ read.fg }}; font-size: 13px; line-height: 17px; height: 34px">{{ read.t }}</div>
+<div>
+<div style="font-weight: 600; font-size: 13px; margin-bottom: 3px">Headers</div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<sc-for list="{{ heads }}" as="h">
+<div style="display: flex; gap: 5px; align-items: center">
+<input type="checkbox" checked="{{ h.on }}" onChange="{{ h.flip }}" aria-label="Send {{ h.k }}" style="flex: none; width: 16px; height: 16px; margin: 0">
+<input value="{{ h.k }}" onChange="{{ h.setK }}" aria-label="Header name" style="width: 108px; flex: none; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px; height: 28px; font-size: 12px; padding: 0 6px">
+<input value="{{ h.v }}" onChange="{{ h.setV }}" aria-label="Header value" style="flex: 1 1 0; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px; height: 28px; font-size: 12px; padding: 0 6px"></div></sc-for></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="display: flex; gap: 6px">
+<label style="position: relative; flex: none">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Method</span>
+<select value="{{ method }}" onChange="{{ setMethod }}" style="font-weight: 700; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px"><option>POST</option><option>GET</option></select></label>
+<label style="position: relative; flex: 1 1 0; min-width: 0">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Address</span>
+<input value="{{ path }}" onChange="{{ setPath }}" style="width: 100%; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px; font-family: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px"></label></div>
+<label style="position: relative">
+<span style="position: absolute; right: 10px; bottom: 7px; font-size: 12px; font-weight: 600; color: {{ bs.c }}">{{ bs.t }}</span><span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Payload</span>
+<textarea rows="10" spellcheck="false" value="{{ body }}" onChange="{{ setBody }}" style="display: block; width: 100%; box-sizing: border-box; padding: 7px 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-family: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 16px; resize: none"></textarea></label>
+<div style="display: flex; gap: 7px; align-items: center">
+<select aria-label="Pay to" value="{{ payTo }}" onChange="{{ setPayTo }}" style="flex: 1 1 0; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 6px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px"><option value="">Pay to: my own</option><option each="payees" value="{{ each.id }}">{{ each.t }}</option></select>
+<button type="button" onClick="{{ newKey }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">New key</button>
+<button type="button" onClick="{{ fresh }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">New payment</button></div>
+<button type="button" onClick="{{ send }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #ffffff; background: #3546d3; border: 1px solid #3546d3; border-radius: 5px; height: 34px; font-size: 15px; width: 100%">Send request</button>
+<div aria-live="polite">
+<div style="padding: 7px 10px; border-radius: 5px; background: {{ sum.bg }}; color: {{ sum.fg }}; height: 65px; box-sizing: border-box; font-size: 13px; line-height: 17px; overflow: hidden"><b>{{ sum.a }}</b><br>{{ sum.b }}</div></div></div></div></div></sc-if>
+<sc-if value="{{ tab.o1.on }}">
+<div data-fit="Orbit Pay, Get a token" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<label style="display: block; font-weight: 600; font-size: 13px; ">Client id<input value="{{ id }}" onChange="{{ setId }}"  style="display: block; width: 100%; margin-top: 2px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px; "></label>
+<label style="display: block; font-weight: 600; font-size: 13px; ">Client secret<input value="{{ secret }}" onChange="{{ setSecret }}"  style="display: block; width: 100%; margin-top: 2px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px; "></label>
+<label style="display: block; font-weight: 600; font-size: 13px; ">Sign-in type<select value="{{ grant }}" onChange="{{ setGrant }}" style="display: block; width: 100%; margin-top: 2px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px"><option value="cc">Client credentials (OAuth 2.0)</option><option value="pw">Password, not allowed</option><option value="odd">A type that does not exist</option><option value="no">Leave it out</option></select></label>
+<div style="display: flex; flex-direction: column; gap: 0px; min-width: 0">
+<label style="display: flex; gap: 7px; align-items: center; height: 26px">
+<input type="checkbox" checked="{{ w }}" onChange="{{ flipW }}" style="flex: none; width: 16px; height: 16px; margin: 0">Ask to send payments</label>
+<label style="display: flex; gap: 7px; align-items: center; height: 26px">
+<input type="checkbox" checked="{{ ref }}" onChange="{{ flipRef }}" style="flex: none; width: 16px; height: 16px; margin: 0">Ask for refunds, a made-up permission</label>
+<label style="display: flex; gap: 7px; align-items: center; height: 26px">
+<input type="checkbox" checked="{{ renew }}" onChange="{{ flipRenew }}" style="flex: none; width: 16px; height: 16px; margin: 0">Renew an ended token by itself</label></div>
+<button type="button" onClick="{{ getToken }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #ffffff; background: #3546d3; border: 1px solid #3546d3; border-radius: 5px; height: 36px; font-size: 15px">Get a token</button></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="font-weight: 600">Token attached now</div>
+<div style="height: 118px; overflow: hidden; word-break: break-all; font-family: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 16px; background: #f2f4f8; padding: 8px 10px; box-sizing: border-box; border-radius: 5px">{{ token }}</div>
+<div style="padding: 7px 10px; border-radius: 5px; background: {{ read.bg }}; color: {{ read.fg }}; font-size: 13px; line-height: 17px; height: 34px">{{ read.t }}</div>
+<button type="button" onClick="{{ cancelTok }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #971c13; background: #ffffff; border: 1px solid #c98680; border-radius: 5px; ">Cancel this token</button>
+<div aria-live="polite">
+<div style="padding: 7px 10px; border-radius: 5px; background: {{ sum.bg }}; color: {{ sum.fg }}; height: 65px; box-sizing: border-box; font-size: 13px; line-height: 17px; overflow: hidden"><b>{{ sum.a }}</b><br>{{ sum.b }}</div></div></div></div></div></sc-if>
+<sc-if value="{{ tab.o2.on }}">
+<div data-fit="Orbit Pay, Payments" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{ pays }}" as="p">
+<li style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 46px">
+<span style="flex: 1 1 0"><b>{{ p.ref }}</b></span>
+<span style="flex: 1 1 0; text-align: right">{{ p.amt }}</span>
+<span style="flex: 1.3 1 0">
+<span style="display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; color: {{ p.fg }}; background: {{ p.bg }}">{{ p.t }}</span></span>
+<button type="button" onClick="{{ p.read }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #2f3fc4; background: #ffffff; border: 1px solid #3546d3; border-radius: 5px; ">Read it</button></li></sc-for></ul>
+<p style="margin: 10px 0 0; color: #505a64; font-size: 13px">“Read it” prepares a GET request with the payment’s tracking number.</p></div></sc-if>
+<sc-if value="{{ off.o }}">
+<div role="status" style="position: absolute; left: 0; top: 40px; right: 0; bottom: 0; background: #f2f4f8; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 20px"><b style="font-size: 18px">Orbit Pay is not running</b>
+<span style="color: #505a64">The other apps carry on.<br>Start it with orbit-pay/start.sh</span></div></sc-if></section>
+<section aria-label="MXIP" style="width: 404px; flex: none; position: relative; background: #ffffff; border-radius: 7px; overflow: hidden">
+<div style="height: 40px; box-sizing: border-box; padding: 8px 10px 0; display: flex; gap: 4px; align-items: end; background: #a83c0a; color: #ffffff">
+<h2 style="margin: 0 10px 0 4px; font-size: 17px; line-height: 30px; white-space: nowrap">MXIP</h2>
+<button type="button" onClick="{{ tab.m0.pick }}" aria-pressed="{{ tab.m0.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.m0.bg }}; color: {{ tab.m0.fg }}">Steps</button>
+<button type="button" onClick="{{ tab.m1.pick }}" aria-pressed="{{ tab.m1.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.m1.bg }}; color: {{ tab.m1.fg }}">Token check</button>
+<button type="button" onClick="{{ tab.m2.pick }}" aria-pressed="{{ tab.m2.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.m2.bg }}; color: {{ tab.m2.fg }}">Clients</button>
+<button type="button" onClick="{{ tab.m3.pick }}" aria-pressed="{{ tab.m3.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.m3.bg }}; color: {{ tab.m3.fg }}">Bank link</button></div>
+<sc-if value="{{ tab.m0.on }}">
+<div data-fit="MXIP, Steps" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<ol style="margin: 0; padding: 0; list-style: none">
+<sc-for list="{{ log }}" as="l">
+<li style="display: flex; gap: 8px; height: 18px; font-size: 12.5px; line-height: 18px; font-weight: {{ l.w }}">
+<span style="flex: none; width: 52px; font-weight: 600; color: {{ l.tc }}">{{ l.t }}</span>
+<span title="{{ l.title }}" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ l.title }}</span></li></sc-for></ol></div></sc-if>
+<sc-if value="{{ tab.m1.on }}">
+<div data-fit="MXIP, Token check" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{ checks }}" as="c">
+<li style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 42px">
+<span>{{ c.n }}</span>
+<span style="display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; color: {{ c.fg }}; background: {{ c.bg }}">{{ c.t }}</span></li></sc-for></ul>
+<p style="margin: 12px 0 0; color: #505a64; font-size: 13px">The gateway makes these checks in order and stops at the first one that fails.</p></div></sc-if>
+<sc-if value="{{ tab.m2.on }}">
+<div data-fit="MXIP, Clients" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{ clients }}" as="c">
+<li style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 40px">
+<span style="flex: 1 1 0; min-width: 0; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"><b>{{ c.n }}</b><br>
+<span style="font-size: 12.5px; color: #505a64">{{ c.may }}</span></span>
+<span style="display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; color: {{ c.fg }}; background: {{ c.bg }}">{{ c.t }}</span>
+<button type="button" onClick="{{ c.go }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; width: 100px; height: 30px">{{ c.b }}</button></li></sc-for></ul>
+<div style="display: flex; gap: 7px; align-items: center">
+<input value="{{ nn }}" onChange="{{ setNn }}" aria-label="New client’s company name" placeholder="New client’s name" style="flex: 1 1 0; min-width: 0; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px">
+<label style="display: flex; gap: 7px; align-items: center; height: 26px">
+<input type="checkbox" checked="{{ nw }}" onChange="{{ flipNw }}" style="flex: none; width: 16px; height: 16px; margin: 0">May pay</label>
+<button type="button" onClick="{{ reg }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #ffffff; background: #a83c0a; border: 1px solid #a83c0a; border-radius: 5px; ">Register</button></div>
+<button type="button" onClick="{{ newSec }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">New secret for Orbit Pay</button>
+<sc-if value="{{ note }}">
+<div style="padding: 7px 10px; border-radius: 5px; background: #dff2e8; color: #0b4a31; font-size: 13px; line-height: 17px"><b>{{ note.t }}</b><br>Id {{ note.id }}<br>Secret, shown once: {{ note.s }}<div style="height: 5px"></div>
+<button type="button" onClick="{{ give }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; height: 28px">Give it to Orbit Pay</button></div></sc-if></div></div></sc-if>
+<sc-if value="{{ tab.m3.on }}">
+<div data-fit="MXIP, Bank link" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<div style="display: flex; flex-direction: column; gap: 11px; min-width: 0">
+<div style="padding: 7px 10px; border-radius: 5px; background: {{ bk.bg }}; color: {{ bk.fg }}; "><b>{{ bk.t }}</b><br>{{ bk.d }}</div>
+<label style="display: block; font-weight: 600; font-size: 13px; ">MXIP’s secret at {{ bankName }}<input value="{{ mxIn }}" onChange="{{ setMxIn }}"  style="display: block; width: 100%; margin-top: 2px; font-weight: 400; height: 32px; box-sizing: border-box; padding: 0 9px; color: #1a1d29; border: 1px solid #87909c; border-radius: 5px; background: #ffffff; font-size: 13px; "></label>
+<button type="button" onClick="{{ saveSec }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #ffffff; background: #a83c0a; border: 1px solid #a83c0a; border-radius: 5px; ">Save the secret</button>
+<div style="border-top: 1px solid #d3d8e2; padding-top: 10px">
+<label style="display: flex; gap: 7px; align-items: center; height: 26px">
+<input type="checkbox" checked="{{ ledgerAway }}" onChange="{{ flipLedger }}" style="flex: none; width: 16px; height: 16px; margin: 0">Take the ledger away for 8 seconds</label></div></div></div></sc-if>
+<sc-if value="{{ off.m }}">
+<div role="status" style="position: absolute; left: 0; top: 40px; right: 0; bottom: 0; background: #f2f4f8; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 20px"><b style="font-size: 18px">MXIP is not running</b>
+<span style="color: #505a64">The other apps carry on.<br>Start it with mxip/start.sh</span></div></sc-if></section>
+<section aria-label="Bank" style="width: 364px; flex: none; position: relative; background: #ffffff; border-radius: 7px; overflow: hidden">
+<div style="height: 40px; box-sizing: border-box; padding: 8px 10px 0; display: flex; gap: 4px; align-items: end; background: #14503f; color: #ffffff">
+<h2 style="margin: 0 4px 0 0; font-size: 15px; line-height: 30px"><select aria-label="Bank" value="{{ bank }}" onChange="{{ pickBank }}" style="height: 30px; width: 158px; font-weight: 700; font-size: 15px; color: #ffffff; background: #14503f; border: 1px solid #8fb5a7; border-radius: 5px"><option each="bankList" value="{{ each.code }}">{{ each.name }}</option></select></h2>
+<button type="button" onClick="{{ tab.b0.pick }}" aria-pressed="{{ tab.b0.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.b0.bg }}; color: {{ tab.b0.fg }}">Accounts</button>
+<button type="button" onClick="{{ tab.b1.pick }}" aria-pressed="{{ tab.b1.on }}" style="height: 32px; padding: 0 12px; border: 0; border-radius: 5px 5px 0 0; font-size: 13.5px; font-weight: 600; background: {{ tab.b1.bg }}; color: {{ tab.b1.fg }}">Access</button></div>
+<sc-if value="{{ tab.b0.on }}">
+<div data-fit="Bank, Accounts" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="padding: 7px 10px; border-radius: 5px; background: {{ dec.bg }}; color: {{ dec.fg }}; height: 65px; box-sizing: border-box; font-size: 13px; line-height: 17px; overflow: hidden"><b>{{ dec.t }}</b><br>{{ dec.d }}</div>
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{ accs }}" as="a">
+<li style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 38px; padding: 0 6px; line-height: 1.2; background: {{ a.hl }}">
+<span><b>{{ a.h }}</b><br>
+<span style="color: #505a64; font-size: 12px">{{ a.id }}</span></span>
+<span style="text-align: right"><b style="font-variant-numeric: tabular-nums">{{ a.bal }}</b><br>
+<span style="font-size: 12px; color: {{ a.sc }}">{{ a.st }}</span></span></li></sc-for></ul>
+<div style="display: flex; gap: 7px; align-items: center">
+<button type="button" onClick="{{ flipEmpty }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; flex: 1 1 0; padding: 0 4px; font-size: 12.5px">{{ emptyB }}</button>
+<button type="button" onClick="{{ flipClose }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; flex: 1 1 0; padding: 0 4px; font-size: 12.5px">{{ closeB }}</button></div>
+<p style="margin: 0; font-size: 13px; line-height: 17px; color: #505a64">{{ lastMove }}</p></div></div></sc-if>
+<sc-if value="{{ tab.b1.on }}">
+<div data-fit="Bank, Access" style="height: 394px; box-sizing: border-box; padding: 10px 12px; overflow: hidden">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div>
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 40px">
+<span style="flex: 1 1 0">MXIP</span>
+<span style="display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; color: {{ pt.fg }}; background: {{ pt.bg }}">{{ pt.t }}</span>
+<button type="button" onClick="{{ flipPartner }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; width: 92px; height: 30px">{{ pt.b }}</button></div>
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 40px">
+<span style="flex: 1 1 0">Orbit Pay’s account</span>
+<span style="display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; color: {{ mp.fg }}; background: {{ mp.bg }}">{{ mp.t }}</span>
+<button type="button" onClick="{{ flipMay }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; width: 92px; height: 30px">{{ mp.b }}</button></div>
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid #d3d8e2; height: 40px">
+<span style="flex: 1 1 0">Bank token</span>
+<span style="display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; color: {{ bt.fg }}; background: {{ bt.bg }}">{{ bt.t }}</span>
+<button type="button" onClick="{{ endBank }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; width: 92px; height: 30px">{{ bt.b }}</button></div></div>
+<button type="button" onClick="{{ bankSec }}" style="height: 32px; padding: 0 10px; font-weight: 600; font-size: 13px; white-space: nowrap; color: #1b2229; background: #ffffff; border: 1px solid #87909c; border-radius: 5px; ">Make a new secret for MXIP</button>
+<sc-if value="{{ shown }}">
+<p style="margin: 0; padding: 7px 10px; border-radius: 5px; background: #e3f0eb; font-size: 13px; line-height: 17px">New secret: <b>{{ shown }}</b><br>MXIP cannot sign in until it has this.</p></sc-if>
+<fieldset style="border: 0; margin: 0; padding: 0"><legend style="padding: 0; font-weight: 600">How the bank answers next</legend>
+<sc-for list="{{ modes }}" as="m">
+<label style="display: flex; gap: 8px; align-items: center; height: 27px">
+<input type="radio" name="mode" checked="{{ m.on }}" onChange="{{ m.pick }}" style="width: 16px; height: 16px; margin: 0">{{ m.t }}</label></sc-for></fieldset></div></div></sc-if>
+<sc-if value="{{ off.b }}">
+<div role="status" style="position: absolute; left: 0; top: 40px; right: 0; bottom: 0; background: #f2f4f8; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 20px"><b style="font-size: 18px">{{ bankName }} is not running</b>
+<span style="color: #505a64">The other apps carry on.<br>Start it with banks/start.sh {{ bankStart }}</span></div></sc-if></section></div></div>
+</template>
+<script src="/runtime.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
