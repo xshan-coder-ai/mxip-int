@@ -99,7 +99,11 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
           python3 tests/ci/check_chart_render.py /tmp/t.yaml --pdb minAvailable=2     # defaults: HPA floor 3
           python3 tests/ci/check_chart_render.py /tmp/k.yaml --pdb maxUnavailable=1 --no-external-secrets   # kind: 1 replica
-          cat /tmp/t.yaml /tmp/k.yaml > /tmp/rendered.yaml
+          # P-020/P-022: the sign-in at the bank renders only when it is set, and its secret only as a mounted file
+          ! grep -q NGB_TOKEN_URL /tmp/t.yaml
+          helm template b deploy/helm/mxip --set mi.enabled=true --set mi.ngbSignIn.tokenUrl=https://bank.example/oauth2/token --set mi.ngbSignIn.clientSecret=ngb-client > /tmp/b.yaml
+          test "$(grep -cE 'NGB_TOKEN_URL|NGB_CLIENT_FILE|secretName: ngb-client|mountPath: /home/wso2carbon/bank-client' /tmp/b.yaml)" = 4
+          cat /tmp/t.yaml /tmp/k.yaml /tmp/b.yaml > /tmp/rendered.yaml
           # P-015 dashboards: current with the generator, every one in the ConfigMap, Prometheus queries only
           python3 scripts/gen_dashboards.py --check
           helm template o deploy/helm/mxip -n mx-observability --set dashboards.enabled=true > /tmp/dashboards.yaml
