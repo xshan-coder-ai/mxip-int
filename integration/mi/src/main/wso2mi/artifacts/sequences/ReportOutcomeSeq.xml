@@ -21,6 +21,8 @@
   <property name="messageType" value="application/json" scope="axis2"/>
   <property name="ContentType" value="application/json" scope="axis2"/>
   <header name="X-Correlation-ID" scope="transport" expression="$ctx:correlation_id"/>
+  <!-- The bank token must not travel to the ledger. -->
+  <header name="Authorization" scope="transport" action="remove"/>
   <call>
     <endpoint key="MxtlLedgerCommandEP"/>
   </call>

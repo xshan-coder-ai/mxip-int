@@ -31,3 +31,17 @@
 | Invitation | Final email and WhatsApp wording: `docs/demo/INVITATION.md` (2026-12-18; ngrok URL changes on restart) |
 | Screenshots | `docs/demo/invitation/`: Step 1 Visit Site (ngrok notice), Step 2 payment flow, Step 3 transaction status (late bank); Steps 2–3 captured through ngrok on the live lab |
 | Verified | Live through ngrok 2026-12-18: 7/7 scenarios "behaved exactly as designed", reset ready; CI 50286185086 on main |
+
+## One-screen demo (branch `demo/three-apps`)
+
+| Item | Value |
+|---|---|
+| What | One screen, http://localhost:8700, over separately running apps: Orbit Pay (client), MXIP on WSO2, and three banks (Northgate `NGB`, Eastbridge `EBB`, Cedar Valley `CVB`). Any token, any payload, 53 prepared cases. `demo/three-apps`, `./start.sh` |
+| Replaces | The earlier `demo/three-tier` (PR #4) and `demo/client-registration`; both stay on their own branches |
+| Alone | Every app has its own `start.sh` and `stop.sh`, project, data and address. Networks: `psp-to-mxip`, `mxip-core`, `mxip-to-bank` |
+| Evidence | The path is built from the apps' own records (`screen/story.py`): Orbit Pay's calls, MI's log, the ledger's journal, the bank's messages |
+| New in the platform | P-020: MI signs in to each bank and routes by account number (off by default). V15: a payment of "0" is refused with 422, not 500; V16 checks the older rows without stopping payments |
+| Handbook | `demo/three-apps/HANDBOOK.md` |
+| Checks | `tests/test_apps.py`, `run_cases.py` (all cases in a browser), `check_alone.py`, `measure_bank_wait.py`; CI `.github/workflows/demo-three-apps.yml` |
+| Verified | Commit `d3b9c1f`, 2026-12-28: all 53 cases, separate start and stop, and the bank wait on real WSO2 (run 52173608511); platform `ci`, compose and Kubernetes e2e included (run 52173607872) |
+| Work on the page | `python3 tests/local_demo.py`: the real apps with a stand-in for MXIP, no Docker |

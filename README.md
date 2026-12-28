@@ -13,6 +13,8 @@ Its first integration is the hardest kind: partner payments to a bank, where a t
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setup, commands, NGB mock behaviours |
 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) | What is verified, what is not, gaps, roadmap |
 
+**To see it working:** [demo/three-apps](demo/three-apps/README.md) shows one payment on one screen, travelling from a client app through WSO2 to one of three banks and back ([handbook](demo/three-apps/HANDBOOK.md)).
+
 ```bash
 make test && make lint && make build && make up
 ```

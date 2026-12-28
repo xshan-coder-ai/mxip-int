@@ -1,0 +1,24 @@
+# The one screen over the apps. It is only a window: it holds no payment, no account and no client of its own.
+name: demo-screen
+services:
+  screen:
+    image: python:3.13-alpine
+    command: ["python3", "/app/screen.py"]
+    environment:
+      ORBIT_URL: http://notices.orbitpay.example:8080
+      MXIP_URL: http://console:8080
+      NGB_URL: http://api.northgate.example:8081
+      EBB_URL: http://api.eastbridge.example:8081
+      CVB_URL: http://api.cedar.example:8081
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes: [ "./:/app:ro" ]
+    networks: [front, core, bank]
+    ports: ["127.0.0.1:8700:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      retries: 20
+networks:
+  front: { name: psp-to-mxip, external: true }
+  core: { name: mxip-core, external: true }
+  bank: { name: mxip-to-bank, external: true }

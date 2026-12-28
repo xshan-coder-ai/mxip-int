@@ -54,6 +54,14 @@ class OracleTest(unittest.TestCase):
     def test_o5_completed_without_posting(self):
         self.assertTrue(any(b.startswith("O5") for b in check([TXN], GOOD_JOURNAL, IDEM, [])))
 
+    def test_booked_behind_a_401_counts_as_posted_and_a_bare_401_does_not(self):
+        self.assertEqual([], check([TXN], GOOD_JOURNAL, IDEM, [dict(CALL, status=401, booked=True)]))
+        self.assertTrue(any(b.startswith("O5") for b in check([TXN], GOOD_JOURNAL, IDEM, [dict(CALL, status=401)])))
+        failed = GOOD_JOURNAL[:2] + [j(3, "OUTCOME_REJECTED_BY_BANK", "SUBMITTING", "FAILED", 3000,
+                                       {"fault_code": "ngb:AccountClosed"})]
+        self.assertTrue(any("but the mock posted" in b for b in
+                            check([dict(TXN, state="FAILED")], failed, IDEM, [dict(CALL, status=401, booked=True)])))
+
     def test_o10_gap_and_state_mismatch(self):
         gap = [GOOD_JOURNAL[0], GOOD_JOURNAL[2]]
         self.assertTrue(any("journal gap" in b for b in check([TXN], gap, IDEM, [dict(CALL, logged_ms=10)])))

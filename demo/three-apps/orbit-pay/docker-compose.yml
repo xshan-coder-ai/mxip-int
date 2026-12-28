@@ -1,0 +1,17 @@
+# App 1: Orbit Pay, the client. It joins one network only, "psp-to-mxip", where the gateway is. It cannot see the bank.
+name: orbit-pay
+services:
+  app:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/app/app.py"]
+    volumes: [ "./app.py:/app/app.py:ro", "data:/data" ]
+    networks: { front: { aliases: [notices.orbitpay.example] } }
+    ports: ["127.0.0.1:8701:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      retries: 20
+volumes:
+  data: {}
+networks:
+  front: { name: psp-to-mxip, external: true }

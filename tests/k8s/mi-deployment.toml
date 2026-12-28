@@ -32,6 +32,11 @@ enable = false   # no collector in the kind lab
 type = "otlp"
 url = "http://otel-collector.mx-observability.svc:4317"
 
+# How often MI looks for calls that are past their endpoint's timeout. The default is 15 s, so NgbCoreBankEP's 10 s
+# really meant 10 to 25 s (measured, P-019). At 1 s it means 10 to 11 s. It must be set here: [mediation] has no key for it.
+[synapse_properties]
+'synapse.timeout_handler_interval' = "1000"
+
 # RFC 9457 problem bodies: format/build application/problem+json as JSON, not XML.
 [[custom_message_formatters]]
 content_type = "application/problem+json"

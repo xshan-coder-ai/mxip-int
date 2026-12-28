@@ -163,7 +163,7 @@ def lint(target: Target):
                 errs.append(f"plans.yaml {name}: unknown scenario {i}")
             elif not known[i].get("implemented"):
                 errs.append(f"plans.yaml {name}: {i} is planned, not implemented")
-        if plan.get("doc") and not (target.harness.parent / plan["doc"]).exists():
+        if plan.get("doc") and not (target.harness / plan["doc"]).exists():
             errs.append(f"plans.yaml {name}: doc {plan['doc']} does not exist")
     for g, d in groups.items():
         if d.get("stack") not in stacks:

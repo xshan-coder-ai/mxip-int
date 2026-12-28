@@ -6,6 +6,8 @@
 #   B  posted, reply lost (timeout toxic)   -> UNKNOWN -> COMPLETED by inquiry
 #   C  posted, reply late (mock, 15 s > 10 s read timeout) -> UNKNOWN -> COMPLETED by inquiry; late reply never applied
 #   D  documented business fault (mock)     -> FAILED with definitive evidence
+#   E  five late replies, 2.3 s apart       -> each given up on after NgbCoreBankEP's own timeout, not MI's sweep (P-019)
+#   F  posted, answered 401 (mock), no sign-in at the bank -> UNKNOWN -> COMPLETED by inquiry; never sent again (P-020)
 # Each case asserts the ledger journal and exactly one SubmitTransfer per e2e_id at the mock.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -87,5 +89,30 @@ wait_state "$ID" FAILED 60
   || fail "FAILED without the bank's fault code"
 [[ "$(partner_status "$ID")" == FAILED ]] || fail "partner status not FAILED"
 echo "  FAILED with fault_code InsufficientFunds"
+
+log "Case E: MI waits for the bank as long as NgbCoreBankEP says (P-019)"
+LIMIT_MS=$(sed -n 's:.*<duration>\([0-9]*\)</duration>.*:\1:p' "$ROOT/integration/mi/src/main/wso2mi/artifacts/endpoints/NgbCoreBankEP.xml" | head -1)
+MOST_MS=$((LIMIT_MS + 2500))               # one 1 s sweep, plus 1.5 s for the calls around it
+IDS=()
+for i in 1 2 3 4 5; do                     # 9.2 s apart on the sweep's clock: with the 15 s default at least one is over
+  IDS+=("$(pay 3777 "CASE-E-$RUN-$i")"); sleep 2.3
+done
+for ID in "${IDS[@]}"; do
+  wait_journal "$ID" OUTCOME_AMBIGUOUS 60
+  WAITED=$(sql "SELECT round(1000 * extract(epoch FROM max(recorded_at) FILTER (WHERE entry_type = 'OUTCOME_AMBIGUOUS')
+                 - max(recorded_at) FILTER (WHERE entry_type = 'ATTEMPT_STARTED'))) FROM mx_journal WHERE mx_txn_id = '$ID'")
+  (( WAITED >= LIMIT_MS && WAITED <= MOST_MS )) || fail "MI waited $WAITED ms for the bank, allowed $LIMIT_MS to $MOST_MS"
+  echo "  MI waited $WAITED ms (allowed $LIMIT_MS to $MOST_MS)"
+done
+for ID in "${IDS[@]}"; do wait_state "$ID" COMPLETED 180; one_posting "$ID"; done
+
+log "Case F: 401 from a bank the platform does not sign in to -> UNKNOWN, never sent again (P-020)"
+ID=$(pay 1401401 "CASE-F-$RUN"); echo "  mx_txn_id $ID"
+wait_journal "$ID" OUTCOME_AMBIGUOUS 60
+one_posting "$ID"
+wait_journal "$ID" INQUIRY_RESOLVED 180
+wait_state "$ID" COMPLETED 10
+[[ ",$(journal_types "$ID")," != *",OUTCOME_NOT_SENT,"* ]] || fail "a 401 without a sign-in was taken as not sent"
+one_posting "$ID"
 
 log "All fault cases passed"

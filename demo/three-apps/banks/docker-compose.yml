@@ -1,0 +1,18 @@
+# App 3: one bank. The same file starts each bank as its own project (start.sh northgate, eastbridge or cedar), with its own
+# container, books and address. A bank joins one network only, "mxip-to-bank", which it shares with the middleware.
+services:
+  bank:
+    image: python:3.13-alpine
+    command: ["python3", "-I", "/app/bank.py"]
+    environment: { BANK_NAME: "${BANK_NAME:?start it with start.sh}", BANK_CODE: "${BANK_CODE}" }
+    volumes: [ "./bank.py:/app/bank.py:ro", "books:/data" ]
+    networks: { bank: { aliases: [ "api.${BANK_SLUG}.example" ] } }
+    ports: ["127.0.0.1:${BANK_PORT}:8081"]    # the bank's controls and records; the partner door is NOT published to your computer
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/api/health"]
+      interval: 3s
+      retries: 20
+volumes:
+  books: {}
+networks:
+  bank: { name: mxip-to-bank, external: true }
