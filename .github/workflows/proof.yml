@@ -1,0 +1,43 @@
+name: orbit-pay-proof
+on: { push: { branches: [orbit-pay-proof] } }
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set -euo pipefail
+          docker network create n
+          docker run -d --name apim --network n -p 9443:9443 -p 8243:8243 wso2/wso2am:4.7.0
+          for i in $(seq 1 90); do curl -skf https://localhost:9443/services/Version >/dev/null && break; sleep 5; done
+          sleep 15
+          for p in 9443 8243; do openssl s_client -connect localhost:$p -servername localhost </dev/null 2>/dev/null | openssl x509 > cert$p.pem; openssl x509 -in cert$p.pem -noout -subject -ext subjectAltName,basicConstraints,keyUsage -fingerprint -sha256 || true; done
+          docker exec apim sh -c '"${JAVA_HOME:-/opt/java/openjdk}/bin/keytool" -exportcert -rfc -alias wso2carbon -storepass wso2carbon -keystore /home/wso2carbon/wso2am-4.7.0/repository/resources/security/wso2carbon.jks' > ks.pem
+          openssl x509 -in ks.pem -noout -fingerprint -sha256
+          cat > t.py <<'P'
+          import socket, ssl
+          for name in ("localhost", "apim", "evil.example"):
+              for port in (9443, 8243):
+                  c = ssl.create_default_context(cafile="/w/ks.pem")
+                  try:
+                      with socket.create_connection(("apim", port), 10) as s, c.wrap_socket(s, server_hostname=name) as t: print(name, port, "TRUSTED", t.version())
+                  except Exception as e: print(name, port, "REFUSED", e)
+          P
+          docker run --rm --network n -v "$PWD:/w:ro" python:3.13-alpine python3 /w/t.py
+          A=https://localhost:9443
+          D=$(curl -sk -u admin:admin -H 'Content-Type: application/json' $A/client-registration/v0.17/register -d '{"callbackUrl":"https://localhost","clientName":"p","owner":"admin","grantType":"password","saasApp":true}')
+          T=$(curl -sk -u "$(jq -r .clientId <<<"$D"):$(jq -r .clientSecret <<<"$D")" -d 'grant_type=password&username=admin&password=admin&scope=apim:subscribe apim:app_manage' $A/oauth2/token | jq -r .access_token)
+          H=(-H "Authorization: Bearer $T" -H 'Content-Type: application/json')
+          ID=$(curl -sk "${H[@]}" $A/api/am/devportal/v3/applications -d '{"name":"orbit-pay-client","throttlingPolicy":"Unlimited","description":"x"}' | jq -r .applicationId)
+          echo "applicationId $ID"
+          echo "second create:"; curl -sk -o /dev/null -w '%{http_code}\n' "${H[@]}" $A/api/am/devportal/v3/applications -d '{"name":"orbit-pay-client","throttlingPolicy":"Unlimited","description":"x"}'
+          curl -sk "${H[@]}" "$A/api/am/devportal/v3/applications?query=orbit-pay-client" | jq -c '.list[]|{name,applicationId}'
+          K=$(curl -sk "${H[@]}" $A/api/am/devportal/v3/applications/$ID/generate-keys -d '{"keyType":"PRODUCTION","keyManager":"Resident Key Manager","grantTypesToBeSupported":["client_credentials"],"callbackUrl":"","validityTime":3600}')
+          jq 'del(.consumerSecret,.token)|keys' -c <<<"$K"
+          CK=$(jq -r .consumerKey <<<"$K"); CS=$(jq -r .consumerSecret <<<"$K")
+          echo "keys again:"; curl -sk "${H[@]}" "$A/api/am/devportal/v3/applications/$ID/keys" | jq -c '.list[]|{keyType,hasSecret:(.consumerSecret!=null)}'
+          tok() { curl -sk -u "$CK:$CS" -d "$1" $A/oauth2/token; }
+          R=$(tok grant_type=client_credentials); jq -c 'del(.access_token)' <<<"$R"
+          TK=$(jq -r .access_token <<<"$R"); python3 -c 'import sys,json,base64;p=sys.argv[1].split(".")[1];d=json.loads(base64.urlsafe_b64decode(p+"=="));print({k:d.get(k) for k in ("sub","azp","aud","application","exp","iat","scope")})' "$TK"
+          echo "revoke:"; curl -sk -o /dev/null -w '%{http_code}\n' -u "$CK:$CS" -d "token=$TK" $A/oauth2/revoke
+          echo "new token differs:"; T2=$(tok grant_type=client_credentials | jq -r .access_token); [ "$T2" != "$TK" ] && echo yes
