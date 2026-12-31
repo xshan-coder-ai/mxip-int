@@ -1,0 +1,26 @@
+openapi: 3.0.3
+info:
+  title: Authorization lab orders
+  version: v1
+paths:
+  /orders:
+    get:
+      security:
+        - OAuth2: [orders:read]
+      responses:
+        "200": {description: The orders}
+    post:
+      security:
+        - OAuth2: [orders:write]
+      responses:
+        "200": {description: Order accepted}
+components:
+  securitySchemes:
+    OAuth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://localhost:9443/oauth2/token
+          scopes:
+            orders:read: Read orders
+            orders:write: Create orders

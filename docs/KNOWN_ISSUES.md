@@ -1425,6 +1425,12 @@ Inquiry now has its own URL (`NGB_COREBANK_INQUIRY_URL`, compose and Helm), so d
 
 ## Open items
 
+- **Partner certificate reload in the gateway chart (found by the authorization lab, 2027-01-01, not changed):**
+  `deploy/helm/apim/values-gw.yaml` sets `[transport.passthru_https.listener.ssl_profile] interval`. On the APIM 4.7.0
+  release zip that key has no effect (the generated `axis2.xml` keeps 600000 ms); the working key is
+  `[transport.passthru_https.listener] ssl_profile_interval`. A second timer, `[apim.certificate_reloader] period`
+  (600 s), must fire too. Until fixed, a new partner certificate can take up to 10 minutes to work. Confirm on kind.
+
 - **Decisions closed 2026-12-16:** operations listener 8081 confirmed (P-015); P-005 approved with conditions (etcd
   encryption, Secrets RBAC; release checklist §3); P-007 approved; P-013 confirmed; P-014 accepted. Still Proposed:
   P-001 (Java 21 + Spring Boot 4 for MXTL). Questions to NGB (Q-041, Q-050, Q-051, Q-058) and CPR (Q-065, Q-066) sent as drafts 2026-12-16.

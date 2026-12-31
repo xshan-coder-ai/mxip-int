@@ -631,7 +631,8 @@
                   "compose",
                   "kind",
                   "dr-compose",
-                  "testcontainers"
+                  "testcontainers",
+                  "native"
                 ]
               },
               "setup": {

@@ -174,6 +174,24 @@ scenarios:
   RN-EDGE-403-SCOPE:
     title: A key without permission to pay is turned away
     why: A key that may only read must not be able to pay.
+  RN-AUTHZ-01:
+    title: A clerk cannot approve what only a manager may approve
+    why: People get a key to come in, but what they may do depends on their role.
+  RN-AUTHZ-02:
+    title: A program can do only the job it was given
+    why: The reporting program must not be able to move money, even when it asks for permission.
+  RN-AUTHZ-03:
+    title: A key made for one service does not open another
+    why: A key that leaks must not open every door.
+  RN-AUTHZ-04:
+    title: A stolen key is useless without the certificate it belongs to
+    why: The key is tied to its owner, so nobody else can use it, not even another partner we know.
+  RN-AUTHZ-05:
+    title: A separate rule book decides who may send a transfer
+    why: The security team can change the rules without touching the service.
+  RN-AUTHZ-06:
+    title: The inner service checks every key by itself
+    why: Someone who gets past the front door must still be stopped inside.
   RN-EDGE-422-KEYREUSE:
     title: The same request number with a different amount is refused
     why: It looks like a repeat but asks for different money, so it must be refused.

@@ -22,7 +22,7 @@ import lint  # noqa: E402
 import presets as preset_engine  # noqa: E402
 import runner  # noqa: E402
 
-TIMEOUT_MIN = {"default": 90, "kind": 90, "testcontainers": 30}
+TIMEOUT_MIN = {"default": 90, "kind": 90, "testcontainers": 30, "native": 45}
 
 
 def stacks_of(catalogue, selected):

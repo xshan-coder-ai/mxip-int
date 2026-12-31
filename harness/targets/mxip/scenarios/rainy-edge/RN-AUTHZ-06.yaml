@@ -1,0 +1,27 @@
+id: RN-AUTHZ-06
+suite: rainy-edge
+title: MI JWT handler checks scope, audience, type, expiry and certificate binding (403 900910, 401 900901, 900905)
+tags:
+- security
+- scopes
+- jwt
+classes:
+- authz-lab
+env: native
+implemented: true
+driver:
+  group: authz-lab
+  case: mi-jwt
+profiles:
+- ci
+then:
+  http:
+    POST /orders with orders:write: 200
+    POST /orders with orders:read: 403
+    GET /orders for another audience: 401
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 900

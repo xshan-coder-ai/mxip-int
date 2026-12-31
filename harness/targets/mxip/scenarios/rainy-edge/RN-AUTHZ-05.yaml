@@ -1,0 +1,25 @@
+id: RN-AUTHZ-05
+suite: rainy-edge
+title: OPA policy decides on a request header (403, 902012)
+tags:
+- security
+- opa
+classes:
+- authz-lab
+env: native
+implemented: true
+driver:
+  group: authz-lab
+  case: opa
+profiles:
+- ci
+then:
+  http:
+    POST /transfers from branch HQ: 200
+    POST /transfers from another branch: 403
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 900

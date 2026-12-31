@@ -129,3 +129,7 @@
 - **Why:** the person plays checks one by one; starting the stack (minutes) for every check would make that unusable.
 - **Costs:** a group played alone does not go through the earlier groups first (see STATUS).
 
+### H-014 A native stack for the authorization lab — Final (2027-01-01)
+- **Choice:** env `native` in the core; the lab brings its own servers from pinned release zips on a stack of its own.
+- **Why:** it changes gateway-wide settings (application scopes, certificate header) that the e2e stack must not inherit.
+- **Costs:** another CI job for changes to the lab and in the nightly rainy suite.

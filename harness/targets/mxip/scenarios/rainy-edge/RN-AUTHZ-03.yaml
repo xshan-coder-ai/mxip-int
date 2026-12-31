@@ -1,0 +1,25 @@
+id: RN-AUTHZ-03
+suite: rainy-edge
+title: API key bound to one API is refused by another API of the same application (403, 900908)
+tags:
+- security
+- api-key
+classes:
+- authz-lab
+env: native
+implemented: true
+driver:
+  group: authz-lab
+  case: api-key
+profiles:
+- ci
+then:
+  http:
+    GET /rates on the key's API: 200
+    GET /rates on another API: 403
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 900

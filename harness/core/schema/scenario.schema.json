@@ -12,7 +12,7 @@
     "aliases": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "tags": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z0-9-]+$"}},
     "classes": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-    "env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers"]},
+    "env": {"type": "string", "enum": ["compose", "kind", "dr-compose", "testcontainers", "native"]},
     "implemented": {"type": "boolean"},
     "driver": {
       "type": "object", "additionalProperties": false, "required": ["group", "case"],

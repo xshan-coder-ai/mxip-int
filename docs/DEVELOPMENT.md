@@ -194,6 +194,11 @@ prints. `scripts/e2e/orbit-pay.sh --check` plays ten situations through it (CI r
 `scripts/partners/register-orbit-pay.sh` registers it with any MXIP. Hosting, settings and limits:
 `clients/orbit-pay/README.md`.
 
+## Authorization lab (`labs/authz`, M39)
+
+`labs/authz/lab.sh up`, `test`, `down`: scopes, application scopes, API keys, certificate-bound tokens, OPA and the MI JWT
+handler, without Docker. It shares ports with the compose stack, so run one at a time. See `labs/authz/README.md`.
+
 ## Demo console (M31, lab only)
 
 A one-page web UI for non-technical demos of the local lab stack. Start the stack (`scripts/e2e/run.sh`), then

@@ -34,6 +34,9 @@ classes:
   credentials:
     title: Credential or certificate handling
     paths: ["scripts/ci/partner-token.sh", "scripts/partners/**", "scripts/e2e/approval.sh"]
+  authz-lab:
+    title: Authorization lab
+    paths: ["labs/authz/**"]
   harness:
     title: Mock, harness, oracle
     paths: ["harness/**", "mocks/**", "tests/oracle/**", "scripts/e2e/**", "tests/k6/**", "tools/demo-console/**", "clients/**"]

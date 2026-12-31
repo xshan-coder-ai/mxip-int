@@ -24,7 +24,7 @@ class MxipTargetTest(unittest.TestCase):
         self.assertEqual(names[0], "baseline")
         self.assertLess(names.index("oracle-dc1"), names.index("dr-drill"))
         self.assertEqual(names[-1], "oracle-dc2")
-        self.assertEqual({p["stack"] for p in m["plan"]}, {"e2e-main", "kind", "ledger-it"})
+        self.assertEqual({p["stack"] for p in m["plan"]}, {"e2e-main", "kind", "ledger-it", "authz-lab"})
 
     def test_mxip_does_not_depend_on_the_harness(self):
         errors, notes, skipped = seam_check.check(self.t)

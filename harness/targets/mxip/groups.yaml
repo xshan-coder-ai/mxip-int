@@ -19,6 +19,7 @@ stacks:
                 vars: { MXTL_INQUIRY_FINALITYWINDOW: "90s", MXTL_INQUIRY_FIRSTDELAY: "20s", MXTL_INQUIRY_BACKOFFMAX: "20s", FINALITY_S: "90" } }
   kind:       { env: kind,       kube_context: kind-mxip, inventory: "bash \"$HARNESS_TARGET_DIR/bin/stack-images.sh\" kind", health: "bash \"$HARNESS_TARGET_DIR/bin/stack-health.sh\" kind", preflight: "bash \"$HARNESS_TARGET_DIR/bin/no-stack-up.sh\" kind", setup: scripts/k8s-e2e/run.sh, teardown: "kind delete cluster --name mxip", note: "kind cluster, APIM Pattern 3 charts" }
   ledger-it:  { env: testcontainers, inventory: "bash \"$HARNESS_TARGET_DIR/bin/stack-images.sh\" testcontainers services/mxtl-ledger/src/test", note: "CI job ledger; Testcontainers starts PostgreSQL 18 and RabbitMQ 4" }
+  authz-lab:  { env: native, setup: labs/authz/lab.sh up, on_failure: labs/authz/lab.sh logs, teardown: labs/authz/lab.sh down, note: "APIM, MI and OPA as local processes from the release zips; needs no other stack, only its ports" }
 groups:
   baseline:        { stack: e2e-main, order: 0,  command: scripts/e2e/run.sh, report: whole }
   demo-basic:      { stack: e2e-main, order: 1,  command: "python3 tools/demo-console/server.py --selftest normal insufficient late duplicate conflict no_token", report: selftest,
@@ -51,3 +52,5 @@ groups:
   oracle-finality: { stack: finality, order: 2,  kind: oracle, command: "python3 tests/oracle/check_invariants.py --compose-dir deploy/compose --wiremock http://localhost:8089 --orbitpay http://localhost:8090 --cpr http://localhost:8091 --ngb-holidays \"$(cat deploy/compose/.e2e/ngb-holidays 2>/dev/null)\" --dr-finality-hours 24 --cpr-quote-bound-s 120 --ngb-limit 8 --finality-s 90" }
   k8s:             { stack: kind,     order: 0,  command: scripts/k8s-e2e/run.sh, report: whole }
   ledger-it:       { stack: ledger-it, order: 0, command: "mvn -B -ntp verify", workdir: services/mxtl-ledger, source: services/mxtl-ledger/src/test, report: whole }
+  authz-lab:       { stack: authz-lab, order: 0, command: labs/authz/lab.sh test, report: selftest,
+                     cases: { scope-role: Scope bound to a role, app-scope: Application scope with client credentials, api-key: API key bound to one API, bound-token: Mutual TLS with a certificate-bound token, opa: OPA policy, mi-jwt: Micro Integrator JWT handler } }

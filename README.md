@@ -11,6 +11,7 @@ Its first integration is the hardest kind: partner payments to a bank, where a t
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Zones, responsibilities, payment sequences, state machine, deployment, security, observability |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Stack choices and why (language, framework, broker, secrets) |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setup, commands, NGB mock behaviours |
+| [labs/authz/README.md](labs/authz/README.md) | Authorization lab: scopes, API keys, mutual TLS, OPA and the MI JWT handler, each proved by a passing and a refused call |
 | [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) | What is verified, what is not, gaps, roadmap |
 
 ```bash

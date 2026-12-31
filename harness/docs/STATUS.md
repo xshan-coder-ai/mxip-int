@@ -575,3 +575,11 @@ Measured on a run the size of the P2 soak (167,130 events, 62 MB trace) and on l
   8 console tests, lint, seam; practice run of the plan selects the 10 across e2e-main, kind and soak; browser: the
   Lab lists the 10 in order.
 
+## Authorization lab group (2027-01-01)
+- New env `native` (generic: processes on the host, no containers) and stack `authz-lab`, which wraps `labs/authz/lab.sh`:
+  setup `up`, group `test` (report `selftest`), teardown `down`. Scenarios RN-AUTHZ-01 to 06, class `authz-lab`
+  (`labs/authz/**`), profile ci; on a pull request that touches only the lab, only this stack runs.
+- Checked: run `authz-1` 6/6 PASS (setup 72 s, group 93 s, teardown 23 s). With the OPA default set to allow and the
+  write scope removed from the MI definition, exactly RN-AUTHZ-05 and 06 fail. 133 Python tests, 8 console tests, lint, seam.
+- Limits: runs on Linux x86-64 only; no oracle or trace sources (the payment platform is not involved); a hosted runner
+  downloads about 800 MB of release zips per run. Not yet run on GitHub Actions.

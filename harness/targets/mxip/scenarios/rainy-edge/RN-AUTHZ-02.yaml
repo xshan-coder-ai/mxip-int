@@ -1,0 +1,25 @@
+id: RN-AUTHZ-02
+suite: rainy-edge
+title: 'Application scope: a client the scope was not allowed for cannot use it (403, 900910)'
+tags:
+- security
+- scopes
+classes:
+- authz-lab
+env: native
+implemented: true
+driver:
+  group: authz-lab
+  case: app-scope
+profiles:
+- ci
+then:
+  http:
+    POST /settle by the settlement job: 200
+    POST /settle by the reporting job: 403
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 900

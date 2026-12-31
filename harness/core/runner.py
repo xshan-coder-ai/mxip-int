@@ -913,7 +913,7 @@ def parse(argv):
     ap.add_argument("--tag", action="append")
     ap.add_argument("--scenario", action="append", help="scenario id or alias (repeat or comma list)")
     ap.add_argument("--plan", action="append", help="a named test plan from the target's plans.yaml (its scenarios, in order)")
-    ap.add_argument("--env", choices=["compose", "kind", "dr-compose", "testcontainers"])
+    ap.add_argument("--env", choices=["compose", "kind", "dr-compose", "testcontainers", "native"])
     ap.add_argument("--seed", type=int, help="data seed (default: the preset's seed, else 4711)")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--timeout", type=int, default=5400, help="seconds per group")

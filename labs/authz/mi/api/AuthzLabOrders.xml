@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tokens from the lab identity provider, certificate binding switched off. -->
+<api xmlns="http://ws.apache.org/ns/synapse" name="AuthzLabOrders" context="/authzlab-orders">
+  <resource methods="GET POST" uri-template="/orders">
+    <inSequence>
+      <call>
+        <endpoint><http uri-template="http://localhost:8094"/></endpoint>
+      </call>
+      <respond/>
+    </inSequence>
+  </resource>
+  <handlers>
+    <handler class="org.wso2.micro.integrator.security.handler.oauth.OAuth2AuthorizationHandler">
+      <property name="jwksEndpoint" value="http://localhost:8093/jwks"/>
+      <property name="trustedIssuers" value="https://idp.authzlab.test"/>
+      <property name="audience" value="https://orders.authzlab.test"/>
+      <property name="disableCNFValidation" value="true"/>
+    </handler>
+  </handlers>
+</api>

@@ -22,6 +22,13 @@
 | Registration | `scripts/partners/register-orbit-pay.sh` (application, subscriptions, webhook address) |
 | Hosting plan | Client app, middleware and bank are each hosted separately (2026-12-28) |
 
+## Authorization lab
+
+| Item | Value |
+|---|---|
+| Lab | `labs/authz` (M39, 2027-01-01): six authorization mechanisms on native APIM 4.7.0, MI 4.6.0 and OPA; `lab.sh up`, `test`, `down` |
+| Companion | Proves Part 2 of the WSO2 certification prep book (Claude Doc) |
+
 ## Demo console
 
 | Item | Value |

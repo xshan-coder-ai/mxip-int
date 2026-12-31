@@ -1,0 +1,25 @@
+id: RN-AUTHZ-01
+suite: rainy-edge
+title: 'Scope bound to a role: a user without the role gets a token, but not the scope (403, 900910)'
+tags:
+- security
+- scopes
+classes:
+- authz-lab
+env: native
+implemented: true
+driver:
+  group: authz-lab
+  case: scope-role
+profiles:
+- ci
+then:
+  http:
+    POST /transfers as lab-manager: 200
+    POST /transfers as lab-clerk: 403
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 900

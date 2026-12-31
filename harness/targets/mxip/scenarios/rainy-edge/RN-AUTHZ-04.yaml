@@ -1,0 +1,25 @@
+id: RN-AUTHZ-04
+suite: rainy-edge
+title: Certificate-bound token is refused with another registered certificate (401, 900901)
+tags:
+- security
+- mtls
+classes:
+- authz-lab
+env: native
+implemented: true
+driver:
+  group: authz-lab
+  case: bound-token
+profiles:
+- ci
+then:
+  http:
+    POST /payments with the bound certificate: 200
+    POST /payments with another certificate: 401
+  oracle: []
+no_rerun: true
+refs:
+  handbook:
+  - CH-18
+timeout_s: 900

@@ -206,7 +206,7 @@ title: 'Posted, reply lost: UNKNOWN, COMPLETED by inquiry, never re-sent'
 aliases: [B, Case B]            # old case IDs from the SUT scripts
 tags: [ngb, case-b]
 classes: [mi-flow, ledger, platform]
-env: compose                    # compose | kind | dr-compose | testcontainers
+env: compose                    # compose | kind | dr-compose | testcontainers | native
 implemented: true               # false: planned, needs `gap:` and no driver
 driver: { group: fault, case: B }
 profiles: [ci, nightly]         # ci | nightly | drill
